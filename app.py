@@ -38958,6 +38958,10 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
                     <option value="pop">⚡ Pop / Dance / Groove</option>
 
+                    <option value="newage">🌌 New Age & Détente</option>
+
+                    <option value="gregorien">⛪ Chants Grégoriens & Sacrés</option>
+
                 </select>
 
 
@@ -39063,6 +39067,28 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
                     { nom: "SomaFM — Lush Vocals & Groove", url: "https://ice1.somafm.com/lush-128-mp3" },
 
                     { nom: "FIP Electro & Dance", url: "https://icecast.radiofrance.fr/fipelectro-midfi.mp3" }
+
+                ],
+
+                newage: [
+
+                    { nom: "Radio Art — New Age", url: "https://air.radioart.com/fNew_age.mp3" },
+
+                    { nom: "1st Greek New Age Radio", url: "https://stream.newageradio.gr/listen/hq/radio.mp3" },
+
+                    { nom: "Spa 105 — New Age & Détente", url: "https://stream.it4radio.com/listen/spa105/radio.mp3" },
+
+                    { nom: "Radio Art — Vocal New Age", url: "https://air.radioart.com/fVocal_new_age.mp3" }
+
+                ],
+
+                gregorien: [
+
+                    { nom: "Radio Art — Gregorian Chants", url: "https://air.radioart.com/fGregorian_chants.mp3" },
+
+                    { nom: "YourClassical — Choral & Sacré", url: "https://choral.stream.publicradio.org/choral.mp3" },
+
+                    { nom: "Radio Art — Choral Works", url: "https://air.radioart.com/fChoral_works.mp3" }
 
                 ]
 
