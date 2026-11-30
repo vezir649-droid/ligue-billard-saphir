@@ -516,6 +516,61 @@ button[data-baseweb="tab"][aria-selected="true"] div {
 button[data-baseweb="tab"]:hover:not([aria-selected="true"]) {
     background-color: rgba(22, 82, 122, 0.15) !important;
 }
+/* Barre d'onglets sélective (visuellement identique à st.tabs, rendu actif uniquement) */
+.st-key-nav_onglet_principal div[role="radiogroup"],
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto !important;
+    gap: 8px !important;
+    background-color: var(--secondary-background-color, rgba(128, 128, 128, 0.12)) !important;
+    padding: 6px 8px !important;
+    border-radius: 10px !important;
+    border: 1px solid rgba(128, 128, 128, 0.25) !important;
+    border-bottom: 2px solid rgba(128, 128, 128, 0.25) !important;
+    margin-bottom: 8px !important;
+    scrollbar-width: thin;
+}
+.st-key-nav_onglet_principal div[role="radiogroup"] > label,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label {
+    border-radius: 8px !important;
+    padding: 8px 16px !important;
+    font-weight: 600 !important;
+    color: var(--text-color, inherit) !important;
+    background-color: transparent !important;
+    transition: all 0.2s ease-in-out !important;
+    margin: 0 !important;
+    white-space: nowrap !important;
+    cursor: pointer !important;
+    border-bottom: 3px solid transparent !important;
+}
+.st-key-nav_onglet_principal div[role="radiogroup"] > label > div:first-child,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label > div:first-child {
+    display: none !important;
+}
+.st-key-nav_onglet_principal div[role="radiogroup"] > label p,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label p {
+    font-weight: 600 !important;
+    color: inherit !important;
+    margin: 0 !important;
+}
+.st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked),
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:has(input:checked) {
+    background: linear-gradient(135deg, #0b3c5d 0%, #16527a 100%) !important;
+    color: #ffffff !important;
+    box-shadow: 0 2px 6px rgba(11, 60, 93, 0.35) !important;
+    border-bottom: 3px solid #f59e0b !important;
+}
+.st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked) p,
+.st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked) span,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:has(input:checked) p {
+    color: #ffffff !important;
+}
+.st-key-nav_onglet_principal div[role="radiogroup"] > label:hover:not(:has(input:checked)),
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:hover:not(:has(input:checked)) {
+    background-color: rgba(22, 82, 122, 0.15) !important;
+}
 div[data-testid="stMetric"] {
     background-color: #f8fafc !important;
     color: #0f172a !important;
@@ -8701,6 +8756,8 @@ def cb_scanner_feuille():
 
     st.session_state["pending_choix_match_vue"] = label_scan
 
+    st.session_state["nav_onglet_principal"] = "🎱 Feuille de match & Consultation"
+
 
 
 
@@ -9802,6 +9859,8 @@ def cb_scanner_feuille():
     st.session_state["choix_match_vue"] = label_scan
 
     st.session_state["pending_choix_match_vue"] = label_scan
+
+    st.session_state["nav_onglet_principal"] = "🎱 Feuille de match & Consultation"
 
 
 
@@ -34280,8 +34339,23 @@ def calculer_statistiques_et_progression(historique):
     historique = historique or []
 
     # Filtrer systématiquement les calculs de statistiques et pointages sur la saison sélectionnée
-    num_saison_stats = st.session_state.get("saison_active_selectionnee", 1)
-    historique = [m for m in historique if isinstance(m, dict) and deduire_saison_match(m) == int(num_saison_stats)]
+    num_saison_stats = int(st.session_state.get("saison_active_selectionnee", 1) or 1)
+    historique = [m for m in historique if isinstance(m, dict) and deduire_saison_match(m) == num_saison_stats]
+
+    sig_stats_prog = (
+        num_saison_stats,
+        len(historique),
+        _signature_fichier_disque(HISTORIQUE_FILE),
+        _signature_fichier_disque(obtenir_chemin_historique_saison(num_saison_stats)),
+        _signature_fichier_disque(EQUIPES_CSV_FILE),
+        _signature_fichier_disque(JOUEURS_CSV_FILE),
+        _signature_fichier_disque(HORAIRE_SAPHIR_FILE),
+        _signature_fichier_disque(obtenir_chemin_horaire_saison(num_saison_stats)),
+    )
+    entree_stats_cache = _FILE_MEM_CACHE.get("stats_prog_cache")
+    if entree_stats_cache and entree_stats_cache[0] == sig_stats_prog:
+        st_eq_c, df_prog_c, st_j_c, meta_c = entree_stats_cache[1]
+        return copy.deepcopy(st_eq_c), df_prog_c.copy(), copy.deepcopy(st_j_c), copy.deepcopy(meta_c)
 
     equipes_officielles = charger_equipes_csv() or {}
 
@@ -35720,7 +35794,10 @@ def calculer_statistiques_et_progression(historique):
 
     }
 
-
+    _FILE_MEM_CACHE["stats_prog_cache"] = (
+        sig_stats_prog,
+        (copy.deepcopy(stats_equipes), df_prog_equipes.copy(), copy.deepcopy(stats_joueurs), copy.deepcopy(meta_global)),
+    )
 
     return stats_equipes, df_prog_equipes, stats_joueurs, meta_global
 
@@ -37198,6 +37275,8 @@ def cb_consulter_saphir():
 
     st.session_state["pending_choix_match_vue"] = "saphir"
 
+    st.session_state["nav_onglet_principal"] = "🎱 Feuille de match & Consultation"
+
 
 
 def cb_retour_match_en_cours():
@@ -37209,6 +37288,8 @@ def cb_retour_match_en_cours():
     st.session_state["choix_match_vue"] = lbl_direct
 
     st.session_state["pending_choix_match_vue"] = lbl_direct
+
+    st.session_state["nav_onglet_principal"] = "🎱 Feuille de match & Consultation"
 
 
 
@@ -38432,377 +38513,37 @@ def afficher_editeur_horaire_saison(key_prefix="admin_horaire", editeur_ouvert=T
 
 # ==============================================================================
 
-num_saison_glob = st.session_state.get("saison_active_selectionnee", 1)
-historique_matchs = filtrer_matchs_par_saison(charger_historique_matchs(num_saison_glob), num_saison_glob)
 
-est_admin = st.session_state.get("est_admin", False)
-
-
-
-if est_admin and not est_spectateur:
-
-    tab_horaire, tab_feuille, tab_stats, tab_tournoi, tab_admin = st.tabs([
-
-        "📅 Horaire de la Saison",
-
-        "🎱 Feuille de match & Consultation",
-
-        "📈 Statistiques & Progression",
-
-        "🏆 Tournois",
-
-        "⚙️ Administration"
-
-    ])
-
-else:
-
-    tab_horaire, tab_feuille, tab_stats, tab_tournoi = st.tabs([
-
-        "📅 Horaire de la Saison",
-
-        "🎱 Feuille de match & Consultation",
-
-        "📈 Statistiques & Progression",
-
-        "🏆 Tournois"
-
-    ])
-
-    tab_admin = None
-
-
-
-with tab_feuille:
-
-    # --- BANDEAU D'ÉTAT DU VERROU EXCLUSIF (UN SEUL MARQUEUR À LA FOIS) ---
-
-    col_lock1, col_lock2 = st.columns([3, 1])
-
-    if est_editeur:
-
-        col_lock1.success("🟢 **Vous avez la main exclusive pour la saisie et la validation du match.**")
-
-        with col_lock2:
-
-            if st.button("🔓 Céder la main", use_container_width=True, help="Sauvegarde automatiquement le tournoi et le match sur le disque avant de libérer la main"):
-
-                with st.spinner("Sauvegarde et libération de la main..."):
-
-                    ceder_la_main_avec_sauvegarde(my_session_id)
-
-                st.rerun()
-
-    elif est_spectateur:
-
-        col_lock1.info("👁️ **Mode spectateur (Lecture seule) :** Vous consultez le match en direct. La saisie et l'administration sont désactivées.")
-
-        with col_lock2:
-
-            st.button("⚡ Prendre la main", use_container_width=True, disabled=True, help="Le bouton Prendre la main est désactivé en mode spectateur (mot de passe requis)")
-
-            if st.button("🔑 Connexion éditeur", use_container_width=True, help="Se connecter avec mot de passe pour éditer ou administrer"):
-
-                st.session_state["est_spectateur"] = False
-
-                st.session_state["authentifie"] = False
-
-                st.rerun()
-
-    else:
-
-        if autre_editeur_actif:
-
-            mins = temps_restant_verrou // 60
-
-            secs = temps_restant_verrou % 60
-
-            col_lock1.warning(f"🔒 **Mode consultation (Lecture seule) :** Un autre utilisateur effectue actuellement la saisie. Vos champs sont verrouillés pour éviter les conflits. *(Inactivité restante : {mins}m {secs:02d}s)*")
-
-        else:
-
-            col_lock1.info("🔒 **Mode consultation (Lecture seule) :** Vous êtes en mode lecture. La feuille est disponible pour être saisie.")
-
-
-
-        with col_lock2:
-
-            if st.button("⚡ Prendre la main", use_container_width=True, help="Prend le contrôle de la saisie, charge les sauvegardes du tournoi et du match depuis le disque et active l'édition"):
-
-                with st.spinner("Prise de la main et rechargement des sauvegardes..."):
-
-                    prendre_la_main_avec_rechargement(my_session_id)
-
-                st.rerun()
-
-
-
-    # --- BOUTONS D'ACTION HAUT DE PAGE (RESTAURER / ANNULER EFFACEMENT / NOUVEAU MATCH) ---
-
-    a_corbeille = os.path.exists(CORBEILLE_FILE)
-
-    date_sauv_str = sauvegarde_existante.get("date", "")
-
-
-
-    if not est_spectateur:
-
-        if a_corbeille:
-
-            col_h1, col_h2, col_h3, col_h_scan, col_h4 = st.columns([1.6, 1.1, 1.2, 1.4, 1.1])
-
-        else:
-
-            col_h1, col_h2, col_h_scan, col_h4 = st.columns([1.8, 1.1, 1.5, 1.1])
-
-
-
-        if date_sauv_str:
-
-            col_h1.caption(f"💾 *Dernière sauvegarde : {date_sauv_str}*")
-
-
-
-        with col_h2:
-
-            with st.popover(
-
-                "🔄 Restaurer saisie", 
-
-                use_container_width=True, 
-
-                disabled=not est_editeur, 
-
-                help="✅ Sauvegarde automatique active.\nEn cas de coupure, cliquez sur 'Restaurer' pour récupérer votre saisie."
-
-            ):
-
-                st.markdown("### 🔄 Restauration")
-
-                st.write("Voulez-vous restaurer les données de la dernière sauvegarde automatique ?")
-
-                if date_sauv_str:
-
-                    st.caption(f"💾 *Dernière sauvegarde : {date_sauv_str}*")
-
-                st.caption("⚠️ *Les champs actuels seront remplacés par l'état enregistré.*")
-
-                if st.button("🔵 Confirmer la restauration", type="primary", use_container_width=True):
-
-                    data_a_restaurer = charger_sauvegarde()
-
-                    if data_a_restaurer and "matchs" in data_a_restaurer:
-
-                        restaurer_session(data_a_restaurer)
-
-                        st.success("✅ Données récupérées avec succès !")
-
-                        st.rerun()
-
-                    else:
-
-                        st.warning("⚠️ Aucune sauvegarde valide trouvée.")
-
-    
-
-        if a_corbeille:
-
-            with col_h3:
-
-                if st.button("↩️ Annuler effacement", use_container_width=True, disabled=not est_editeur, help="Restaure le match qui vient d'être effacé par 'Nouveau match'"):
-
-                    try:
-
-                        with open(CORBEILLE_FILE, "r", encoding="utf-8") as f:
-
-                            data_annulee = json.load(f)
-
-                        if data_annulee and "matchs" in data_annulee:
-
-                            restaurer_session(data_annulee)
-
-                            sauvegarder_donnees(data_annulee)
-
-                            try:
-
-                                os.remove(CORBEILLE_FILE)
-
-                            except Exception:
-
-                                pass
-
-                            st.success("✅ Match précédent restauré avec succès !")
-
-                            st.rerun()
-
-                    except Exception as e:
-
-                        st.error(f"Erreur lors de la récupération : {e}")
-
-    
-
-        with col_h_scan:
-
-            st.button(
-
-                "📷 Scanner photo IA",
-
-                key="btn_top_open_scanner_ia",
-
-                on_click=cb_scanner_feuille,
-
-                use_container_width=True,
-
-                help="Numériser une feuille de match papier avec l'appareil photo ou une image"
-
-            )
-
-
-
-        with col_h4:
-
-            with st.popover("🗑️ Nouveau match", use_container_width=True, disabled=not est_editeur):
-
-                st.markdown("### ⚠️ Réinitialisation")
-
-                st.write("Voulez-vous vraiment effacer la saisie du match en cours ?")
-
-                st.caption("💡 *Une copie de secours est automatiquement conservée. Vous pourrez annuler en cas d'erreur.*")
-
-                if st.button("🔴 Confirmer et tout effacer", type="primary", use_container_width=True):
-
-                    # 1. Sauvegarder dans la corbeille avant d'effacer
-
-                    if os.path.exists(BACKUP_FILE):
-
-                        try:
-
-                            import shutil
-
-                            shutil.copyfile(BACKUP_FILE, CORBEILLE_FILE)
-
-                        except Exception:
-
-                            pass
-
-                    elif "sauvegarde_existante" in locals() and sauvegarde_existante:
-
-                        try:
-
-                            with open(CORBEILLE_FILE, "w", encoding="utf-8") as f:
-
-                                json.dump(sauvegarde_existante, f, ensure_ascii=False, indent=4)
-
-                        except Exception:
-
-                            pass
-
-    
-
-                    # 2. Supprimer la sauvegarde active
-
-                    if os.path.exists(BACKUP_FILE):
-
-                        try:
-
-                            os.remove(BACKUP_FILE)
-
-                        except Exception:
-
-                            pass
-
-    
-
-                    # 3. Conserver l'authentification, l'identifiant de session et l'état de consultation
-
-                    auth_ok = st.session_state.get("authentifie", False)
-
-                    admin_ok = st.session_state.get("est_admin", False)
-
-                    spec_ok = st.session_state.get("est_spectateur", False)
-
-                    user_sess = st.session_state.get("user_session_id")
-
-                    mode_c = st.session_state.get("mode_consultation", False)
-
-                    st.session_state.clear()
-
-                    st.session_state["authentifie"] = auth_ok
-
-                    st.session_state["est_admin"] = admin_ok
-
-                    st.session_state["est_spectateur"] = spec_ok
-
-                    if user_sess:
-
-                        st.session_state["user_session_id"] = user_sess
-
-                    st.session_state["mode_consultation"] = mode_c
-
-                    st.session_state["app_initialisee"] = True
-
-                    st.session_state["match_en_cours_deja_valide"] = False
-
-    
-
-                    # 4. Remise à zéro explicite de toutes les manches (0 - 0)
-
-                    for num in range(1, 10):
-
-                        st.session_state[f"s_a_{num}"] = 0
-
-                        st.session_state[f"s_b_{num}"] = 0
-
-    
-
-                    # 5. Réinitialisation des présences (tous présents), moyennes et scores par défaut
-
-                    for p_id in ["j1_rec", "j2_rec", "j3_rec", "j1_vis", "j2_vis", "j3_vis"]:
-
-                        st.session_state[f"pres_{p_id}"] = True
-
-                        st.session_state[f"pts_{p_id}"] = 0
-
-                        st.session_state[f"moy_{p_id}"] = 0.625
-
-                        st.session_state[f"prev_state_{p_id}"] = True
-
-                        st.session_state[f"prev_pts_{p_id}"] = 0
-
-                        st.session_state[f"cust_{p_id}"] = ""
-
-    
-
-                    # 6. Réinitialisation des noms personnalisés
-
-                    st.session_state["input_custom_rec"] = "Équipe 1"
-
-                    st.session_state["input_custom_vis"] = "Équipe 2"
-
-    
-
-                    st.rerun()
-
-    
-
-        if a_corbeille:
-
-            st.info("ℹ️ Un match en cours a été effacé récemment. Si c'était une erreur, cliquez sur **« ↩️ Annuler effacement »** ci-dessus pour le récupérer.")
-
-
-
-        st.divider()
-
-    else:
-
-        if date_sauv_str:
-
-            st.caption(f"💾 *Dernière mise à jour du marqueur : {date_sauv_str}*")
-
-        st.divider()
-
-
-
+def _sauver_etat_widgets_feuille():
+    """Sauvegarde les valeurs des widgets de la feuille dans une clé non-widget persistante."""
+    snap = {
+        "s_a": {n: int(st.session_state.get(f"s_a_{n}", 0)) for n in range(1, 10) if f"s_a_{n}" in st.session_state},
+        "s_b": {n: int(st.session_state.get(f"s_b_{n}", 0)) for n in range(1, 10) if f"s_b_{n}" in st.session_state},
+    }
+    for k_ui in ("opt_auto_8_actif", "opt_replier_manches_terminees", "radio_filtre_ronde_manches", "toggle_voir_resultats_editeur", "choix_match_vue"):
+        if k_ui in st.session_state:
+            snap[k_ui] = st.session_state[k_ui]
+    st.session_state["_feuille_widgets_persist"] = snap
+
+
+def _restaurer_etat_widgets_feuille():
+    """Restaure les clés de widgets évincées par Streamlit lors du passage sur un autre onglet."""
+    snap = st.session_state.get("_feuille_widgets_persist")
+    if not isinstance(snap, dict):
+        return
+    for n, v in snap.get("s_a", {}).items():
+        if f"s_a_{n}" not in st.session_state:
+            st.session_state[f"s_a_{n}"] = v
+    for n, v in snap.get("s_b", {}).items():
+        if f"s_b_{n}" not in st.session_state:
+            st.session_state[f"s_b_{n}"] = v
+    for k_ui in ("opt_auto_8_actif", "opt_replier_manches_terminees", "radio_filtre_ronde_manches", "toggle_voir_resultats_editeur", "choix_match_vue"):
+        if k_ui in snap and k_ui not in st.session_state:
+            st.session_state[k_ui] = snap[k_ui]
+
+
+def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_session_id, noms_equipes, equipes_disponibles):
+    """Affiche la barre latérale permanente (Paramètres du Match, Jukebox, Déconnexion) et prépare les données d alignement."""
     # --- BARRE LATÉRALE : SÉLECTION DU MATCH ET JOUEURS ---
 
     st.sidebar.header("📋 Paramètres du Match")
@@ -40087,9 +39828,7 @@ with tab_feuille:
 
     absents_detectes = [f"{j['nom']} ({j['equipe']}) — moy: {j['moyenne']:.3f} → {j['pts_absent']} pts" for j in dict_joueurs.values() if not j["present"]]
 
-    if absents_detectes:
 
-        st.warning(f"⚠️ **Joueur(s) absent(s) :** {', '.join(absents_detectes)}. Leurs scores de défaut sont automatiquement appliqués dans leurs manches respectives.")
 
 
 
@@ -40148,6 +39887,415 @@ with tab_feuille:
         
 
         return tot_rec, tot_vis, pts_j, details_manches
+
+    return {
+        "equipe_receveur": equipe_receveur,
+        "equipe_visiteur": equipe_visiteur,
+        "choix_rec": choix_rec,
+        "choix_vis": choix_vis,
+        "roster_rec": roster_rec,
+        "roster_vis": roster_vis,
+        "sel_j1_rec": sel_j1_rec,
+        "sel_j2_rec": sel_j2_rec,
+        "sel_j3_rec": sel_j3_rec,
+        "sel_j1_vis": sel_j1_vis,
+        "sel_j2_vis": sel_j2_vis,
+        "sel_j3_vis": sel_j3_vis,
+        "dict_joueurs": dict_joueurs,
+        "matchs_pairs": matchs_pairs,
+        "no_sais_sb": no_sais_sb,
+        "sem_sais_sb": sem_sais_sb,
+        "absents_detectes": absents_detectes,
+        "calculer_totaux_actuels": calculer_totaux_actuels,
+    }
+
+num_saison_glob = st.session_state.get("saison_active_selectionnee", 1)
+historique_matchs = filtrer_matchs_par_saison(charger_historique_matchs(num_saison_glob), num_saison_glob)
+
+est_admin = st.session_state.get("est_admin", False)
+
+
+
+_ctx_sb = _afficher_barre_laterale_et_preparer_match(
+    est_spectateur=est_spectateur,
+    est_editeur=est_editeur,
+    my_session_id=my_session_id,
+    noms_equipes=noms_equipes,
+    equipes_disponibles=equipes_disponibles,
+)
+equipe_receveur = _ctx_sb["equipe_receveur"]
+equipe_visiteur = _ctx_sb["equipe_visiteur"]
+choix_rec = _ctx_sb["choix_rec"]
+choix_vis = _ctx_sb["choix_vis"]
+roster_rec = _ctx_sb["roster_rec"]
+roster_vis = _ctx_sb["roster_vis"]
+sel_j1_rec = _ctx_sb["sel_j1_rec"]
+sel_j2_rec = _ctx_sb["sel_j2_rec"]
+sel_j3_rec = _ctx_sb["sel_j3_rec"]
+sel_j1_vis = _ctx_sb["sel_j1_vis"]
+sel_j2_vis = _ctx_sb["sel_j2_vis"]
+sel_j3_vis = _ctx_sb["sel_j3_vis"]
+dict_joueurs = _ctx_sb["dict_joueurs"]
+matchs_pairs = _ctx_sb["matchs_pairs"]
+no_sais_sb = _ctx_sb["no_sais_sb"]
+sem_sais_sb = _ctx_sb["sem_sais_sb"]
+absents_detectes = _ctx_sb["absents_detectes"]
+calculer_totaux_actuels = _ctx_sb["calculer_totaux_actuels"]
+
+_options_onglets_principaux = [
+    "📅 Horaire de la Saison",
+    "🎱 Feuille de match & Consultation",
+    "📈 Statistiques & Progression",
+    "🏆 Tournois",
+]
+if est_admin and not est_spectateur:
+    _options_onglets_principaux.append("⚙️ Administration")
+
+if st.session_state.get("nav_onglet_principal") not in _options_onglets_principaux:
+    st.session_state["nav_onglet_principal"] = _options_onglets_principaux[0]
+
+st.markdown('<div class="saphir-main-tabs-anchor"></div>', unsafe_allow_html=True)
+onglet_actif = st.radio(
+    "Navigation principale",
+    options=_options_onglets_principaux,
+    horizontal=True,
+    label_visibility="collapsed",
+    key="nav_onglet_principal",
+)
+
+if onglet_actif == "🎱 Feuille de match & Consultation":
+    _restaurer_etat_widgets_feuille()
+    if absents_detectes:
+        st.warning(f"⚠️ **Joueur(s) absent(s) :** {', '.join(absents_detectes)}. Leurs scores de défaut sont automatiquement appliqués dans leurs manches respectives.")
+
+    # --- BANDEAU D'ÉTAT DU VERROU EXCLUSIF (UN SEUL MARQUEUR À LA FOIS) ---
+
+    col_lock1, col_lock2 = st.columns([3, 1])
+
+    if est_editeur:
+
+        col_lock1.success("🟢 **Vous avez la main exclusive pour la saisie et la validation du match.**")
+
+        with col_lock2:
+
+            if st.button("🔓 Céder la main", use_container_width=True, help="Sauvegarde automatiquement le tournoi et le match sur le disque avant de libérer la main"):
+
+                with st.spinner("Sauvegarde et libération de la main..."):
+
+                    ceder_la_main_avec_sauvegarde(my_session_id)
+
+                st.rerun()
+
+    elif est_spectateur:
+
+        col_lock1.info("👁️ **Mode spectateur (Lecture seule) :** Vous consultez le match en direct. La saisie et l'administration sont désactivées.")
+
+        with col_lock2:
+
+            st.button("⚡ Prendre la main", use_container_width=True, disabled=True, help="Le bouton Prendre la main est désactivé en mode spectateur (mot de passe requis)")
+
+            if st.button("🔑 Connexion éditeur", use_container_width=True, help="Se connecter avec mot de passe pour éditer ou administrer"):
+
+                st.session_state["est_spectateur"] = False
+
+                st.session_state["authentifie"] = False
+
+                st.rerun()
+
+    else:
+
+        if autre_editeur_actif:
+
+            mins = temps_restant_verrou // 60
+
+            secs = temps_restant_verrou % 60
+
+            col_lock1.warning(f"🔒 **Mode consultation (Lecture seule) :** Un autre utilisateur effectue actuellement la saisie. Vos champs sont verrouillés pour éviter les conflits. *(Inactivité restante : {mins}m {secs:02d}s)*")
+
+        else:
+
+            col_lock1.info("🔒 **Mode consultation (Lecture seule) :** Vous êtes en mode lecture. La feuille est disponible pour être saisie.")
+
+
+
+        with col_lock2:
+
+            if st.button("⚡ Prendre la main", use_container_width=True, help="Prend le contrôle de la saisie, charge les sauvegardes du tournoi et du match depuis le disque et active l'édition"):
+
+                with st.spinner("Prise de la main et rechargement des sauvegardes..."):
+
+                    prendre_la_main_avec_rechargement(my_session_id)
+
+                st.rerun()
+
+
+
+    # --- BOUTONS D'ACTION HAUT DE PAGE (RESTAURER / ANNULER EFFACEMENT / NOUVEAU MATCH) ---
+
+    a_corbeille = os.path.exists(CORBEILLE_FILE)
+
+    date_sauv_str = sauvegarde_existante.get("date", "")
+
+
+
+    if not est_spectateur:
+
+        if a_corbeille:
+
+            col_h1, col_h2, col_h3, col_h_scan, col_h4 = st.columns([1.6, 1.1, 1.2, 1.4, 1.1])
+
+        else:
+
+            col_h1, col_h2, col_h_scan, col_h4 = st.columns([1.8, 1.1, 1.5, 1.1])
+
+
+
+        if date_sauv_str:
+
+            col_h1.caption(f"💾 *Dernière sauvegarde : {date_sauv_str}*")
+
+
+
+        with col_h2:
+
+            with st.popover(
+
+                "🔄 Restaurer saisie", 
+
+                use_container_width=True, 
+
+                disabled=not est_editeur, 
+
+                help="✅ Sauvegarde automatique active.\nEn cas de coupure, cliquez sur 'Restaurer' pour récupérer votre saisie."
+
+            ):
+
+                st.markdown("### 🔄 Restauration")
+
+                st.write("Voulez-vous restaurer les données de la dernière sauvegarde automatique ?")
+
+                if date_sauv_str:
+
+                    st.caption(f"💾 *Dernière sauvegarde : {date_sauv_str}*")
+
+                st.caption("⚠️ *Les champs actuels seront remplacés par l'état enregistré.*")
+
+                if st.button("🔵 Confirmer la restauration", type="primary", use_container_width=True):
+
+                    data_a_restaurer = charger_sauvegarde()
+
+                    if data_a_restaurer and "matchs" in data_a_restaurer:
+
+                        restaurer_session(data_a_restaurer)
+
+                        st.success("✅ Données récupérées avec succès !")
+
+                        st.rerun()
+
+                    else:
+
+                        st.warning("⚠️ Aucune sauvegarde valide trouvée.")
+
+    
+
+        if a_corbeille:
+
+            with col_h3:
+
+                if st.button("↩️ Annuler effacement", use_container_width=True, disabled=not est_editeur, help="Restaure le match qui vient d'être effacé par 'Nouveau match'"):
+
+                    try:
+
+                        with open(CORBEILLE_FILE, "r", encoding="utf-8") as f:
+
+                            data_annulee = json.load(f)
+
+                        if data_annulee and "matchs" in data_annulee:
+
+                            restaurer_session(data_annulee)
+
+                            sauvegarder_donnees(data_annulee)
+
+                            try:
+
+                                os.remove(CORBEILLE_FILE)
+
+                            except Exception:
+
+                                pass
+
+                            st.success("✅ Match précédent restauré avec succès !")
+
+                            st.rerun()
+
+                    except Exception as e:
+
+                        st.error(f"Erreur lors de la récupération : {e}")
+
+    
+
+        with col_h_scan:
+
+            st.button(
+
+                "📷 Scanner photo IA",
+
+                key="btn_top_open_scanner_ia",
+
+                on_click=cb_scanner_feuille,
+
+                use_container_width=True,
+
+                help="Numériser une feuille de match papier avec l'appareil photo ou une image"
+
+            )
+
+
+
+        with col_h4:
+
+            with st.popover("🗑️ Nouveau match", use_container_width=True, disabled=not est_editeur):
+
+                st.markdown("### ⚠️ Réinitialisation")
+
+                st.write("Voulez-vous vraiment effacer la saisie du match en cours ?")
+
+                st.caption("💡 *Une copie de secours est automatiquement conservée. Vous pourrez annuler en cas d'erreur.*")
+
+                if st.button("🔴 Confirmer et tout effacer", type="primary", use_container_width=True):
+
+                    # 1. Sauvegarder dans la corbeille avant d'effacer
+
+                    if os.path.exists(BACKUP_FILE):
+
+                        try:
+
+                            import shutil
+
+                            shutil.copyfile(BACKUP_FILE, CORBEILLE_FILE)
+
+                        except Exception:
+
+                            pass
+
+                    elif "sauvegarde_existante" in locals() and sauvegarde_existante:
+
+                        try:
+
+                            with open(CORBEILLE_FILE, "w", encoding="utf-8") as f:
+
+                                json.dump(sauvegarde_existante, f, ensure_ascii=False, indent=4)
+
+                        except Exception:
+
+                            pass
+
+    
+
+                    # 2. Supprimer la sauvegarde active
+
+                    if os.path.exists(BACKUP_FILE):
+
+                        try:
+
+                            os.remove(BACKUP_FILE)
+
+                        except Exception:
+
+                            pass
+
+    
+
+                    # 3. Conserver l'authentification, l'identifiant de session et l'état de consultation
+
+                    auth_ok = st.session_state.get("authentifie", False)
+
+                    admin_ok = st.session_state.get("est_admin", False)
+
+                    spec_ok = st.session_state.get("est_spectateur", False)
+
+                    user_sess = st.session_state.get("user_session_id")
+
+                    mode_c = st.session_state.get("mode_consultation", False)
+
+                    st.session_state.clear()
+
+                    st.session_state["authentifie"] = auth_ok
+
+                    st.session_state["est_admin"] = admin_ok
+
+                    st.session_state["est_spectateur"] = spec_ok
+
+                    if user_sess:
+
+                        st.session_state["user_session_id"] = user_sess
+
+                    st.session_state["mode_consultation"] = mode_c
+
+                    st.session_state["app_initialisee"] = True
+
+                    st.session_state["match_en_cours_deja_valide"] = False
+
+    
+
+                    # 4. Remise à zéro explicite de toutes les manches (0 - 0)
+
+                    for num in range(1, 10):
+
+                        st.session_state[f"s_a_{num}"] = 0
+
+                        st.session_state[f"s_b_{num}"] = 0
+
+    
+
+                    # 5. Réinitialisation des présences (tous présents), moyennes et scores par défaut
+
+                    for p_id in ["j1_rec", "j2_rec", "j3_rec", "j1_vis", "j2_vis", "j3_vis"]:
+
+                        st.session_state[f"pres_{p_id}"] = True
+
+                        st.session_state[f"pts_{p_id}"] = 0
+
+                        st.session_state[f"moy_{p_id}"] = 0.625
+
+                        st.session_state[f"prev_state_{p_id}"] = True
+
+                        st.session_state[f"prev_pts_{p_id}"] = 0
+
+                        st.session_state[f"cust_{p_id}"] = ""
+
+    
+
+                    # 6. Réinitialisation des noms personnalisés
+
+                    st.session_state["input_custom_rec"] = "Équipe 1"
+
+                    st.session_state["input_custom_vis"] = "Équipe 2"
+
+    
+
+                    st.rerun()
+
+    
+
+        if a_corbeille:
+
+            st.info("ℹ️ Un match en cours a été effacé récemment. Si c'était une erreur, cliquez sur **« ↩️ Annuler effacement »** ci-dessus pour le récupérer.")
+
+
+
+        st.divider()
+
+    else:
+
+        if date_sauv_str:
+
+            st.caption(f"💾 *Dernière mise à jour du marqueur : {date_sauv_str}*")
+
+        st.divider()
+
+
+
 
 
 
@@ -40987,22 +41135,7 @@ with tab_feuille:
 
         else:
 
-            # Conteneur pour le Bandeau Scoreboard Live (rempli après la lecture des 9 manches pour garantir des totaux 100% synchronisés)
-
-            conteneur_scoreboard_live = st.container()
-
-            afficher_dashboard = st.toggle(
-
-                "📊 **Afficher le détail des points individuels en direct**",
-
-                value=st.session_state.get("toggle_voir_resultats_editeur", False),
-
-                key="toggle_voir_resultats_editeur"
-
-            )
-
-            conteneur_detail_individuel_live = st.container()
-
+            pass
 
 
     mode_vue_courant = st.session_state.get("mode_vue_active")
@@ -41131,1393 +41264,1408 @@ with tab_feuille:
 
 
 
-        # --- MODULE 1 : BARRE DE CONTRÔLE ERGONOMIQUE DES 9 MANCHES ---
-
-        with st.container(border=True):
-
-            c_erg1, c_erg2, c_erg3 = st.columns([2.3, 1.05, 1.05])
-
-            with c_erg1:
-
-                filtre_ronde = st.radio(
-
-                    "🎯 Affichage des manches :",
-
-                    options=[
-
-                        "📋 Toutes (1-9)",
-
-                        "1️⃣ Ronde 1 (M1-M3)",
-
-                        "2️⃣ Ronde 2 (M4-M6)",
-
-                        "3️⃣ Ronde 3 (M7-M9)",
-
-                        "⏳ À jouer"
-
-                    ],
-
-                    horizontal=True,
-
-                    key="radio_filtre_ronde_manches"
-
-                )
-
-            with c_erg2:
-
-                st.write("")
-
-                opt_auto_8 = st.toggle(
-
-                    "⚡ Auto-8 intelligent",
-
-                    value=st.session_state.get("opt_auto_8_actif", True),
-
-                    key="opt_auto_8_actif",
-
-                    help="Dès que vous sélectionnez le score du joueur perdant (1 à 7), l'adversaire reçoit automatiquement 8 points !"
-
-                )
-
-            with c_erg3:
-
-                st.write("")
-
-                opt_replier_term = st.toggle(
-
-                    "🔽 Replier terminées",
-
-                    value=st.session_state.get("opt_replier_manches_terminees", False),
-
-                    key="opt_replier_manches_terminees",
-
-                    help="Replie automatiquement les manches dont le pointage est déjà saisi pour garder l'écran compact sur mobile."
-
-                )
-
-
-
-        d_cand_live = st.session_state.get("date_match_feuille_scanned") or st.session_state.get("date_match_feuille")
-        date_du_match_init = normaliser_date_match_feuille(d_cand_live, equipe_receveur, equipe_visiteur)
-
-        donnees_a_sauvegarder = {
-
-            "date": date_du_match_init,
-
-            "date_match": date_du_match_init,
-
-            "date_enregistrement": datetime.now().strftime("%d/%m/%Y à %H:%M"),
-
-            "derniere_mise_a_jour": datetime.now().strftime("%H:%M:%S"),
-
-            "receveur": equipe_receveur,
-
-            "visiteur": equipe_visiteur,
-
-            "choix_rec": choix_rec,
-
-            "choix_vis": choix_vis,
-
-            "input_custom_rec": st.session_state.get("input_custom_rec", ""),
-
-            "input_custom_vis": st.session_state.get("input_custom_vis", ""),
-
-            "sel_j1_rec": sel_j1_rec,
-
-            "sel_j2_rec": sel_j2_rec,
-
-            "sel_j3_rec": sel_j3_rec,
-
-            "sel_j1_vis": sel_j1_vis,
-
-            "sel_j2_vis": sel_j2_vis,
-
-            "sel_j3_vis": sel_j3_vis,
-
-            "joueurs": {p_id: {"nom": j["nom"], "present": j["present"], "moyenne": j.get("moyenne", 0.0), "pts_absent": j["pts_absent"]} for p_id, j in dict_joueurs.items()},
-
-            "matchs": {}
-
-        }
-
-
-
-        manches_invalides = []
-
-
-
-        for num_manche, id_a, id_b in matchs_pairs:
-
-            info_a = dict_joueurs[id_a]
-
-            info_b = dict_joueurs[id_b]
-
-            joueur_a = info_a["nom"]
-
-            joueur_b = info_b["nom"]
-
-            a_pres = info_a["present"]
-
-            b_pres = info_b["present"]
-
-
-
-            moy_a_val = float(info_a.get("moyenne", 0.0)) or obtenir_moyenne_joueur(joueur_a)
-
-            moy_b_val = float(info_b.get("moyenne", 0.0)) or obtenir_moyenne_joueur(joueur_b)
-
-            calc_sc_a = calculer_score_absent(moy_a_val)
-
-            calc_sc_b = calculer_score_absent(moy_b_val)
-
-
-
-            status_label = ""
-
-            manche_forfait = (not a_pres or not b_pres)
-
-            if manche_forfait:
-
-                init_val_a = calc_sc_a
-
-                init_val_b = calc_sc_b
-
-                if not a_pres and not b_pres:
-
-                    status_label = f" 🔒 (2 absents : {calc_sc_a} pts vs {calc_sc_b} pts - Verrouillé)"
-
-                elif not a_pres:
-
-                    status_label = f" 🔒 ({joueur_a} absent : {calc_sc_a} pts vs {joueur_b} {calc_sc_b} pts selon moyennes - Verrouillé)"
-
-                else:
-
-                    status_label = f" 🔒 ({joueur_b} absent : {calc_sc_b} pts vs {joueur_a} {calc_sc_a} pts selon moyennes - Verrouillé)"
-
-            else:
-
-                init_val_a = 0
-
-                init_val_b = 0
-
-
-
-            options_scores = [0, 1, 2, 3, 4, 5, 6, 7, 8]
-
-
-
-            if manche_forfait:
-
-                st.session_state[f"s_a_{num_manche}"] = max(0, min(8, int(init_val_a)))
-
-                st.session_state[f"s_b_{num_manche}"] = max(0, min(8, int(init_val_b)))
-
-            else:
-
-                if f"s_a_{num_manche}" not in st.session_state:
-
-                    st.session_state[f"s_a_{num_manche}"] = 0
-
-                if f"s_b_{num_manche}" not in st.session_state:
-
-                    st.session_state[f"s_b_{num_manche}"] = 0
-
-
-
-            cur_sa = int(st.session_state.get(f"s_a_{num_manche}", init_val_a))
-
-            if cur_sa not in options_scores:
-
-                cur_sa = max(0, min(8, cur_sa))
-
-            idx_sa = options_scores.index(cur_sa)
-
-
-
-            cur_sb = int(st.session_state.get(f"s_b_{num_manche}", init_val_b))
-
-            if cur_sb not in options_scores:
-
-                cur_sb = max(0, min(8, cur_sb))
-
-            idx_sb = options_scores.index(cur_sb)
-
-
-
-            est_manche_jouee = bool(manche_forfait or cur_sa > 0 or cur_sb > 0)
-
-
-
-            # Filtrage d'affichage selon la Ronde choisie
-
-            afficher_cette_manche = True
-
-            if filtre_ronde == "1️⃣ Ronde 1 (M1-M3)" and num_manche not in (1, 2, 3):
-
-                afficher_cette_manche = False
-
-            elif filtre_ronde == "2️⃣ Ronde 2 (M4-M6)" and num_manche not in (4, 5, 6):
-
-                afficher_cette_manche = False
-
-            elif filtre_ronde == "3️⃣ Ronde 3 (M7-M9)" and num_manche not in (7, 8, 9):
-
-                afficher_cette_manche = False
-
-            elif filtre_ronde == "⏳ À jouer" and est_manche_jouee:
-
-                afficher_cette_manche = False
-
-
-
-            if not afficher_cette_manche:
-
-                score_a = cur_sa
-
-                score_b = cur_sb
-
-            else:
-
-                if opt_replier_term and est_manche_jouee:
-
-                    gagnant_txt = f"🏆 {joueur_a}" if cur_sa > cur_sb else (f"🏆 {joueur_b}" if cur_sb > cur_sa else "⚖️ Égalité")
-
-                    st.success(f"✅ **Manche {num_manche} terminée :** {joueur_a} (**{cur_sa}**) — (**{cur_sb}**) {joueur_b} • {gagnant_txt}")
-
-
-
-                # IMPORTANT : Le titre du st.expander doit rester statique vis-à-vis des scores pour que Streamlit conserve l'état des champs numériques
-
-                with st.expander(
-
-                    f"Manche {num_manche} : {joueur_a} ({equipe_receveur}) vs {joueur_b} ({equipe_visiteur}){status_label}",
-
-                    expanded=(not est_manche_jouee if opt_replier_term else True)
-
-                ):
-
-                    disabled_a = (not est_editeur) or manche_forfait
-
-                    disabled_b = (not est_editeur) or manche_forfait
-
-
-
-                    if not manche_forfait and est_editeur:
-
-                        qb1, qb2 = st.columns(2)
-
-                        with qb1:
-
-                            st.button(
-
-                                f"🏆 8 pts — {joueur_a}",
-
-                                key=f"btn_q8_a_{num_manche}",
-
-                                use_container_width=True,
-
-                                type="primary" if cur_sa == 8 else "secondary",
-
-                                on_click=cb_victoire_rapide_8pts,
-
-                                args=(num_manche, "a"),
-
-                                help=f"Attribuer immédiatement 8 points à {joueur_a}"
-
-                            )
-
-                        with qb2:
-
-                            st.button(
-
-                                f"🏆 8 pts — {joueur_b}",
-
-                                key=f"btn_q8_b_{num_manche}",
-
-                                use_container_width=True,
-
-                                type="primary" if cur_sb == 8 else "secondary",
-
-                                on_click=cb_victoire_rapide_8pts,
-
-                                args=(num_manche, "b"),
-
-                                help=f"Attribuer immédiatement 8 points à {joueur_b}"
-
-                            )
-
-
-
-                    c1, c2 = st.columns(2)
-
-
-
-                    with c1:
-
-                        badge_lbl_a = f" [Absent : {init_val_a} pts 🔒]" if not a_pres else (f" [Score calculé selon moyenne : {init_val_a} pts 🔒]" if not b_pres else "")
-
-                        label_champ_a = f"🔵 Points de {joueur_a} ({equipe_receveur}){badge_lbl_a}"
-
-                        score_a = int(st.selectbox(
-
-                            label_champ_a, 
-
-                            options=options_scores,
-
-                            index=idx_sa,
-
-                            key=f"s_a_{num_manche}",
-
-                            on_change=cb_changement_score_manche,
-
-                            args=(num_manche, "a"),
-
-                            disabled=disabled_a,
-
-                            help="🔒 Score verrouillé calculé automatiquement selon la moyenne en raison d'une absence." if manche_forfait else "Sélectionnez le score de la manche (0 à 8)."
-
-                        ))
-
-
-
-                    with c2:
-
-                        badge_lbl_b = f" [Absent : {init_val_b} pts 🔒]" if not b_pres else (f" [Score calculé selon moyenne : {init_val_b} pts 🔒]" if not a_pres else "")
-
-                        label_champ_b = f"🟠 Points de {joueur_b} ({equipe_visiteur}){badge_lbl_b}"
-
-                        score_b = int(st.selectbox(
-
-                            label_champ_b, 
-
-                            options=options_scores,
-
-                            index=idx_sb,
-
-                            key=f"s_b_{num_manche}",
-
-                            on_change=cb_changement_score_manche,
-
-                            args=(num_manche, "b"),
-
-                            disabled=disabled_b,
-
-                            help="🔒 Score verrouillé calculé automatiquement selon la moyenne en raison d'une absence." if manche_forfait else "Sélectionnez le score de la manche (0 à 8)."
-
-                        ))
-
-                
-
-                    # Retour visuel immédiat (résultat permis sans obligation d'un score de 8)
-
-                    if score_a > score_b:
-
-                        st.caption(f"✅ **Manche {num_manche} — 🏆 Victoire de {joueur_a}** ({score_a} à {score_b})")
-
-                    elif score_b > score_a:
-
-                        st.caption(f"✅ **Manche {num_manche} — 🏆 Victoire de {joueur_b}** ({score_b} à {score_a})")
-
-                    elif score_a > 0 and score_a == score_b:
-
-                        st.caption(f"✅ **Manche {num_manche} — ⚖️ Égalité** ({score_a} à {score_b})")
-
-
-
-            donnees_a_sauvegarder["matchs"][str(num_manche)] = {
-
-                "score_a": int(score_a),
-
-                "score_b": int(score_b),
-
-                "joueur_a": joueur_a,
-
-                "joueur_b": joueur_b,
-
-                "joueur_a_absent": not a_pres,
-
-                "joueur_b_absent": not b_pres
-
-            }
-
-
-
-        # --- CALCULS FINAUX ET TOTAUX (PAR ÉQUIPE ET PAR JOUEUR) ---
-
-        total_pts_receveur = sum(int(m["score_a"]) for m in donnees_a_sauvegarder["matchs"].values())
-
-        total_pts_visiteur = sum(int(m["score_b"]) for m in donnees_a_sauvegarder["matchs"].values())
-
-
-
-        # Calcul des points individuels par joueur (3 manches par joueur = max 24 pts)
-
-        pts_joueurs = {p_id: 0 for p_id in dict_joueurs}
-
-        for num_m, id_a, id_b in matchs_pairs:
-
-            m = donnees_a_sauvegarder["matchs"].get(str(num_m), {})
-
-            pts_joueurs[id_a] += int(m.get("score_a", 0))
-
-            pts_joueurs[id_b] += int(m.get("score_b", 0))
-
-
-
-        donnees_a_sauvegarder["total_receveur"] = total_pts_receveur
-
-        donnees_a_sauvegarder["total_visiteur"] = total_pts_visiteur
-
-
-
-        # Mise à jour du Bandeau Scoreboard Live en haut de page avec les totaux exacts calculés ci-dessus
-
-        nb_manches_term = sum(
-
-            1 for m_v in donnees_a_sauvegarder["matchs"].values()
-
-            if (m_v["score_a"] > 0 or m_v["score_b"] > 0 or m_v.get("joueur_a_absent") or m_v.get("joueur_b_absent"))
-
-        )
-
-        pct_manches = int(round((nb_manches_term / 9.0) * 100))
-
-
-
-        if total_pts_receveur > total_pts_visiteur:
-
-            statut_live_txt = f"🏆 **{equipe_receveur}** mène par **+{total_pts_receveur - total_pts_visiteur} pt(s)**"
-
-        elif total_pts_visiteur > total_pts_receveur:
-
-            statut_live_txt = f"🏆 **{equipe_visiteur}** mène par **+{total_pts_visiteur - total_pts_receveur} pt(s)**"
-
-        else:
-
-            statut_live_txt = f"🤝 **Égalité parfaite** ({total_pts_receveur} - {total_pts_visiteur})"
-
-
-
-        ctx_scoreboard = conteneur_scoreboard_live if conteneur_scoreboard_live is not None else st.container()
-
-        with ctx_scoreboard:
+        @st.fragment
+        def _afficher_fragment_saisie_live():
+            conteneur_scoreboard_live = st.container()
+            afficher_dashboard = st.toggle(
+                "📊 **Afficher le détail des points individuels en direct**",
+                value=st.session_state.get("toggle_voir_resultats_editeur", False),
+                key="toggle_voir_resultats_editeur",
+            )
+            conteneur_detail_individuel_live = st.container()
+
+            # --- MODULE 1 : BARRE DE CONTRÔLE ERGONOMIQUE DES 9 MANCHES ---
 
             with st.container(border=True):
 
-                col_sb1, col_sb2, col_sb3 = st.columns([1.5, 2, 1.5])
+                c_erg1, c_erg2, c_erg3 = st.columns([2.3, 1.05, 1.05])
 
-                with col_sb1:
+                with c_erg1:
 
-                    st.caption("🔵 ÉQUIPE RECEVEUSE (🏠)")
+                    filtre_ronde = st.radio(
 
-                    st.subheader(equipe_receveur)
+                        "🎯 Affichage des manches :",
 
-                    st.metric("Total", f"{total_pts_receveur} pts")
+                        options=[
 
-                with col_sb2:
+                            "📋 Toutes (1-9)",
 
-                    st.markdown(f"##### {statut_live_txt}")
+                            "1️⃣ Ronde 1 (M1-M3)",
 
-                    st.caption(f"✅ {nb_manches_term}/9 manches terminées ({pct_manches}%)")
+                            "2️⃣ Ronde 2 (M4-M6)",
 
-                    st.progress(nb_manches_term / 9.0)
+                            "3️⃣ Ronde 3 (M7-M9)",
 
-                with col_sb3:
+                            "⏳ À jouer"
 
-                    st.caption("🟠 ÉQUIPE VISITEUSE (🚗)")
+                        ],
 
-                    st.subheader(equipe_visiteur)
+                        horizontal=True,
 
-                    st.metric("Total", f"{total_pts_visiteur} pts")
+                        key="radio_filtre_ronde_manches"
 
+                    )
 
+                with c_erg2:
 
-        if afficher_dashboard:
+                    st.write("")
 
-            ctx_detail = conteneur_detail_individuel_live if conteneur_detail_individuel_live is not None else st.container()
+                    opt_auto_8 = st.toggle(
 
-            with ctx_detail:
+                        "⚡ Auto-8 intelligent",
 
-                with st.container(border=True):
+                        value=st.session_state.get("opt_auto_8_actif", True),
 
-                    st.markdown("##### 👤 Points individuels cumulés en direct")
+                        key="opt_auto_8_actif",
 
-                    c_sc1, c_sc2 = st.columns(2)
+                        help="Dès que vous sélectionnez le score du joueur perdant (1 à 7), l'adversaire reçoit automatiquement 8 points !"
 
-                    c_sc1.metric(f"Total {equipe_receveur}", f"{total_pts_receveur} pts")
+                    )
 
-                    c_sc2.metric(f"Total {equipe_visiteur}", f"{total_pts_visiteur} pts")
+                with c_erg3:
 
+                    st.write("")
 
+                    opt_replier_term = st.toggle(
 
-                    col_pj1, col_pj2 = st.columns(2)
+                        "🔽 Replier terminées",
 
-                    with col_pj1:
+                        value=st.session_state.get("opt_replier_manches_terminees", False),
 
-                        st.markdown(f"**🏠 {equipe_receveur}**")
+                        key="opt_replier_manches_terminees",
 
-                        cr1, cr2, cr3 = st.columns(3)
-
-                        p1 = dict_joueurs["j1_rec"]
-
-                        p2 = dict_joueurs["j2_rec"]
-
-                        p3 = dict_joueurs["j3_rec"]
-
-                        cr1.metric(p1["nom"] + (" (Abs.)" if not p1["present"] else ""), f"{pts_joueurs['j1_rec']} pts")
-
-                        cr2.metric(p2["nom"] + (" (Abs.)" if not p2["present"] else ""), f"{pts_joueurs['j2_rec']} pts")
-
-                        cr3.metric(p3["nom"] + (" (Abs.)" if not p3["present"] else ""), f"{pts_joueurs['j3_rec']} pts")
-
-
-
-                    with col_pj2:
-
-                        st.markdown(f"**🚗 {equipe_visiteur}**")
-
-                        cv1, cv2, cv3 = st.columns(3)
-
-                        pv1 = dict_joueurs["j1_vis"]
-
-                        pv2 = dict_joueurs["j2_vis"]
-
-                        pv3 = dict_joueurs["j3_vis"]
-
-                        cv1.metric(pv1["nom"] + (" (Abs.)" if not pv1["present"] else ""), f"{pts_joueurs['j1_vis']} pts")
-
-                        cv2.metric(pv2["nom"] + (" (Abs.)" if not pv2["present"] else ""), f"{pts_joueurs['j2_vis']} pts")
-
-                        cv3.metric(pv3["nom"] + (" (Abs.)" if not pv3["present"] else ""), f"{pts_joueurs['j3_vis']} pts")
-
-
-
-        st.divider()
-
-        st.markdown("### 📊 Résultats et Totaux")
-
-
-
-        # 1. Totaux par équipe
-
-        col_res1, col_res2 = st.columns(2)
-
-        col_res1.metric(label=f"🏆 Total {equipe_receveur}", value=f"{total_pts_receveur} pts")
-
-        col_res2.metric(label=f"🏆 Total {equipe_visiteur}", value=f"{total_pts_visiteur} pts")
-
-
-
-        # 2. Totaux individuels par joueur
-
-        st.markdown("#### 👤 Points individuels par joueur")
-
-
-
-        col_rec_pts, col_vis_pts = st.columns(2)
-
-
-
-        with col_rec_pts:
-
-            st.markdown(f"**🏠 {equipe_receveur}**")
-
-            cr1, cr2, cr3 = st.columns(3)
-
-            p1 = dict_joueurs["j1_rec"]
-
-            p2 = dict_joueurs["j2_rec"]
-
-            p3 = dict_joueurs["j3_rec"]
-
-            cr1.metric(label=f"{p1['nom']}" + (" (Abs.)" if not p1['present'] else ""), value=f"{pts_joueurs['j1_rec']} pts")
-
-            cr2.metric(label=f"{p2['nom']}" + (" (Abs.)" if not p2['present'] else ""), value=f"{pts_joueurs['j2_rec']} pts")
-
-            cr3.metric(label=f"{p3['nom']}" + (" (Abs.)" if not p3['present'] else ""), value=f"{pts_joueurs['j3_rec']} pts")
-
-
-
-        with col_vis_pts:
-
-            st.markdown(f"**🚗 {equipe_visiteur}**")
-
-            cv1, cv2, cv3 = st.columns(3)
-
-            pv1 = dict_joueurs["j1_vis"]
-
-            pv2 = dict_joueurs["j2_vis"]
-
-            pv3 = dict_joueurs["j3_vis"]
-
-            cv1.metric(label=f"{pv1['nom']}" + (" (Abs.)" if not pv1['present'] else ""), value=f"{pts_joueurs['j1_vis']} pts")
-
-            cv2.metric(label=f"{pv2['nom']}" + (" (Abs.)" if not pv2['present'] else ""), value=f"{pts_joueurs['j2_vis']} pts")
-
-            cv3.metric(label=f"{pv3['nom']}" + (" (Abs.)" if not pv3['present'] else ""), value=f"{pts_joueurs['j3_vis']} pts")
-
-
-
-        st.divider()
-
-
-
-        # --- VALIDATION FINALE ET ENREGISTREMENT OFFICIEL ---
-
-        st.markdown("### 🚀 Validation finale et Enregistrement officiel")
-
-
-
-        dest_actuels = config_email.get("destinataires", "").strip()
-
-        if dest_actuels:
-
-            st.info(f"✉️ **Envoi automatique configuré vers :** `{dest_actuels}` *(modifiable dans l'Espace Administration ci-dessous)*")
-
-        else:
-
-            st.warning(f"⚠️ **Aucun destinataire configuré.** Ouvrez l'Espace Administration en bas de page pour configurer la messagerie.")
-
-
-
-        st.divider()
-
-
-
-        # --- VALIDATION FINALE DU MATCH ET ENVOI AUTOMATIQUE (Génération HTML à la demande) ---
-
-        d_cand_val = st.session_state.get("date_match_feuille_scanned") or st.session_state.get("date_match_feuille") or donnees_a_sauvegarder.get("date_match")
-        date_du_match = normaliser_date_match_feuille(d_cand_val, equipe_receveur, equipe_visiteur)
-        donnees_a_sauvegarder["date_match"] = date_du_match
-        donnees_a_sauvegarder["date"] = date_du_match
-
-
-
-        @st.dialog("📋 Sommaire & Approbation de la feuille de match", width="large")
-
-        def modal_sommaire_approbation(
-
-            equipe_rec,
-
-            equipe_vis,
-
-            matchs_dict,
-
-            tot_rec,
-
-            tot_vis,
-
-            pts_j,
-
-            dict_j,
-
-            d_match,
-
-            absents_det,
-
-            txt_res,
-
-            html_res,
-
-            cfg_email,
-
-            sess_id,
-
-            donnees_sauv,
-
-            roster_rec=None,
-
-            roster_vis=None,
-
-            est_deja_valide=False
-
-        ):
-
-            if est_deja_valide:
-
-                st.warning(
-
-                    "⚠️ **Ce match a déjà été validé et archivé officiellement.**\n\n"
-
-                    "Il ne peut pas être validé de nouveau afin d'éviter les doublons.\n\n"
-
-                    "👉 Si vous souhaitez modifier les résultats de ce match, veuillez utiliser l'option de modification **« ✏️ Rectifier un match archivé »** située dans la section **Espace Administration** en bas de page."
-
-                )
-
-                if st.button("Fermer", use_container_width=True):
-
-                    st.rerun()
-
-                return
-
-
-
-            st.markdown("### 🎱 Sommaire officiel de la rencontre")
-
-            st.caption(f"📅 **Date du match :** {d_match} &nbsp;|&nbsp; 🕒 **Enregistrement :** {datetime.now().strftime('%d/%m/%Y à %H:%M')}")
-
-
-
-            # Totaux par équipe
-
-            col_t1, col_t2 = st.columns(2)
-
-            vainq_rec = tot_rec > tot_vis
-
-            vainq_vis = tot_vis > tot_rec
-
-            col_t1.metric(
-
-                label=f"Équipe Receveur : {equipe_rec}",
-
-                value=f"{tot_rec} pts",
-
-                delta="Vainqueur 🏆" if vainq_rec else None
-
-            )
-
-            col_t2.metric(
-
-                label=f"Équipe Visiteur : {equipe_vis}",
-
-                value=f"{tot_vis} pts",
-
-                delta="Vainqueur 🏆" if vainq_vis else None
-
-            )
-
-            if tot_rec == tot_vis:
-
-                st.info("⚖️ **Résultat du match :** Égalité parfaite (Match nul)")
-
-
-
-            st.markdown("#### 🎯 Détail des 9 manches")
-
-            table_md = [
-
-                f"| Manche | Joueur ({equipe_rec}) | {equipe_rec} | {equipe_vis} | Joueur ({equipe_vis}) |",
-
-                "| :---: | :--- | :---: | :---: | :--- |"
-
-            ]
-
-            for num in range(1, 10):
-
-                m = matchs_dict.get(str(num), {})
-
-                sa = m.get("score_a", 0)
-
-                sb = m.get("score_b", 0)
-
-                ja = str(m.get("joueur_a", "")).replace("|", "/")
-
-                jb = str(m.get("joueur_b", "")).replace("|", "/")
-
-                ja_abs = " *(Absent)*" if m.get("joueur_a_absent") else ""
-
-                jb_abs = " *(Absent)*" if m.get("joueur_b_absent") else ""
-
-
-
-                # Score en gras pour le vainqueur de la manche (sans obligation de 8 pts)
-
-                sc_a_str = f"**{sa}**" if (sa == 8 or sa > sb) else f"{sa}"
-
-                sc_b_str = f"**{sb}**" if (sb == 8 or sb > sa) else f"{sb}"
-
-
-
-                table_md.append(f"| **Manche {num}** | {ja}{ja_abs} | {sc_a_str} | {sc_b_str} | {jb}{jb_abs} |")
-
-
-
-            table_md.append(f"| **TOTAL** | **{equipe_rec}** | **{tot_rec} pts** | **{tot_vis} pts** | **{equipe_vis}** |")
-
-
-
-            st.markdown("\n".join(table_md))
-
-
-
-            # Points individuels
-
-            st.markdown("#### 👤 Points individuels par joueur")
-
-            col_p1, col_p2 = st.columns(2)
-
-            with col_p1:
-
-                st.markdown(f"**{equipe_rec} :**")
-
-                for k in ["j1_rec", "j2_rec", "j3_rec"]:
-
-                    nom = dict_j[k]["nom"]
-
-                    pts = pts_j[k]
-
-                    abs_str = " *(Absent)*" if not dict_j[k]["present"] else ""
-
-                    st.write(f"- {nom} : **{pts} pts**{abs_str}")
-
-            with col_p2:
-
-                st.markdown(f"**{equipe_vis} :**")
-
-                for k in ["j1_vis", "j2_vis", "j3_vis"]:
-
-                    nom = dict_j[k]["nom"]
-
-                    pts = pts_j[k]
-
-                    abs_str = " *(Absent)*" if not dict_j[k]["present"] else ""
-
-                    st.write(f"- {nom} : **{pts} pts**{abs_str}")
-
-
-
-            if absents_det:
-
-                st.warning(f"⚠️ **Joueur(s) absent(s) :** {', '.join(absents_det)}")
-
-
-
-            # Sélection des approbateurs de chaque équipe via dropdown boxes
-
-            st.markdown("#### ✍️ Sélection des approbateurs officiels")
-
-            st.caption("Sélectionnez le joueur ou capitaine qui approuve les résultats officiels pour chaque équipe :")
-
-
-
-            liste_app_rec = []
-
-            for p in [dict_j["j1_rec"]["nom"], dict_j["j2_rec"]["nom"], dict_j["j3_rec"]["nom"]]:
-
-                if p and p not in liste_app_rec:
-
-                    liste_app_rec.append(p)
-
-            if roster_rec:
-
-                for p in roster_rec:
-
-                    if p and p not in liste_app_rec:
-
-                        liste_app_rec.append(p)
-
-            if not liste_app_rec:
-
-                liste_app_rec = [equipe_rec]
-
-
-
-            liste_app_vis = []
-
-            for p in [dict_j["j1_vis"]["nom"], dict_j["j2_vis"]["nom"], dict_j["j3_vis"]["nom"]]:
-
-                if p and p not in liste_app_vis:
-
-                    liste_app_vis.append(p)
-
-            if roster_vis:
-
-                for p in roster_vis:
-
-                    if p and p not in liste_app_vis:
-
-                        liste_app_vis.append(p)
-
-            if not liste_app_vis:
-
-                liste_app_vis = [equipe_vis]
-
-
-
-            col_app_r, col_app_v = st.columns(2)
-
-            with col_app_r:
-
-                sel_app_rec = st.selectbox(
-
-                    f"Approbateur — {equipe_rec} :",
-
-                    options=liste_app_rec,
-
-                    key="sel_app_rec_choix",
-
-                    help=f"Joueur ou représentant validant la feuille pour {equipe_rec}"
-
-                )
-
-            with col_app_v:
-
-                sel_app_vis = st.selectbox(
-
-                    f"Approbateur — {equipe_vis} :",
-
-                    options=liste_app_vis,
-
-                    key="sel_app_vis_choix",
-
-                    help=f"Joueur ou représentant validant la feuille pour {equipe_vis}"
-
-                )
-
-
-
-            st.info(f"📋 **Feuille officielle approuvée par :** `{sel_app_rec}` ({equipe_rec}) et `{sel_app_vis}` ({equipe_vis})")
-
-
-
-            # Notification par courriel
-
-            destinataires_envoi = cfg_email.get("destinataires", "").strip()
-
-            if destinataires_envoi:
-
-                st.info(f"✉️ **Courriel officiel :** Sera automatiquement envoyé à `{destinataires_envoi}` avec mention des approbateurs dès votre confirmation.")
-
-            else:
-
-                st.caption("ℹ️ Aucun courriel configuré dans les paramètres.")
-
-
-
-            # Transmission officielle vers saphirbillard.com
-
-            opt_transmettre_saphir = st.checkbox(
-
-                "🌐 Transmettre automatiquement les pointages au site officiel saphirbillard.com",
-
-                value=True,
-
-                key="chk_transmettre_saphir_validation",
-
-                help="Envoie un appel HTTP POST (billardImport) vers https://saphirbillard.com avec les pointages officiels des 6 joueurs."
-
-            )
-
-
-
-            st.markdown("---")
-
-            st.markdown("##### ⚖️ Souhaitez-vous approuver ou annuler l'enregistrement de ce match ?")
-
-
-
-            col_btn_ann, col_btn_app = st.columns([1, 1])
-
-
-
-            with col_btn_ann:
-
-                if st.button("❌ Annuler / Modifier", use_container_width=True, key="dlg_btn_annuler"):
-
-                    st.rerun()
-
-
-
-            with col_btn_app:
-
-                if st.button("✅ Approuver et enregistrer", type="primary", use_container_width=True, key="dlg_btn_approuver"):
-
-                    historique = charger_historique_matchs()
-                    date_enreg_officielle = datetime.now().strftime("%d/%m/%Y à %H:%M")
-
-
-
-                    # Régénération des résumés texte et HTML avec les approbateurs sélectionnés
-
-                    txt_res_final, html_res_final = generer_resume_match(
-
-                        equipe_rec,
-
-                        equipe_vis,
-
-                        matchs_dict,
-
-                        tot_rec,
-
-                        tot_vis,
-
-                        pts_j,
-
-                        dict_j,
-
-                        d_match,
-
-                        absents_det,
-
-                        approbateur_rec=sel_app_rec,
-
-                        approbateur_vis=sel_app_vis,
-
-                        date_enregistrement=date_enreg_officielle
+                        help="Replie automatiquement les manches dont le pointage est déjà saisi pour garder l'écran compact sur mobile."
 
                     )
 
 
 
-                    donnees_finales = dict(donnees_sauv)
+            d_cand_live = st.session_state.get("date_match_feuille_scanned") or st.session_state.get("date_match_feuille")
+            date_du_match_init = normaliser_date_match_feuille(d_cand_live, equipe_receveur, equipe_visiteur)
 
-                    donnees_finales["total_receveur"] = tot_rec
+            donnees_a_sauvegarder = {
 
-                    donnees_finales["total_visiteur"] = tot_vis
+                "date": date_du_match_init,
 
-                    donnees_finales["approbateur_receveur"] = sel_app_rec
+                "date_match": date_du_match_init,
 
-                    donnees_finales["approbateur_visiteur"] = sel_app_vis
+                "date_enregistrement": datetime.now().strftime("%d/%m/%Y à %H:%M"),
 
-                    donnees_finales["points_par_joueur"] = {
+                "derniere_mise_a_jour": datetime.now().strftime("%H:%M:%S"),
 
-                        p_id: {
+                "receveur": equipe_receveur,
 
-                            "nom": dict_j[p_id]["nom"],
+                "visiteur": equipe_visiteur,
 
-                            "equipe": dict_j[p_id]["equipe"],
+                "choix_rec": choix_rec,
 
-                            "points": pts_j[p_id],
+                "choix_vis": choix_vis,
 
-                            "present": dict_j[p_id]["present"],
+                "input_custom_rec": st.session_state.get("input_custom_rec", ""),
 
-                            "moyenne": dict_j[p_id].get("moyenne", 0.0)
+                "input_custom_vis": st.session_state.get("input_custom_vis", ""),
+
+                "sel_j1_rec": sel_j1_rec,
+
+                "sel_j2_rec": sel_j2_rec,
+
+                "sel_j3_rec": sel_j3_rec,
+
+                "sel_j1_vis": sel_j1_vis,
+
+                "sel_j2_vis": sel_j2_vis,
+
+                "sel_j3_vis": sel_j3_vis,
+
+                "joueurs": {p_id: {"nom": j["nom"], "present": j["present"], "moyenne": j.get("moyenne", 0.0), "pts_absent": j["pts_absent"]} for p_id, j in dict_joueurs.items()},
+
+                "matchs": {}
+
+            }
+
+
+
+            manches_invalides = []
+
+
+
+            for num_manche, id_a, id_b in matchs_pairs:
+
+                info_a = dict_joueurs[id_a]
+
+                info_b = dict_joueurs[id_b]
+
+                joueur_a = info_a["nom"]
+
+                joueur_b = info_b["nom"]
+
+                a_pres = info_a["present"]
+
+                b_pres = info_b["present"]
+
+
+
+                moy_a_val = float(info_a.get("moyenne", 0.0)) or obtenir_moyenne_joueur(joueur_a)
+
+                moy_b_val = float(info_b.get("moyenne", 0.0)) or obtenir_moyenne_joueur(joueur_b)
+
+                calc_sc_a = calculer_score_absent(moy_a_val)
+
+                calc_sc_b = calculer_score_absent(moy_b_val)
+
+
+
+                status_label = ""
+
+                manche_forfait = (not a_pres or not b_pres)
+
+                if manche_forfait:
+
+                    init_val_a = calc_sc_a
+
+                    init_val_b = calc_sc_b
+
+                    if not a_pres and not b_pres:
+
+                        status_label = f" 🔒 (2 absents : {calc_sc_a} pts vs {calc_sc_b} pts - Verrouillé)"
+
+                    elif not a_pres:
+
+                        status_label = f" 🔒 ({joueur_a} absent : {calc_sc_a} pts vs {joueur_b} {calc_sc_b} pts selon moyennes - Verrouillé)"
+
+                    else:
+
+                        status_label = f" 🔒 ({joueur_b} absent : {calc_sc_b} pts vs {joueur_a} {calc_sc_a} pts selon moyennes - Verrouillé)"
+
+                else:
+
+                    init_val_a = 0
+
+                    init_val_b = 0
+
+
+
+                options_scores = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+
+
+
+                if manche_forfait:
+
+                    st.session_state[f"s_a_{num_manche}"] = max(0, min(8, int(init_val_a)))
+
+                    st.session_state[f"s_b_{num_manche}"] = max(0, min(8, int(init_val_b)))
+
+                else:
+
+                    if f"s_a_{num_manche}" not in st.session_state:
+
+                        st.session_state[f"s_a_{num_manche}"] = 0
+
+                    if f"s_b_{num_manche}" not in st.session_state:
+
+                        st.session_state[f"s_b_{num_manche}"] = 0
+
+
+
+                cur_sa = int(st.session_state.get(f"s_a_{num_manche}", init_val_a))
+
+                if cur_sa not in options_scores:
+
+                    cur_sa = max(0, min(8, cur_sa))
+
+                idx_sa = options_scores.index(cur_sa)
+
+
+
+                cur_sb = int(st.session_state.get(f"s_b_{num_manche}", init_val_b))
+
+                if cur_sb not in options_scores:
+
+                    cur_sb = max(0, min(8, cur_sb))
+
+                idx_sb = options_scores.index(cur_sb)
+
+
+
+                est_manche_jouee = bool(manche_forfait or cur_sa > 0 or cur_sb > 0)
+
+
+
+                # Filtrage d'affichage selon la Ronde choisie
+
+                afficher_cette_manche = True
+
+                if filtre_ronde == "1️⃣ Ronde 1 (M1-M3)" and num_manche not in (1, 2, 3):
+
+                    afficher_cette_manche = False
+
+                elif filtre_ronde == "2️⃣ Ronde 2 (M4-M6)" and num_manche not in (4, 5, 6):
+
+                    afficher_cette_manche = False
+
+                elif filtre_ronde == "3️⃣ Ronde 3 (M7-M9)" and num_manche not in (7, 8, 9):
+
+                    afficher_cette_manche = False
+
+                elif filtre_ronde == "⏳ À jouer" and est_manche_jouee:
+
+                    afficher_cette_manche = False
+
+
+
+                if not afficher_cette_manche:
+
+                    score_a = cur_sa
+
+                    score_b = cur_sb
+
+                else:
+
+                    if opt_replier_term and est_manche_jouee:
+
+                        gagnant_txt = f"🏆 {joueur_a}" if cur_sa > cur_sb else (f"🏆 {joueur_b}" if cur_sb > cur_sa else "⚖️ Égalité")
+
+                        st.success(f"✅ **Manche {num_manche} terminée :** {joueur_a} (**{cur_sa}**) — (**{cur_sb}**) {joueur_b} • {gagnant_txt}")
+
+
+
+                    # IMPORTANT : Le titre du st.expander doit rester statique vis-à-vis des scores pour que Streamlit conserve l'état des champs numériques
+
+                    with st.expander(
+
+                        f"Manche {num_manche} : {joueur_a} ({equipe_receveur}) vs {joueur_b} ({equipe_visiteur}){status_label}",
+
+                        expanded=(not est_manche_jouee if opt_replier_term else True)
+
+                    ):
+
+                        disabled_a = (not est_editeur) or manche_forfait
+
+                        disabled_b = (not est_editeur) or manche_forfait
+
+
+
+                        if not manche_forfait and est_editeur:
+
+                            qb1, qb2 = st.columns(2)
+
+                            with qb1:
+
+                                st.button(
+
+                                    f"🏆 8 pts — {joueur_a}",
+
+                                    key=f"btn_q8_a_{num_manche}",
+
+                                    use_container_width=True,
+
+                                    type="primary" if cur_sa == 8 else "secondary",
+
+                                    on_click=cb_victoire_rapide_8pts,
+
+                                    args=(num_manche, "a"),
+
+                                    help=f"Attribuer immédiatement 8 points à {joueur_a}"
+
+                                )
+
+                            with qb2:
+
+                                st.button(
+
+                                    f"🏆 8 pts — {joueur_b}",
+
+                                    key=f"btn_q8_b_{num_manche}",
+
+                                    use_container_width=True,
+
+                                    type="primary" if cur_sb == 8 else "secondary",
+
+                                    on_click=cb_victoire_rapide_8pts,
+
+                                    args=(num_manche, "b"),
+
+                                    help=f"Attribuer immédiatement 8 points à {joueur_b}"
+
+                                )
+
+
+
+                        c1, c2 = st.columns(2)
+
+
+
+                        with c1:
+
+                            badge_lbl_a = f" [Absent : {init_val_a} pts 🔒]" if not a_pres else (f" [Score calculé selon moyenne : {init_val_a} pts 🔒]" if not b_pres else "")
+
+                            label_champ_a = f"🔵 Points de {joueur_a} ({equipe_receveur}){badge_lbl_a}"
+
+                            score_a = int(st.selectbox(
+
+                                label_champ_a, 
+
+                                options=options_scores,
+
+                                index=idx_sa,
+
+                                key=f"s_a_{num_manche}",
+
+                                on_change=cb_changement_score_manche,
+
+                                args=(num_manche, "a"),
+
+                                disabled=disabled_a,
+
+                                help="🔒 Score verrouillé calculé automatiquement selon la moyenne en raison d'une absence." if manche_forfait else "Sélectionnez le score de la manche (0 à 8)."
+
+                            ))
+
+
+
+                        with c2:
+
+                            badge_lbl_b = f" [Absent : {init_val_b} pts 🔒]" if not b_pres else (f" [Score calculé selon moyenne : {init_val_b} pts 🔒]" if not a_pres else "")
+
+                            label_champ_b = f"🟠 Points de {joueur_b} ({equipe_visiteur}){badge_lbl_b}"
+
+                            score_b = int(st.selectbox(
+
+                                label_champ_b, 
+
+                                options=options_scores,
+
+                                index=idx_sb,
+
+                                key=f"s_b_{num_manche}",
+
+                                on_change=cb_changement_score_manche,
+
+                                args=(num_manche, "b"),
+
+                                disabled=disabled_b,
+
+                                help="🔒 Score verrouillé calculé automatiquement selon la moyenne en raison d'une absence." if manche_forfait else "Sélectionnez le score de la manche (0 à 8)."
+
+                            ))
+
+                
+
+                        # Retour visuel immédiat (résultat permis sans obligation d'un score de 8)
+
+                        if score_a > score_b:
+
+                            st.caption(f"✅ **Manche {num_manche} — 🏆 Victoire de {joueur_a}** ({score_a} à {score_b})")
+
+                        elif score_b > score_a:
+
+                            st.caption(f"✅ **Manche {num_manche} — 🏆 Victoire de {joueur_b}** ({score_b} à {score_a})")
+
+                        elif score_a > 0 and score_a == score_b:
+
+                            st.caption(f"✅ **Manche {num_manche} — ⚖️ Égalité** ({score_a} à {score_b})")
+
+
+
+                donnees_a_sauvegarder["matchs"][str(num_manche)] = {
+
+                    "score_a": int(score_a),
+
+                    "score_b": int(score_b),
+
+                    "joueur_a": joueur_a,
+
+                    "joueur_b": joueur_b,
+
+                    "joueur_a_absent": not a_pres,
+
+                    "joueur_b_absent": not b_pres
+
+                }
+
+
+
+            # --- CALCULS FINAUX ET TOTAUX (PAR ÉQUIPE ET PAR JOUEUR) ---
+
+            total_pts_receveur = sum(int(m["score_a"]) for m in donnees_a_sauvegarder["matchs"].values())
+
+            total_pts_visiteur = sum(int(m["score_b"]) for m in donnees_a_sauvegarder["matchs"].values())
+
+
+
+            # Calcul des points individuels par joueur (3 manches par joueur = max 24 pts)
+
+            pts_joueurs = {p_id: 0 for p_id in dict_joueurs}
+
+            for num_m, id_a, id_b in matchs_pairs:
+
+                m = donnees_a_sauvegarder["matchs"].get(str(num_m), {})
+
+                pts_joueurs[id_a] += int(m.get("score_a", 0))
+
+                pts_joueurs[id_b] += int(m.get("score_b", 0))
+
+
+
+            donnees_a_sauvegarder["total_receveur"] = total_pts_receveur
+
+            donnees_a_sauvegarder["total_visiteur"] = total_pts_visiteur
+
+
+
+            # Mise à jour du Bandeau Scoreboard Live en haut de page avec les totaux exacts calculés ci-dessus
+
+            nb_manches_term = sum(
+
+                1 for m_v in donnees_a_sauvegarder["matchs"].values()
+
+                if (m_v["score_a"] > 0 or m_v["score_b"] > 0 or m_v.get("joueur_a_absent") or m_v.get("joueur_b_absent"))
+
+            )
+
+            pct_manches = int(round((nb_manches_term / 9.0) * 100))
+
+
+
+            if total_pts_receveur > total_pts_visiteur:
+
+                statut_live_txt = f"🏆 **{equipe_receveur}** mène par **+{total_pts_receveur - total_pts_visiteur} pt(s)**"
+
+            elif total_pts_visiteur > total_pts_receveur:
+
+                statut_live_txt = f"🏆 **{equipe_visiteur}** mène par **+{total_pts_visiteur - total_pts_receveur} pt(s)**"
+
+            else:
+
+                statut_live_txt = f"🤝 **Égalité parfaite** ({total_pts_receveur} - {total_pts_visiteur})"
+
+
+
+            ctx_scoreboard = conteneur_scoreboard_live if conteneur_scoreboard_live is not None else st.container()
+
+            with ctx_scoreboard:
+
+                with st.container(border=True):
+
+                    col_sb1, col_sb2, col_sb3 = st.columns([1.5, 2, 1.5])
+
+                    with col_sb1:
+
+                        st.caption("🔵 ÉQUIPE RECEVEUSE (🏠)")
+
+                        st.subheader(equipe_receveur)
+
+                        st.metric("Total", f"{total_pts_receveur} pts")
+
+                    with col_sb2:
+
+                        st.markdown(f"##### {statut_live_txt}")
+
+                        st.caption(f"✅ {nb_manches_term}/9 manches terminées ({pct_manches}%)")
+
+                        st.progress(nb_manches_term / 9.0)
+
+                    with col_sb3:
+
+                        st.caption("🟠 ÉQUIPE VISITEUSE (🚗)")
+
+                        st.subheader(equipe_visiteur)
+
+                        st.metric("Total", f"{total_pts_visiteur} pts")
+
+
+
+            if afficher_dashboard:
+
+                ctx_detail = conteneur_detail_individuel_live if conteneur_detail_individuel_live is not None else st.container()
+
+                with ctx_detail:
+
+                    with st.container(border=True):
+
+                        st.markdown("##### 👤 Points individuels cumulés en direct")
+
+                        c_sc1, c_sc2 = st.columns(2)
+
+                        c_sc1.metric(f"Total {equipe_receveur}", f"{total_pts_receveur} pts")
+
+                        c_sc2.metric(f"Total {equipe_visiteur}", f"{total_pts_visiteur} pts")
+
+
+
+                        col_pj1, col_pj2 = st.columns(2)
+
+                        with col_pj1:
+
+                            st.markdown(f"**🏠 {equipe_receveur}**")
+
+                            cr1, cr2, cr3 = st.columns(3)
+
+                            p1 = dict_joueurs["j1_rec"]
+
+                            p2 = dict_joueurs["j2_rec"]
+
+                            p3 = dict_joueurs["j3_rec"]
+
+                            cr1.metric(p1["nom"] + (" (Abs.)" if not p1["present"] else ""), f"{pts_joueurs['j1_rec']} pts")
+
+                            cr2.metric(p2["nom"] + (" (Abs.)" if not p2["present"] else ""), f"{pts_joueurs['j2_rec']} pts")
+
+                            cr3.metric(p3["nom"] + (" (Abs.)" if not p3["present"] else ""), f"{pts_joueurs['j3_rec']} pts")
+
+
+
+                        with col_pj2:
+
+                            st.markdown(f"**🚗 {equipe_visiteur}**")
+
+                            cv1, cv2, cv3 = st.columns(3)
+
+                            pv1 = dict_joueurs["j1_vis"]
+
+                            pv2 = dict_joueurs["j2_vis"]
+
+                            pv3 = dict_joueurs["j3_vis"]
+
+                            cv1.metric(pv1["nom"] + (" (Abs.)" if not pv1["present"] else ""), f"{pts_joueurs['j1_vis']} pts")
+
+                            cv2.metric(pv2["nom"] + (" (Abs.)" if not pv2["present"] else ""), f"{pts_joueurs['j2_vis']} pts")
+
+                            cv3.metric(pv3["nom"] + (" (Abs.)" if not pv3["present"] else ""), f"{pts_joueurs['j3_vis']} pts")
+
+
+
+            st.divider()
+
+            st.markdown("### 📊 Résultats et Totaux")
+
+
+
+            # 1. Totaux par équipe
+
+            col_res1, col_res2 = st.columns(2)
+
+            col_res1.metric(label=f"🏆 Total {equipe_receveur}", value=f"{total_pts_receveur} pts")
+
+            col_res2.metric(label=f"🏆 Total {equipe_visiteur}", value=f"{total_pts_visiteur} pts")
+
+
+
+            # 2. Totaux individuels par joueur
+
+            st.markdown("#### 👤 Points individuels par joueur")
+
+
+
+            col_rec_pts, col_vis_pts = st.columns(2)
+
+
+
+            with col_rec_pts:
+
+                st.markdown(f"**🏠 {equipe_receveur}**")
+
+                cr1, cr2, cr3 = st.columns(3)
+
+                p1 = dict_joueurs["j1_rec"]
+
+                p2 = dict_joueurs["j2_rec"]
+
+                p3 = dict_joueurs["j3_rec"]
+
+                cr1.metric(label=f"{p1['nom']}" + (" (Abs.)" if not p1['present'] else ""), value=f"{pts_joueurs['j1_rec']} pts")
+
+                cr2.metric(label=f"{p2['nom']}" + (" (Abs.)" if not p2['present'] else ""), value=f"{pts_joueurs['j2_rec']} pts")
+
+                cr3.metric(label=f"{p3['nom']}" + (" (Abs.)" if not p3['present'] else ""), value=f"{pts_joueurs['j3_rec']} pts")
+
+
+
+            with col_vis_pts:
+
+                st.markdown(f"**🚗 {equipe_visiteur}**")
+
+                cv1, cv2, cv3 = st.columns(3)
+
+                pv1 = dict_joueurs["j1_vis"]
+
+                pv2 = dict_joueurs["j2_vis"]
+
+                pv3 = dict_joueurs["j3_vis"]
+
+                cv1.metric(label=f"{pv1['nom']}" + (" (Abs.)" if not pv1['present'] else ""), value=f"{pts_joueurs['j1_vis']} pts")
+
+                cv2.metric(label=f"{pv2['nom']}" + (" (Abs.)" if not pv2['present'] else ""), value=f"{pts_joueurs['j2_vis']} pts")
+
+                cv3.metric(label=f"{pv3['nom']}" + (" (Abs.)" if not pv3['present'] else ""), value=f"{pts_joueurs['j3_vis']} pts")
+
+
+
+            st.divider()
+
+
+
+            # --- VALIDATION FINALE ET ENREGISTREMENT OFFICIEL ---
+
+            st.markdown("### 🚀 Validation finale et Enregistrement officiel")
+
+
+
+            dest_actuels = config_email.get("destinataires", "").strip()
+
+            if dest_actuels:
+
+                st.info(f"✉️ **Envoi automatique configuré vers :** `{dest_actuels}` *(modifiable dans l'Espace Administration ci-dessous)*")
+
+            else:
+
+                st.warning(f"⚠️ **Aucun destinataire configuré.** Ouvrez l'Espace Administration en bas de page pour configurer la messagerie.")
+
+
+
+            st.divider()
+
+
+
+            # --- VALIDATION FINALE DU MATCH ET ENVOI AUTOMATIQUE (Génération HTML à la demande) ---
+
+            d_cand_val = st.session_state.get("date_match_feuille_scanned") or st.session_state.get("date_match_feuille") or donnees_a_sauvegarder.get("date_match")
+            date_du_match = normaliser_date_match_feuille(d_cand_val, equipe_receveur, equipe_visiteur)
+            donnees_a_sauvegarder["date_match"] = date_du_match
+            donnees_a_sauvegarder["date"] = date_du_match
+
+
+
+            @st.dialog("📋 Sommaire & Approbation de la feuille de match", width="large")
+
+            def modal_sommaire_approbation(
+
+                equipe_rec,
+
+                equipe_vis,
+
+                matchs_dict,
+
+                tot_rec,
+
+                tot_vis,
+
+                pts_j,
+
+                dict_j,
+
+                d_match,
+
+                absents_det,
+
+                txt_res,
+
+                html_res,
+
+                cfg_email,
+
+                sess_id,
+
+                donnees_sauv,
+
+                roster_rec=None,
+
+                roster_vis=None,
+
+                est_deja_valide=False
+
+            ):
+
+                if est_deja_valide:
+
+                    st.warning(
+
+                        "⚠️ **Ce match a déjà été validé et archivé officiellement.**\n\n"
+
+                        "Il ne peut pas être validé de nouveau afin d'éviter les doublons.\n\n"
+
+                        "👉 Si vous souhaitez modifier les résultats de ce match, veuillez utiliser l'option de modification **« ✏️ Rectifier un match archivé »** située dans la section **Espace Administration** en bas de page."
+
+                    )
+
+                    if st.button("Fermer", use_container_width=True):
+
+                        st.rerun()
+
+                    return
+
+
+
+                st.markdown("### 🎱 Sommaire officiel de la rencontre")
+
+                st.caption(f"📅 **Date du match :** {d_match} &nbsp;|&nbsp; 🕒 **Enregistrement :** {datetime.now().strftime('%d/%m/%Y à %H:%M')}")
+
+
+
+                # Totaux par équipe
+
+                col_t1, col_t2 = st.columns(2)
+
+                vainq_rec = tot_rec > tot_vis
+
+                vainq_vis = tot_vis > tot_rec
+
+                col_t1.metric(
+
+                    label=f"Équipe Receveur : {equipe_rec}",
+
+                    value=f"{tot_rec} pts",
+
+                    delta="Vainqueur 🏆" if vainq_rec else None
+
+                )
+
+                col_t2.metric(
+
+                    label=f"Équipe Visiteur : {equipe_vis}",
+
+                    value=f"{tot_vis} pts",
+
+                    delta="Vainqueur 🏆" if vainq_vis else None
+
+                )
+
+                if tot_rec == tot_vis:
+
+                    st.info("⚖️ **Résultat du match :** Égalité parfaite (Match nul)")
+
+
+
+                st.markdown("#### 🎯 Détail des 9 manches")
+
+                table_md = [
+
+                    f"| Manche | Joueur ({equipe_rec}) | {equipe_rec} | {equipe_vis} | Joueur ({equipe_vis}) |",
+
+                    "| :---: | :--- | :---: | :---: | :--- |"
+
+                ]
+
+                for num in range(1, 10):
+
+                    m = matchs_dict.get(str(num), {})
+
+                    sa = m.get("score_a", 0)
+
+                    sb = m.get("score_b", 0)
+
+                    ja = str(m.get("joueur_a", "")).replace("|", "/")
+
+                    jb = str(m.get("joueur_b", "")).replace("|", "/")
+
+                    ja_abs = " *(Absent)*" if m.get("joueur_a_absent") else ""
+
+                    jb_abs = " *(Absent)*" if m.get("joueur_b_absent") else ""
+
+
+
+                    # Score en gras pour le vainqueur de la manche (sans obligation de 8 pts)
+
+                    sc_a_str = f"**{sa}**" if (sa == 8 or sa > sb) else f"{sa}"
+
+                    sc_b_str = f"**{sb}**" if (sb == 8 or sb > sa) else f"{sb}"
+
+
+
+                    table_md.append(f"| **Manche {num}** | {ja}{ja_abs} | {sc_a_str} | {sc_b_str} | {jb}{jb_abs} |")
+
+
+
+                table_md.append(f"| **TOTAL** | **{equipe_rec}** | **{tot_rec} pts** | **{tot_vis} pts** | **{equipe_vis}** |")
+
+
+
+                st.markdown("\n".join(table_md))
+
+
+
+                # Points individuels
+
+                st.markdown("#### 👤 Points individuels par joueur")
+
+                col_p1, col_p2 = st.columns(2)
+
+                with col_p1:
+
+                    st.markdown(f"**{equipe_rec} :**")
+
+                    for k in ["j1_rec", "j2_rec", "j3_rec"]:
+
+                        nom = dict_j[k]["nom"]
+
+                        pts = pts_j[k]
+
+                        abs_str = " *(Absent)*" if not dict_j[k]["present"] else ""
+
+                        st.write(f"- {nom} : **{pts} pts**{abs_str}")
+
+                with col_p2:
+
+                    st.markdown(f"**{equipe_vis} :**")
+
+                    for k in ["j1_vis", "j2_vis", "j3_vis"]:
+
+                        nom = dict_j[k]["nom"]
+
+                        pts = pts_j[k]
+
+                        abs_str = " *(Absent)*" if not dict_j[k]["present"] else ""
+
+                        st.write(f"- {nom} : **{pts} pts**{abs_str}")
+
+
+
+                if absents_det:
+
+                    st.warning(f"⚠️ **Joueur(s) absent(s) :** {', '.join(absents_det)}")
+
+
+
+                # Sélection des approbateurs de chaque équipe via dropdown boxes
+
+                st.markdown("#### ✍️ Sélection des approbateurs officiels")
+
+                st.caption("Sélectionnez le joueur ou capitaine qui approuve les résultats officiels pour chaque équipe :")
+
+
+
+                liste_app_rec = []
+
+                for p in [dict_j["j1_rec"]["nom"], dict_j["j2_rec"]["nom"], dict_j["j3_rec"]["nom"]]:
+
+                    if p and p not in liste_app_rec:
+
+                        liste_app_rec.append(p)
+
+                if roster_rec:
+
+                    for p in roster_rec:
+
+                        if p and p not in liste_app_rec:
+
+                            liste_app_rec.append(p)
+
+                if not liste_app_rec:
+
+                    liste_app_rec = [equipe_rec]
+
+
+
+                liste_app_vis = []
+
+                for p in [dict_j["j1_vis"]["nom"], dict_j["j2_vis"]["nom"], dict_j["j3_vis"]["nom"]]:
+
+                    if p and p not in liste_app_vis:
+
+                        liste_app_vis.append(p)
+
+                if roster_vis:
+
+                    for p in roster_vis:
+
+                        if p and p not in liste_app_vis:
+
+                            liste_app_vis.append(p)
+
+                if not liste_app_vis:
+
+                    liste_app_vis = [equipe_vis]
+
+
+
+                col_app_r, col_app_v = st.columns(2)
+
+                with col_app_r:
+
+                    sel_app_rec = st.selectbox(
+
+                        f"Approbateur — {equipe_rec} :",
+
+                        options=liste_app_rec,
+
+                        key="sel_app_rec_choix",
+
+                        help=f"Joueur ou représentant validant la feuille pour {equipe_rec}"
+
+                    )
+
+                with col_app_v:
+
+                    sel_app_vis = st.selectbox(
+
+                        f"Approbateur — {equipe_vis} :",
+
+                        options=liste_app_vis,
+
+                        key="sel_app_vis_choix",
+
+                        help=f"Joueur ou représentant validant la feuille pour {equipe_vis}"
+
+                    )
+
+
+
+                st.info(f"📋 **Feuille officielle approuvée par :** `{sel_app_rec}` ({equipe_rec}) et `{sel_app_vis}` ({equipe_vis})")
+
+
+
+                # Notification par courriel
+
+                destinataires_envoi = cfg_email.get("destinataires", "").strip()
+
+                if destinataires_envoi:
+
+                    st.info(f"✉️ **Courriel officiel :** Sera automatiquement envoyé à `{destinataires_envoi}` avec mention des approbateurs dès votre confirmation.")
+
+                else:
+
+                    st.caption("ℹ️ Aucun courriel configuré dans les paramètres.")
+
+
+
+                # Transmission officielle vers saphirbillard.com
+
+                opt_transmettre_saphir = st.checkbox(
+
+                    "🌐 Transmettre automatiquement les pointages au site officiel saphirbillard.com",
+
+                    value=True,
+
+                    key="chk_transmettre_saphir_validation",
+
+                    help="Envoie un appel HTTP POST (billardImport) vers https://saphirbillard.com avec les pointages officiels des 6 joueurs."
+
+                )
+
+
+
+                st.markdown("---")
+
+                st.markdown("##### ⚖️ Souhaitez-vous approuver ou annuler l'enregistrement de ce match ?")
+
+
+
+                col_btn_ann, col_btn_app = st.columns([1, 1])
+
+
+
+                with col_btn_ann:
+
+                    if st.button("❌ Annuler / Modifier", use_container_width=True, key="dlg_btn_annuler"):
+
+                        st.rerun()
+
+
+
+                with col_btn_app:
+
+                    if st.button("✅ Approuver et enregistrer", type="primary", use_container_width=True, key="dlg_btn_approuver"):
+
+                        historique = charger_historique_matchs()
+                        date_enreg_officielle = datetime.now().strftime("%d/%m/%Y à %H:%M")
+
+
+
+                        # Régénération des résumés texte et HTML avec les approbateurs sélectionnés
+
+                        txt_res_final, html_res_final = generer_resume_match(
+
+                            equipe_rec,
+
+                            equipe_vis,
+
+                            matchs_dict,
+
+                            tot_rec,
+
+                            tot_vis,
+
+                            pts_j,
+
+                            dict_j,
+
+                            d_match,
+
+                            absents_det,
+
+                            approbateur_rec=sel_app_rec,
+
+                            approbateur_vis=sel_app_vis,
+
+                            date_enregistrement=date_enreg_officielle
+
+                        )
+
+
+
+                        donnees_finales = dict(donnees_sauv)
+
+                        donnees_finales["total_receveur"] = tot_rec
+
+                        donnees_finales["total_visiteur"] = tot_vis
+
+                        donnees_finales["approbateur_receveur"] = sel_app_rec
+
+                        donnees_finales["approbateur_visiteur"] = sel_app_vis
+
+                        donnees_finales["points_par_joueur"] = {
+
+                            p_id: {
+
+                                "nom": dict_j[p_id]["nom"],
+
+                                "equipe": dict_j[p_id]["equipe"],
+
+                                "points": pts_j[p_id],
+
+                                "present": dict_j[p_id]["present"],
+
+                                "moyenne": dict_j[p_id].get("moyenne", 0.0)
+
+                            }
+
+                            for p_id in dict_j
 
                         }
 
-                        for p_id in dict_j
+                        donnees_finales["date"] = d_match
 
-                    }
+                        donnees_finales["date_match"] = d_match
 
-                    donnees_finales["date"] = d_match
+                        donnees_finales["date_enregistrement"] = date_enreg_officielle
 
-                    donnees_finales["date_match"] = d_match
-
-                    donnees_finales["date_enregistrement"] = date_enreg_officielle
-
-                    # Associer explicitement le numéro et le type de saison au match
-                    num_saison_enreg = st.session_state.get("saison_active_selectionnee", 1)
-                    try:
-                        d_eval = datetime.strptime(d_match.split()[0], "%d/%m/%Y").date() if "/" in d_match else datetime.today().date()
-                        s_calc, s_typ = calculer_numero_saison(d_eval)
-                        num_saison_enreg = s_calc
-                        donnees_finales["saison_type"] = s_typ
-                    except Exception:
-                        donnees_finales["saison_type"] = "Automne"
-                    donnees_finales["saison"] = int(num_saison_enreg)
-
-                    donnees_finales.pop("html_officiel", None)
-
-                    historique.append(donnees_finales)
-
-
-
-                    sauvegarder_historique_matchs(historique)
-
-
-
-                    st.session_state["match_en_cours_deja_valide"] = True
-
-
-
-                    msg_flash = f"✅ Le match entre **{equipe_rec}** ({tot_rec} pts) et **{equipe_vis}** ({tot_vis} pts) a été approuvé par **{sel_app_rec}** ({equipe_rec}) et **{sel_app_vis}** ({equipe_vis}), et archivé avec succès !"
-
-
-
-                    if opt_transmettre_saphir:
-
-                        with st.spinner("Transmission automatique des pointages vers saphirbillard.com..."):
-
-                            ok_saph, msg_saph, _ = transmettre_match_a_saphirbillard(
-
-                                donnees_finales,
-
-                                dict_j=dict_j,
-
-                                pts_j=pts_j
-
-                            )
-
-                        if ok_saph:
-
-                            msg_flash += f"\n\n🌐 {msg_saph}"
-
-                        else:
-
-                            msg_flash += f"\n\n⚠️ {msg_saph}"
-
-
-
-                    if destinataires_envoi:
-
-                        sujet = f"🎱 Ligue de billard Boule en main : {equipe_rec} ({tot_rec}) vs {equipe_vis} ({tot_vis}) - {d_match}"
-
-                        pj_historique = [HISTORIQUE_FILE] if os.path.exists(HISTORIQUE_FILE) else None
-
-                        with st.spinner("Envoi automatique du courriel en cours (avec historique en pièce jointe)..."):
-
-                            succes_mail, msg_mail = envoyer_courriel(
-
-                                destinataires_envoi,
-
-                                sujet,
-
-                                txt_res_final,
-
-                                html_res_final,
-
-                                cfg_email,
-
-                                pieces_jointes=pj_historique
-
-                            )
-
-                        if succes_mail:
-
-                            mention_pj = f" avec le fichier `{HISTORIQUE_FILE}` en pièce jointe" if pj_historique else ""
-
-                            msg_flash += f"\n\n✉️ {msg_mail} (Envoyé automatiquement{mention_pj} à : `{destinataires_envoi}`)"
-
-                        else:
-
-                            msg_flash += f"\n\n⚠️ {msg_mail}"
-
-
-
-                    # Nettoyage et libération
-
-                    if os.path.exists(BACKUP_FILE):
-
+                        # Associer explicitement le numéro et le type de saison au match
+                        num_saison_enreg = st.session_state.get("saison_active_selectionnee", 1)
                         try:
-
-                            os.remove(BACKUP_FILE)
-
+                            d_eval = datetime.strptime(d_match.split()[0], "%d/%m/%Y").date() if "/" in d_match else datetime.today().date()
+                            s_calc, s_typ = calculer_numero_saison(d_eval)
+                            num_saison_enreg = s_calc
+                            donnees_finales["saison_type"] = s_typ
                         except Exception:
+                            donnees_finales["saison_type"] = "Automne"
+                        donnees_finales["saison"] = int(num_saison_enreg)
 
-                            pass
+                        donnees_finales.pop("html_officiel", None)
 
-                    if os.path.exists(CORBEILLE_FILE):
-
-                        try:
-
-                            os.remove(CORBEILLE_FILE)
-
-                        except Exception:
-
-                            pass
-
-                    liberer_verrou(sess_id)
-
-                    st.session_state["mode_consultation"] = True
-
-                    st.session_state["message_validation_reussie"] = msg_flash
-
-                    st.rerun()
+                        historique.append(donnees_finales)
 
 
 
-        # Aperçu rapide disponible avant de déclencher la validation
-
-        with st.expander("👁️ Aperçu rapide du sommaire du match", expanded=False):
-
-            col_ap1, col_ap2 = st.columns(2)
-
-            col_ap1.metric(f"{equipe_receveur}", f"{total_pts_receveur} pts")
-
-            col_ap2.metric(f"{equipe_visiteur}", f"{total_pts_visiteur} pts")
+                        sauvegarder_historique_matchs(historique)
 
 
 
-            table_ap_md = [
-
-                f"| Manche | Joueur ({equipe_receveur}) | {equipe_receveur} | {equipe_visiteur} | Joueur ({equipe_visiteur}) |",
-
-                "| :---: | :--- | :---: | :---: | :--- |"
-
-            ]
-
-            for num in range(1, 10):
-
-                m_ap = donnees_a_sauvegarder["matchs"].get(str(num), {})
-
-                sa = m_ap.get("score_a", 0)
-
-                sb = m_ap.get("score_b", 0)
-
-                ja = str(m_ap.get("joueur_a", "")).replace("|", "/")
-
-                jb = str(m_ap.get("joueur_b", "")).replace("|", "/")
-
-                sc_a_str = f"**{sa}**" if (sa == 8 or sa > sb) else f"{sa}"
-
-                sc_b_str = f"**{sb}**" if (sb == 8 or sb > sa) else f"{sb}"
-
-                table_ap_md.append(f"| **Manche {num}** | {ja} | {sc_a_str} | {sc_b_str} | {jb} |")
-
-            table_ap_md.append(f"| **TOTAL** | **{equipe_receveur}** | **{total_pts_receveur} pts** | **{total_pts_visiteur} pts** | **{equipe_visiteur}** |")
-
-            st.markdown("\n".join(table_ap_md))
+                        st.session_state["match_en_cours_deja_valide"] = True
 
 
 
-        match_valide = False
+                        msg_flash = f"✅ Le match entre **{equipe_rec}** ({tot_rec} pts) et **{equipe_vis}** ({tot_vis} pts) a été approuvé par **{sel_app_rec}** ({equipe_rec}) et **{sel_app_vis}** ({equipe_vis}), et archivé avec succès !"
 
 
 
-        est_deja_valide, date_valid_info = verifier_match_deja_valide(
+                        if opt_transmettre_saphir:
 
-            equipe_receveur,
+                            with st.spinner("Transmission automatique des pointages vers saphirbillard.com..."):
 
-            equipe_visiteur,
+                                ok_saph, msg_saph, _ = transmettre_match_a_saphirbillard(
 
-            donnees_a_sauvegarder["matchs"],
+                                    donnees_finales,
 
-            historique_matchs
+                                    dict_j=dict_j,
 
-        )
+                                    pts_j=pts_j
+
+                                )
+
+                            if ok_saph:
+
+                                msg_flash += f"\n\n🌐 {msg_saph}"
+
+                            else:
+
+                                msg_flash += f"\n\n⚠️ {msg_saph}"
 
 
 
-        if est_deja_valide:
+                        if destinataires_envoi:
 
-            mention_date = f" (archivé le {date_valid_info})" if date_valid_info and date_valid_info != "session_actuelle" else ""
+                            sujet = f"🎱 Ligue de billard Boule en main : {equipe_rec} ({tot_rec}) vs {equipe_vis} ({tot_vis}) - {d_match}"
 
-            st.warning(
+                            pj_historique = [HISTORIQUE_FILE] if os.path.exists(HISTORIQUE_FILE) else None
 
-                f"⚠️ **Ce match a déjà été validé et archivé officiellement{mention_date}.**\n\n"
+                            with st.spinner("Envoi automatique du courriel en cours (avec historique en pièce jointe)..."):
 
-                "Il ne peut pas être validé de nouveau afin d'éviter les doublons dans le classement et les statistiques.\n\n"
+                                succes_mail, msg_mail = envoyer_courriel(
 
-                "👉 **Pour modifier les scores ou les joueurs de ce match :** "
+                                    destinataires_envoi,
 
-                "veuillez utiliser l'option de modification **« ✏️ Rectifier un match archivé »** située dans la section **Espace Administration** en bas de page.\n\n"
+                                    sujet,
 
-                "👉 **Pour enregistrer une nouvelle rencontre :** "
+                                    txt_res_final,
 
-                "cliquez sur le bouton **« 🗑️ Nouveau match »** en haut de page pour réinitialiser la feuille."
+                                    html_res_final,
+
+                                    cfg_email,
+
+                                    pieces_jointes=pj_historique
+
+                                )
+
+                            if succes_mail:
+
+                                mention_pj = f" avec le fichier `{HISTORIQUE_FILE}` en pièce jointe" if pj_historique else ""
+
+                                msg_flash += f"\n\n✉️ {msg_mail} (Envoyé automatiquement{mention_pj} à : `{destinataires_envoi}`)"
+
+                            else:
+
+                                msg_flash += f"\n\n⚠️ {msg_mail}"
+
+
+
+                        # Nettoyage et libération
+
+                        if os.path.exists(BACKUP_FILE):
+
+                            try:
+
+                                os.remove(BACKUP_FILE)
+
+                            except Exception:
+
+                                pass
+
+                        if os.path.exists(CORBEILLE_FILE):
+
+                            try:
+
+                                os.remove(CORBEILLE_FILE)
+
+                            except Exception:
+
+                                pass
+
+                        liberer_verrou(sess_id)
+
+                        st.session_state["mode_consultation"] = True
+
+                        st.session_state["message_validation_reussie"] = msg_flash
+
+                        st.rerun()
+
+
+
+            # Aperçu rapide disponible avant de déclencher la validation
+
+            with st.expander("👁️ Aperçu rapide du sommaire du match", expanded=False):
+
+                col_ap1, col_ap2 = st.columns(2)
+
+                col_ap1.metric(f"{equipe_receveur}", f"{total_pts_receveur} pts")
+
+                col_ap2.metric(f"{equipe_visiteur}", f"{total_pts_visiteur} pts")
+
+
+
+                table_ap_md = [
+
+                    f"| Manche | Joueur ({equipe_receveur}) | {equipe_receveur} | {equipe_visiteur} | Joueur ({equipe_visiteur}) |",
+
+                    "| :---: | :--- | :---: | :---: | :--- |"
+
+                ]
+
+                for num in range(1, 10):
+
+                    m_ap = donnees_a_sauvegarder["matchs"].get(str(num), {})
+
+                    sa = m_ap.get("score_a", 0)
+
+                    sb = m_ap.get("score_b", 0)
+
+                    ja = str(m_ap.get("joueur_a", "")).replace("|", "/")
+
+                    jb = str(m_ap.get("joueur_b", "")).replace("|", "/")
+
+                    sc_a_str = f"**{sa}**" if (sa == 8 or sa > sb) else f"{sa}"
+
+                    sc_b_str = f"**{sb}**" if (sb == 8 or sb > sa) else f"{sb}"
+
+                    table_ap_md.append(f"| **Manche {num}** | {ja} | {sc_a_str} | {sc_b_str} | {jb} |")
+
+                table_ap_md.append(f"| **TOTAL** | **{equipe_receveur}** | **{total_pts_receveur} pts** | **{total_pts_visiteur} pts** | **{equipe_visiteur}** |")
+
+                st.markdown("\n".join(table_ap_md))
+
+
+
+            match_valide = False
+
+
+
+            est_deja_valide, date_valid_info = verifier_match_deja_valide(
+
+                equipe_receveur,
+
+                equipe_visiteur,
+
+                donnees_a_sauvegarder["matchs"],
+
+                historique_matchs
 
             )
 
 
 
-        btn_label = "🔒 Match déjà validé (Utiliser la section Administration pour modifier)" if est_deja_valide else "🚀 Valider et enregistrer la feuille de match officielle"
-
-        btn_disabled = (not est_editeur) or est_deja_valide
-
-
-
-        if st.button(
-
-            btn_label,
-
-            type="primary" if not est_deja_valide else "secondary",
-
-            use_container_width=True,
-
-            disabled=btn_disabled,
-
-            key="btn_valider_match_principal",
-
-            help="Ce match est déjà validé. Utilisez l'administration pour le rectifier." if est_deja_valide else None
-
-        ):
-
             if est_deja_valide:
 
-                st.warning("⚠️ Ce match a déjà été validé. Veuillez utiliser l'option de modification dans la section administration ci-dessous.")
+                mention_date = f" (archivé le {date_valid_info})" if date_valid_info and date_valid_info != "session_actuelle" else ""
 
-            elif manches_invalides:
+                st.warning(
 
-                st.error(f"❌ Impossible d'enregistrer : veuillez d'abord corriger les manches suivantes : {', '.join(map(str, sorted(set(manches_invalides))))}.")
+                    f"⚠️ **Ce match a déjà été validé et archivé officiellement{mention_date}.**\n\n"
 
-            else:
+                    "Il ne peut pas être validé de nouveau afin d'éviter les doublons dans le classement et les statistiques.\n\n"
 
-                texte_resume, html_resume = generer_resume_match(
+                    "👉 **Pour modifier les scores ou les joueurs de ce match :** "
 
-                    equipe_receveur,
+                    "veuillez utiliser l'option de modification **« ✏️ Rectifier un match archivé »** située dans la section **Espace Administration** en bas de page.\n\n"
 
-                    equipe_visiteur,
+                    "👉 **Pour enregistrer une nouvelle rencontre :** "
 
-                    donnees_a_sauvegarder["matchs"],
-
-                    total_pts_receveur,
-
-                    total_pts_visiteur,
-
-                    pts_joueurs,
-
-                    dict_joueurs,
-
-                    date_du_match,
-
-                    absents_detectes
-
-                )
-
-                modal_sommaire_approbation(
-
-                    equipe_receveur,
-
-                    equipe_visiteur,
-
-                    donnees_a_sauvegarder["matchs"],
-
-                    total_pts_receveur,
-
-                    total_pts_visiteur,
-
-                    pts_joueurs,
-
-                    dict_joueurs,
-
-                    date_du_match,
-
-                    absents_detectes,
-
-                    texte_resume,
-
-                    html_resume,
-
-                    config_email,
-
-                    my_session_id,
-
-                    donnees_a_sauvegarder,
-
-                    roster_rec,
-
-                    roster_vis,
-
-                    est_deja_valide=est_deja_valide
+                    "cliquez sur le bouton **« 🗑️ Nouveau match »** en haut de page pour réinitialiser la feuille."
 
                 )
 
 
 
-        # Sauvegarde automatique en arrière-plan (uniquement si les scores de la feuille ont réellement changé et si le match n'est pas validé)
+            btn_label = "🔒 Match déjà validé (Utiliser la section Administration pour modifier)" if est_deja_valide else "🚀 Valider et enregistrer la feuille de match officielle"
 
-        if est_editeur and not match_valide:
+            btn_disabled = (not est_editeur) or est_deja_valide
 
-            scores_actuels = {
 
-                f"s_a_{n}": st.session_state.get(f"s_a_{n}", 0) for n in range(1, 10)
 
-            }
+            if st.button(
 
-            scores_actuels.update({
+                btn_label,
 
-                f"s_b_{n}": st.session_state.get(f"s_b_{n}", 0) for n in range(1, 10)
+                type="primary" if not est_deja_valide else "secondary",
 
-            })
+                use_container_width=True,
 
-            if scores_actuels != st.session_state.get("scores_en_cours_backup"):
+                disabled=btn_disabled,
 
-                st.session_state["donnees_match_courant"] = donnees_a_sauvegarder
+                key="btn_valider_match_principal",
 
-                sauvegarder_donnees(donnees_a_sauvegarder)
+                help="Ce match est déjà validé. Utilisez l'administration pour le rectifier." if est_deja_valide else None
 
-                st.session_state["scores_en_cours_backup"] = scores_actuels
+            ):
+
+                if est_deja_valide:
+
+                    st.warning("⚠️ Ce match a déjà été validé. Veuillez utiliser l'option de modification dans la section administration ci-dessous.")
+
+                elif manches_invalides:
+
+                    st.error(f"❌ Impossible d'enregistrer : veuillez d'abord corriger les manches suivantes : {', '.join(map(str, sorted(set(manches_invalides))))}.")
+
+                else:
+
+                    texte_resume, html_resume = generer_resume_match(
+
+                        equipe_receveur,
+
+                        equipe_visiteur,
+
+                        donnees_a_sauvegarder["matchs"],
+
+                        total_pts_receveur,
+
+                        total_pts_visiteur,
+
+                        pts_joueurs,
+
+                        dict_joueurs,
+
+                        date_du_match,
+
+                        absents_detectes
+
+                    )
+
+                    modal_sommaire_approbation(
+
+                        equipe_receveur,
+
+                        equipe_visiteur,
+
+                        donnees_a_sauvegarder["matchs"],
+
+                        total_pts_receveur,
+
+                        total_pts_visiteur,
+
+                        pts_joueurs,
+
+                        dict_joueurs,
+
+                        date_du_match,
+
+                        absents_detectes,
+
+                        texte_resume,
+
+                        html_resume,
+
+                        config_email,
+
+                        my_session_id,
+
+                        donnees_a_sauvegarder,
+
+                        roster_rec,
+
+                        roster_vis,
+
+                        est_deja_valide=est_deja_valide
+
+                    )
+
+
+
+            # Sauvegarde automatique en arrière-plan (uniquement si les scores de la feuille ont réellement changé et si le match n'est pas validé)
+
+            if est_editeur and not match_valide:
+
+                scores_actuels = {
+
+                    f"s_a_{n}": st.session_state.get(f"s_a_{n}", 0) for n in range(1, 10)
+
+                }
+
+                scores_actuels.update({
+
+                    f"s_b_{n}": st.session_state.get(f"s_b_{n}", 0) for n in range(1, 10)
+
+                })
+
+                if scores_actuels != st.session_state.get("scores_en_cours_backup"):
+
+                    st.session_state["donnees_match_courant"] = donnees_a_sauvegarder
+
+                    sauvegarder_donnees(donnees_a_sauvegarder)
+
+                    st.session_state["scores_en_cours_backup"] = scores_actuels
+
+            _sauver_etat_widgets_feuille()
+
+        _afficher_fragment_saisie_live()
+        _sauver_etat_widgets_feuille()
 
 
 
@@ -44232,9 +44380,8 @@ def _afficher_admin_avance():
         _afficher_admin_securite()
 
 
-if tab_admin is not None and st.session_state.get("est_admin", False):
-
-    with tab_admin:
+if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
+    if True:
 
         st.markdown("### ⚙️ Espace Administration de la Ligue")
 
@@ -45204,19 +45351,19 @@ if tab_admin is not None and st.session_state.get("est_admin", False):
 
 
 
-with tab_horaire:
+elif onglet_actif == "📅 Horaire de la Saison":
 
     afficher_section_horaire_saison(est_spectateur=est_spectateur, key_prefix="tab_horaire_saison", editeur_ouvert=False)
 
 
 
-with tab_stats:
+elif onglet_actif == "📈 Statistiques & Progression":
 
     afficher_tableau_de_bord_progression(historique_matchs)
 
 
 
-with tab_tournoi:
+elif onglet_actif == "🏆 Tournois":
 
     afficher_onglet_tournois()
 
