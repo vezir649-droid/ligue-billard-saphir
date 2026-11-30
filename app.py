@@ -1319,6 +1319,8 @@ def afficher_etat_secrets_admin():
 
             if st.button("🔄 Recharger les Secrets", key="btn_reload_secrets_admin", use_container_width=True):
 
+                _invalider_caches_config()
+
                 charger_config_admin()
 
                 charger_config_email()
@@ -1369,11 +1371,93 @@ def afficher_etat_secrets_admin():
 
 
 
+_CONFIG_MEM_CACHE = {}
+
+
+def _signature_fichier_disque(filepath):
+    """Retourne l'empreinte (mtime_ns, size) d'un fichier sur disque, ou None s'il est absent."""
+    try:
+        if filepath and os.path.exists(filepath):
+            st_stat = os.stat(filepath)
+            return (st_stat.st_mtime_ns, st_stat.st_size)
+    except Exception:
+        pass
+    return None
+
+
+def _sha1_fichier_local(filepath):
+    """Calcule le SHA-1 d'un fichier local (cohérent avec la lecture texte UTF-8 utilisée pour Supabase), ou '' s'il est absent."""
+    try:
+        if filepath and os.path.exists(filepath):
+            import hashlib
+            try:
+                with open(filepath, "r", encoding="utf-8") as f_txt:
+                    return hashlib.sha1(f_txt.read().encode("utf-8")).hexdigest()
+            except UnicodeDecodeError:
+                h = hashlib.sha1()
+                with open(filepath, "rb") as f_sha:
+                    for bloc in iter(lambda: f_sha.read(65536), b""):
+                        h.update(bloc)
+                return h.hexdigest()
+    except Exception:
+        pass
+    return ""
+
+
+def _ecrire_texte_atomique(filepath, contenu_texte, creer_bak=True):
+    """Écrit un texte UTF-8 sur disque via un fichier temporaire + os.replace, avec copie .bak optionnelle."""
+    if creer_bak and os.path.exists(filepath):
+        try:
+            if os.path.getsize(filepath) > 2:
+                with open(filepath, "r", encoding="utf-8") as f_src:
+                    ancien = f_src.read()
+                with open(f"{filepath}.bak", "w", encoding="utf-8", newline="\n") as f_bak:
+                    f_bak.write(ancien)
+        except Exception:
+            pass
+
+    tmp_path = f"{filepath}.tmp"
+    try:
+        with open(tmp_path, "w", encoding="utf-8", newline="\n") as f_tmp:
+            f_tmp.write(contenu_texte)
+        os.replace(tmp_path, filepath)
+    except Exception:
+        with open(filepath, "w", encoding="utf-8", newline="\n") as f_direct:
+            f_direct.write(contenu_texte)
+        if os.path.exists(tmp_path):
+            try:
+                os.remove(tmp_path)
+            except Exception:
+                pass
+
+
+def _ecrire_json_atomique_rapide(filepath, payload, indent=4, creer_bak=True):
+    """Sérialise un objet en JSON et l'écrit atomiquement sur disque."""
+    contenu = json.dumps(payload, ensure_ascii=False, indent=indent)
+    _ecrire_texte_atomique(filepath, contenu, creer_bak=creer_bak)
+
+
+def _invalider_caches_config():
+    """Réinitialise le cache mémoire des configurations (admin, Supabase, GitHub, email)."""
+    _CONFIG_MEM_CACHE.clear()
+
+
 def charger_config_admin():
 
     """Charge la configuration administrateur depuis config_admin.json, st.secrets (Streamlit Cloud) et l'environnement avec normalisation complète des alias."""
 
     from collections.abc import Mapping
+
+    sig_adm = _signature_fichier_disque(ADMIN_CONFIG_FILE)
+    entree_cache = _CONFIG_MEM_CACHE.get("admin")
+    if entree_cache and entree_cache[0] == sig_adm:
+        cached_data, cached_sources = entree_cache[1]
+        try:
+            if "sources_config_admin" not in st.session_state:
+                st.session_state["sources_config_admin"] = dict(cached_sources)
+        except Exception:
+            pass
+        return dict(cached_data)
 
     data = {}
 
@@ -1587,15 +1671,13 @@ def charger_config_admin():
 
         try:
 
-            with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f_out:
-
-                json.dump(data, f_out, ensure_ascii=False, indent=4)
+            _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, data, indent=4, creer_bak=False)
 
         except Exception:
 
             pass
 
-
+    _CONFIG_MEM_CACHE["admin"] = (_signature_fichier_disque(ADMIN_CONFIG_FILE), (dict(data), dict(sources)))
 
     return data
 
@@ -1679,9 +1761,9 @@ def sauvegarder_mot_de_passe_admin(nouveau_mdp):
 
         data["mot_de_passe"] = nouveau_mdp.strip()
 
-        with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, data, indent=4, creer_bak=True)
 
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         synchroniser_tous_les_fichiers_github(commit_prefix="Mise a jour mot de passe marqueur")
 
@@ -1703,9 +1785,9 @@ def sauvegarder_mot_de_passe_super_admin(nouveau_mdp_admin):
 
         data["mot_de_passe_admin"] = nouveau_mdp_admin.strip()
 
-        with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, data, indent=4, creer_bak=True)
 
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         synchroniser_tous_les_fichiers_github(commit_prefix="Mise a jour mot de passe admin")
 
@@ -1734,6 +1816,11 @@ def obtenir_parametres_github():
     """Récupère les paramètres de synchronisation GitHub (Token, Repo, Branche) depuis st.secrets, l'environnement, la CLI gh ou config_admin.json."""
 
     from collections.abc import Mapping
+
+    sig_adm = _signature_fichier_disque(ADMIN_CONFIG_FILE)
+    entree_gh = _CONFIG_MEM_CACHE.get("github")
+    if entree_gh and entree_gh[0] == sig_adm:
+        return entree_gh[1]
 
     token = ""
 
@@ -1859,6 +1946,7 @@ def obtenir_parametres_github():
 
 
 
+    _CONFIG_MEM_CACHE["github"] = (_signature_fichier_disque(ADMIN_CONFIG_FILE), (token, repo, branch))
     return token, repo, branch
 
 
@@ -1877,9 +1965,9 @@ def sauvegarder_parametres_github(token, repo=GITHUB_REPO_DEFAULT, branch=GITHUB
 
         data["github_branch"] = (branch or GITHUB_BRANCH_DEFAULT).strip()
 
-        with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, data, indent=4, creer_bak=True)
 
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         synchroniser_tous_les_fichiers_github(commit_prefix="Mise a jour config GitHub")
 
@@ -3419,6 +3507,11 @@ def obtenir_parametres_supabase():
 
     from collections.abc import Mapping
 
+    sig_adm = _signature_fichier_disque(ADMIN_CONFIG_FILE)
+    entree_sb = _CONFIG_MEM_CACHE.get("supabase")
+    if entree_sb and entree_sb[0] == sig_adm:
+        return entree_sb[1]
+
     url = SUPABASE_URL_DEFAULT or "https://ueikhwdfmtnavqqscdoe.supabase.co"
 
     key = SUPABASE_KEY_DEFAULT or ""
@@ -3571,6 +3664,7 @@ def obtenir_parametres_supabase():
 
 
 
+    _CONFIG_MEM_CACHE["supabase"] = (_signature_fichier_disque(ADMIN_CONFIG_FILE), (url, key, mode))
     return url, key, mode
 
 
@@ -3589,9 +3683,9 @@ def sauvegarder_parametres_supabase(url, key, mode="supabase"):
 
         data["cloud_mode"] = (mode or "supabase").strip()
 
-        with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, data, indent=4, creer_bak=True)
 
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         return True
 
@@ -4004,6 +4098,34 @@ def telecharger_fichier_supabase(filename):
     return None
 
 
+def telecharger_tous_fichiers_supabase():
+    """Télécharge en une seule requête REST tous les fichiers stockés dans public.saphir_files (filename, content, sha1, updated_at)."""
+    url_sb, key_sb, _ = obtenir_parametres_supabase()
+    if not url_sb or not key_sb:
+        return None
+    try:
+        import urllib.request
+        req = urllib.request.Request(
+            f"{url_sb.rstrip('/')}/rest/v1/saphir_files?select=filename,content,sha1,updated_at",
+            headers={
+                "apikey": key_sb,
+                "Authorization": f"Bearer {key_sb}",
+            },
+        )
+        with urllib.request.urlopen(req, timeout=10) as resp:
+            if resp.status == 200:
+                rows = json.loads(resp.read().decode("utf-8"))
+                if isinstance(rows, list):
+                    resultat = {}
+                    for r in rows:
+                        if isinstance(r, dict) and r.get("filename"):
+                            resultat[str(r["filename"])] = r
+                    return resultat
+    except Exception:
+        pass
+    return None
+
+
 
 def synchroniser_tous_les_fichiers_supabase(commit_prefix=None):
 
@@ -4127,241 +4249,208 @@ def synchroniser_tous_les_fichiers_github(commit_prefix=None):
 
 def restaurer_tout_depuis_supabase(forcer=False):
 
-    """Restaure l'ensemble des donnees officielles (.json et .csv) depuis la table public.saphir_files de Supabase PostgreSQL avec fusion securisee."""
+    """Restaure l'ensemble des donnees officielles (.json et .csv) depuis la table public.saphir_files de Supabase PostgreSQL en une seule requete lot avec fusion securisee et verification SHA-1."""
 
     try:
 
-        nb_maj_sb = 0
+        rows_sb = telecharger_tous_fichiers_supabase()
+        if not rows_sb:
+            return False, "Aucun fichier trouve ou Supabase indisponible."
 
+        import hashlib
+
+        nb_maj_sb = 0
         details_sb = []
 
+        def _row_contenu_et_sha1(fn_cible):
+            row = rows_sb.get(fn_cible)
+            if not isinstance(row, dict):
+                return None, ""
+            contenu = row.get("content")
+            if not isinstance(contenu, str) or not contenu.strip():
+                return None, ""
+            sha_dist = str(row.get("sha1") or "").strip()
+            if not sha_dist:
+                sha_dist = hashlib.sha1(contenu.encode("utf-8")).hexdigest()
+            return contenu, sha_dist
 
+        def _invalider_cache_fichier_restaure(fn_cible):
+            mapping_cles = {
+                "historique_matchs.json": ("historique_matchs",),
+                "historique_tournois.json": ("historique_tournois",),
+                "tournois_data.json": ("tournois_data",),
+                "equipes-saphir.csv": ("equipes_csv",),
+                "joueurs.json": ("joueurs_registre",),
+                "config_saison.json": ("config_saison",),
+                "joueurs_sms.json": ("joueurs_sms", "_joueurs_sms_sig"),
+                "config_sms.json": ("config_sms",),
+                "horaire_saphir.json": ("horaire_saison_1", "horaire_saison_2", "horaire_saison_3", "horaire_saison_4", "horaire_saison_principale"),
+                "sauvegarde_saisie_secours.json": ("sauvegarde_secours", "last_backup_sig"),
+            }
+            for k_pop in mapping_cles.get(fn_cible, (fn_cible.replace(".", "_"),)):
+                _FILE_MEM_CACHE.pop(k_pop, None)
+            if fn_cible == "joueurs_stats.csv":
+                try:
+                    charger_joueurs_stats_csv.clear()
+                except Exception:
+                    pass
+            elif fn_cible in ("config_email.json", "config_admin.json"):
+                _invalider_caches_config()
 
-        # 1. Historique des matchs (fusion securisee anti-perte)
-
-        raw_hm = telecharger_fichier_supabase("historique_matchs.json")
-
+        # 1. Historique des matchs (fusion securisee anti-perte + skip si SHA-1 local identique)
+        raw_hm, sha_hm = _row_contenu_et_sha1("historique_matchs.json")
         if raw_hm:
-
-            sb_matchs = json.loads(raw_hm)
-
-            if isinstance(sb_matchs, list) and len(sb_matchs) > 0:
-
-                loc_matchs = []
-
-                if os.path.exists(HISTORIQUE_FILE):
-
-                    try:
-
-                        with open(HISTORIQUE_FILE, "r", encoding="utf-8") as f_r:
-
-                            loc_matchs = json.load(f_r)
-
-                        if not isinstance(loc_matchs, list):
-
+            sha_loc_hm = _sha1_fichier_local(HISTORIQUE_FILE)
+            if not forcer and sha_loc_hm and sha_loc_hm == sha_hm:
+                _LAST_SYNCED_SHA_SUPABASE["historique_matchs.json"] = sha_hm
+            else:
+                try:
+                    sb_matchs = json.loads(raw_hm)
+                except Exception:
+                    sb_matchs = None
+                if isinstance(sb_matchs, list) and len(sb_matchs) > 0:
+                    loc_matchs = []
+                    if os.path.exists(HISTORIQUE_FILE):
+                        try:
+                            with open(HISTORIQUE_FILE, "r", encoding="utf-8") as f_r:
+                                loc_matchs = json.load(f_r)
+                            if not isinstance(loc_matchs, list):
+                                loc_matchs = []
+                        except Exception:
                             loc_matchs = []
 
-                    except Exception:
-
-                        loc_matchs = []
-
-
-
-                cles_sb = {_cle_match_unique(m) for m in sb_matchs if _cle_match_unique(m)}
-
-                matchs_fusionnes = _fusionner_listes_matchs(sb_matchs, loc_matchs)
-
-
-
-                tmp_p = f"{HISTORIQUE_FILE}.tmp"
-
-                with open(tmp_p, "w", encoding="utf-8") as f_tmp:
-
-                    json.dump(matchs_fusionnes, f_tmp, ensure_ascii=False, indent=4)
-
-                try:
-
-                    os.replace(tmp_p, HISTORIQUE_FILE)
-
-                except Exception:
-
-                    with open(HISTORIQUE_FILE, "w", encoding="utf-8") as f_w:
-
-                        json.dump(matchs_fusionnes, f_w, ensure_ascii=False, indent=4)
-
-                    if os.path.exists(tmp_p):
-
-                        try:
-
-                            os.remove(tmp_p)
-
-                        except Exception:
-
-                            pass
-
-                try:
-
-                    _FILE_MEM_CACHE.pop("historique_matchs", None)
-
-                except Exception:
-
-                    pass
-
-                nb_maj_sb += 1
-
-                details_sb.append(f"historique_matchs.json ({len(matchs_fusionnes)} matchs)")
-
-
+                    matchs_fusionnes = _fusionner_listes_matchs(sb_matchs, loc_matchs)
+                    _ecrire_json_atomique_rapide(HISTORIQUE_FILE, matchs_fusionnes, indent=4, creer_bak=True)
+                    _invalider_cache_fichier_restaure("historique_matchs.json")
+                    if len(matchs_fusionnes) == len(sb_matchs):
+                        _LAST_SYNCED_SHA_SUPABASE["historique_matchs.json"] = _sha1_fichier_local(HISTORIQUE_FILE)
+                    nb_maj_sb += 1
+                    details_sb.append(f"historique_matchs.json ({len(matchs_fusionnes)} matchs)")
 
         # 2. Historique des tournois
-
-        raw_ht = telecharger_fichier_supabase("historique_tournois.json")
-
+        raw_ht, sha_ht = _row_contenu_et_sha1("historique_tournois.json")
         if raw_ht:
-
-            sb_tournois = json.loads(raw_ht)
-
-            if isinstance(sb_tournois, list) and len(sb_tournois) > 0:
-
-                with open(HISTORIQUE_TOURNOIS_FILE, "w", encoding="utf-8") as f_wt:
-
-                    json.dump(sb_tournois, f_wt, ensure_ascii=False, indent=4)
-
+            sha_loc_ht = _sha1_fichier_local(HISTORIQUE_TOURNOIS_FILE)
+            if not forcer and sha_loc_ht and sha_loc_ht == sha_ht:
+                _LAST_SYNCED_SHA_SUPABASE["historique_tournois.json"] = sha_ht
+            else:
                 try:
-
-                    _FILE_MEM_CACHE.pop("historique_tournois", None)
-
+                    sb_tournois = json.loads(raw_ht)
                 except Exception:
-
-                    pass
-
-                nb_maj_sb += 1
-
-                details_sb.append(f"historique_tournois.json ({len(sb_tournois)} tournois)")
-
-
+                    sb_tournois = None
+                if isinstance(sb_tournois, list) and len(sb_tournois) > 0:
+                    _ecrire_json_atomique_rapide(HISTORIQUE_TOURNOIS_FILE, sb_tournois, indent=4, creer_bak=True)
+                    _invalider_cache_fichier_restaure("historique_tournois.json")
+                    _LAST_SYNCED_SHA_SUPABASE["historique_tournois.json"] = _sha1_fichier_local(HISTORIQUE_TOURNOIS_FILE)
+                    nb_maj_sb += 1
+                    details_sb.append(f"historique_tournois.json ({len(sb_tournois)} tournois)")
 
         # 3. Donnees des tournois actifs
-
-        raw_td = telecharger_fichier_supabase("tournois_data.json")
-
+        raw_td, sha_td = _row_contenu_et_sha1("tournois_data.json")
         if raw_td:
-
-            try:
-
-                sb_td = json.loads(raw_td)
-
-                if isinstance(sb_td, dict) and sb_td:
-
-                    loc_td_obj = charger_tournois_data()
-
-                    for m_ch in ["simple", "double"]:
-
-                        t_loc = loc_td_obj.get(m_ch)
-
-                        t_sb = sb_td.get(m_ch)
-
-                        if t_loc and isinstance(t_loc, dict) and t_loc.get("statut") in ("en_cours", "termine"):
-
-                            if not t_sb or not isinstance(t_sb, dict):
-
-                                sb_td[m_ch] = t_loc
-
-                    with open(TOURNOIS_FILE, "w", encoding="utf-8") as f_wtd:
-
-                        json.dump(sb_td, f_wtd, ensure_ascii=False, indent=4)
-
+            sha_loc_td = _sha1_fichier_local(TOURNOIS_FILE)
+            if not forcer and sha_loc_td and sha_loc_td == sha_td:
+                _LAST_SYNCED_SHA_SUPABASE["tournois_data.json"] = sha_td
+            else:
                 try:
-
-                    _FILE_MEM_CACHE.pop("tournois_data", None)
-
+                    sb_td = json.loads(raw_td)
+                    if isinstance(sb_td, dict) and sb_td:
+                        loc_td_obj = charger_tournois_data()
+                        for m_ch in ["simple", "double"]:
+                            t_loc = loc_td_obj.get(m_ch)
+                            t_sb = sb_td.get(m_ch)
+                            if t_loc and isinstance(t_loc, dict) and t_loc.get("statut") in ("en_cours", "termine"):
+                                if not t_sb or not isinstance(t_sb, dict):
+                                    sb_td[m_ch] = t_loc
+                        _ecrire_json_atomique_rapide(TOURNOIS_FILE, sb_td, indent=4, creer_bak=True)
+                        _invalider_cache_fichier_restaure("tournois_data.json")
+                        nb_maj_sb += 1
+                        details_sb.append("tournois_data.json")
                 except Exception:
-
                     pass
 
-                nb_maj_sb += 1
+        # 4. Sauvegarde de secours de la saisie en direct (si absente ou plus recente cote Supabase)
+        raw_bk, sha_bk = _row_contenu_et_sha1("sauvegarde_saisie_secours.json")
+        if raw_bk:
+            sha_loc_bk = _sha1_fichier_local(BACKUP_FILE)
+            if not forcer and sha_loc_bk and sha_loc_bk == sha_bk:
+                _LAST_SYNCED_SHA_SUPABASE["sauvegarde_saisie_secours.json"] = sha_bk
+            else:
+                try:
+                    sb_bk = json.loads(raw_bk)
+                    if isinstance(sb_bk, dict) and sb_bk:
+                        doit_rest_bk = forcer or (not os.path.exists(BACKUP_FILE))
+                        if not doit_rest_bk:
+                            loc_bk = charger_sauvegarde()
+                            ts_sb = float(sb_bk.get("ts_modif", 0) or 0)
+                            ts_loc = float(loc_bk.get("ts_modif", 0) or 0) if isinstance(loc_bk, dict) else 0
+                            if ts_sb >= ts_loc:
+                                doit_rest_bk = True
+                        if doit_rest_bk:
+                            _ecrire_texte_atomique(BACKUP_FILE, raw_bk, creer_bak=True)
+                            _invalider_cache_fichier_restaure("sauvegarde_saisie_secours.json")
+                            _LAST_SYNCED_SHA_SUPABASE["sauvegarde_saisie_secours.json"] = sha_bk
+                            nb_maj_sb += 1
+                            details_sb.append("sauvegarde_saisie_secours.json")
+                except Exception:
+                    pass
 
-                details_sb.append("tournois_data.json")
-
-            except Exception:
-
-                pass
-
-
-
-        # 4. Equipes CSV
-
-        raw_eq = telecharger_fichier_supabase("equipes-saphir.csv")
-
+        # 5. Equipes CSV
+        raw_eq, sha_eq = _row_contenu_et_sha1("equipes-saphir.csv")
         if raw_eq and len(raw_eq.strip()) > 10:
-
-            with open(EQUIPES_CSV_FILE, "w", encoding="utf-8") as f_weq:
-
-                f_weq.write(raw_eq)
-
-            try:
-
-                _FILE_MEM_CACHE.pop("equipes_csv", None)
-
-            except Exception:
-
-                pass
-
-            nb_maj_sb += 1
-
-            details_sb.append("equipes-saphir.csv")
-
-
-
-        # 5. Autres fichiers
-
-        for fn_autre, fp_autre in [
-
-            ("horaire_saphir.json", HORAIRE_SAPHIR_FILE),
-
-            ("joueurs_stats.csv", JOUEURS_CSV_FILE),
-
-            ("config_email.json", CONFIG_EMAIL_FILE),
-
-            ("joueurs.json", JOUEURS_FILE),
-
-            ("config_saison.json", CONFIG_SAISON_FILE),
-
-            ("joueurs_sms.json", JOUEURS_SMS_FILE),
-
-            ("config_sms.json", CONFIG_SMS_FILE),
-
-            ("commandes_sms.json", COMMANDES_SMS_FILE)
-
-        ]:
-
-            raw_autre = telecharger_fichier_supabase(fn_autre)
-
-            if raw_autre and len(raw_autre.strip()) > 0:
-
-                with open(fp_autre, "w", encoding="utf-8") as f_wa:
-
-                    f_wa.write(raw_autre)
-
-                try:
-
-                    _FILE_MEM_CACHE.pop(fn_autre.replace(".", "_"), None)
-
-                except Exception:
-
-                    pass
-
+            sha_loc_eq = _sha1_fichier_local(EQUIPES_CSV_FILE)
+            if not forcer and sha_loc_eq and sha_loc_eq == sha_eq:
+                _LAST_SYNCED_SHA_SUPABASE["equipes-saphir.csv"] = sha_eq
+            else:
+                _ecrire_texte_atomique(EQUIPES_CSV_FILE, raw_eq, creer_bak=True)
+                _invalider_cache_fichier_restaure("equipes-saphir.csv")
+                _LAST_SYNCED_SHA_SUPABASE["equipes-saphir.csv"] = sha_eq
                 nb_maj_sb += 1
+                details_sb.append("equipes-saphir.csv")
 
-                details_sb.append(fn_autre)
+        # 6. Autres fichiers officiels + archives de saisons eventuelles
+        cibles_autres = [
+            ("horaire_saphir.json", HORAIRE_SAPHIR_FILE),
+            ("joueurs_stats.csv", JOUEURS_CSV_FILE),
+            ("config_email.json", CONFIG_EMAIL_FILE),
+            ("joueurs.json", JOUEURS_FILE),
+            ("config_saison.json", CONFIG_SAISON_FILE),
+            ("joueurs_sms.json", JOUEURS_SMS_FILE),
+            ("config_sms.json", CONFIG_SMS_FILE),
+            ("commandes_sms.json", COMMANDES_SMS_FILE),
+        ]
+        noms_deja_traites = {
+            "historique_matchs.json",
+            "historique_tournois.json",
+            "tournois_data.json",
+            "sauvegarde_saisie_secours.json",
+            "equipes-saphir.csv",
+        } | {fn for fn, _ in cibles_autres}
 
+        for fn_dyn in rows_sb.keys():
+            if fn_dyn not in noms_deja_traites and (
+                fn_dyn.startswith("historique_matchs_saison_") or fn_dyn.startswith("horaire_saison_")
+            ):
+                cibles_autres.append((fn_dyn, get_data_path(fn_dyn)))
 
+        for fn_autre, fp_autre in cibles_autres:
+            raw_autre, sha_autre = _row_contenu_et_sha1(fn_autre)
+            if not raw_autre:
+                continue
+            sha_loc_a = _sha1_fichier_local(fp_autre)
+            if not forcer and sha_loc_a and sha_loc_a == sha_autre:
+                _LAST_SYNCED_SHA_SUPABASE[fn_autre] = sha_autre
+                continue
+            _ecrire_texte_atomique(fp_autre, raw_autre, creer_bak=True)
+            _invalider_cache_fichier_restaure(fn_autre)
+            _LAST_SYNCED_SHA_SUPABASE[fn_autre] = sha_autre
+            nb_maj_sb += 1
+            details_sb.append(fn_autre)
 
         if nb_maj_sb > 0:
-
             return True, f"Donnees restaurees depuis Supabase PostgreSQL : {', '.join(details_sb)}."
 
-        return False, "Aucun fichier mis a jour depuis Supabase."
+        return True, "Donnees deja a jour avec Supabase PostgreSQL."
 
     except Exception as e_sb_rst:
 
@@ -4405,6 +4494,8 @@ def restaurer_depuis_cloud_au_reveil(forcer=False):
 
                 pass
 
+            if "deja a jour" in str(msg_sb).lower():
+                return False, msg_sb
             return True, msg_sb
 
 
@@ -4441,9 +4532,9 @@ _PENDING_SYNC_FILES = {}  # {filepath_ou_ALL: (commit_prefix, nb_tentatives)}
 
 
 
-def _lire_cache_fichier(cle_cache, filepath):
+def _lire_cache_fichier(cle_cache, filepath, copie=True):
 
-    """Retourne une copie des données en cache mémoire si le fichier sur disque n'a pas changé (mtime + taille)."""
+    """Retourne les données en cache mémoire si le fichier sur disque n'a pas changé (mtime + taille)."""
 
     try:
 
@@ -4457,7 +4548,7 @@ def _lire_cache_fichier(cle_cache, filepath):
 
             if entree and entree[0] == sig:
 
-                return True, copy.deepcopy(entree[1])
+                return True, (copy.deepcopy(entree[1]) if copie else entree[1])
 
     except Exception:
 
@@ -4687,38 +4778,20 @@ def sauvegarder_equipes_csv(equipes_df_ou_dict):
 
 
 
-        # Sauvegarde d'une copie de secours .bak
-
-        if os.path.exists(EQUIPES_CSV_FILE):
-
-            try:
-
-                import shutil
-
-                shutil.copyfile(EQUIPES_CSV_FILE, EQUIPES_CSV_FILE + ".bak")
-
-            except Exception:
-
-                pass
-
-
-
-        with open(EQUIPES_CSV_FILE, "w", encoding="utf-8") as f:
-
-            f.writelines(lignes)
+        _ecrire_texte_atomique(EQUIPES_CSV_FILE, "".join(lignes), creer_bak=True)
 
         _FILE_MEM_CACHE.pop("equipes_csv", None)
         _FILE_MEM_CACHE.pop("config_saison", None)
 
         msg_eq_sync = f"Mise a jour equipes-saphir.csv ({len(lignes)} equipes)"
-        try:
-            synchroniser_fichier_supabase(EQUIPES_CSV_FILE, msg_eq_sync)
-        except Exception:
-            pass
-        try:
-            synchroniser_fichier_github(EQUIPES_CSV_FILE, msg_eq_sync)
-        except Exception:
-            pass
+        _, _, mode_eq = obtenir_parametres_supabase()
+        if mode_eq in ("supabase", "supabase_github"):
+            try:
+                synchroniser_fichier_supabase(EQUIPES_CSV_FILE, msg_eq_sync)
+            except Exception:
+                pass
+        if mode_eq != "supabase":
+            declencher_sync_github_arriere_plan(delai=1.5, commit_prefix=msg_eq_sync, filepath=EQUIPES_CSV_FILE)
 
         return True, f"{len(lignes)} équipe(s) enregistrée(s) avec succès dans equipes-saphir.csv."
 
@@ -4730,23 +4803,23 @@ def sauvegarder_equipes_csv(equipes_df_ou_dict):
 
 def charger_sauvegarde():
 
-    """Lit le fichier de sauvegarde de secours sans jamais lever d'erreur."""
+    """Lit le fichier de sauvegarde de secours avec cache mémoire et repli sur .bak sans jamais lever d'erreur."""
 
-    if os.path.exists(BACKUP_FILE):
+    ok_c, val_c = _lire_cache_fichier("sauvegarde_secours", BACKUP_FILE)
+    if ok_c and isinstance(val_c, dict):
+        return val_c
 
-        try:
-
-            with open(BACKUP_FILE, "r", encoding="utf-8") as f:
-
-                data = json.load(f)
-
-                if isinstance(data, dict):
-
-                    return data
-
-        except Exception:
-
-            return {}
+    for chemin_bk in (BACKUP_FILE, f"{BACKUP_FILE}.bak"):
+        if os.path.exists(chemin_bk):
+            try:
+                with open(chemin_bk, "r", encoding="utf-8") as f:
+                    data = json.load(f)
+                    if isinstance(data, dict):
+                        if chemin_bk == BACKUP_FILE:
+                            _ecrire_cache_fichier("sauvegarde_secours", BACKUP_FILE, data)
+                        return data
+            except Exception:
+                continue
 
     return {}
 
@@ -4754,7 +4827,7 @@ def charger_sauvegarde():
 
 def sauvegarder_donnees(data):
 
-    """Écrit atomiquement la sauvegarde uniquement lorsque les données utiles ont changé et regroupe la synchronisation GitHub."""
+    """Écrit atomiquement la sauvegarde uniquement lorsque les données utiles ont changé et regroupe la synchronisation Cloud."""
 
     try:
 
@@ -4780,9 +4853,9 @@ def sauvegarder_donnees(data):
 
         data["ts_modif"] = time.time()
 
-        with open(BACKUP_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(BACKUP_FILE, data, indent=4, creer_bak=True)
 
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        _ecrire_cache_fichier("sauvegarde_secours", BACKUP_FILE, data)
 
         declencher_sync_github_arriere_plan(delai=6.0, commit_prefix="Sauvegarde saisie secours", filepath=BACKUP_FILE)
 
@@ -4797,6 +4870,17 @@ def charger_config_email():
     """Charge la configuration SMTP au démarrage de l'application depuis config_email.json, st.secrets et l'environnement."""
 
     from collections.abc import Mapping
+
+    sig_em = _signature_fichier_disque(CONFIG_EMAIL_FILE)
+    entree_em = _CONFIG_MEM_CACHE.get("email")
+    if entree_em and entree_em[0] == sig_em:
+        cached_em, cached_src = entree_em[1]
+        try:
+            if "sources_config_email" not in st.session_state:
+                st.session_state["sources_config_email"] = dict(cached_src)
+        except Exception:
+            pass
+        return dict(cached_em)
 
     defaut = {
 
@@ -4930,6 +5014,8 @@ def charger_config_email():
 
 
 
+    _CONFIG_MEM_CACHE["email"] = (_signature_fichier_disque(CONFIG_EMAIL_FILE), (dict(defaut), dict(sources)))
+
     return defaut
 
 
@@ -4938,9 +5024,9 @@ def sauvegarder_config_email(cfg):
 
     try:
 
-        with open(CONFIG_EMAIL_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(CONFIG_EMAIL_FILE, cfg, indent=4, creer_bak=True)
 
-            json.dump(cfg, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         synchroniser_tous_les_fichiers_github(commit_prefix="Mise a jour config_email.json")
 
@@ -5003,6 +5089,10 @@ def gerer_verrou_session(my_session_id, veut_etre_editeur=True):
 
 
     if not detenteur or expire or detenteur == my_session_id:
+
+        # Éviter de réécrire session_lock.json à chaque clic si cette session le détient déjà récemment (< 20 s)
+        if detenteur == my_session_id and not expire and (maintenant - dernier_acces) < 20:
+            return True, 0, False
 
         nouveau_lock = {
 
@@ -6866,8 +6956,7 @@ def sauvegarder_registre_joueurs(liste_joueurs, sync_sms=True):
     liste_propre = _normaliser_registre_joueurs(liste_joueurs)
 
     try:
-        with open(JOUEURS_FILE, "w", encoding="utf-8") as f:
-            json.dump(liste_propre, f, ensure_ascii=False, indent=2)
+        _ecrire_json_atomique_rapide(JOUEURS_FILE, liste_propre, indent=2, creer_bak=True)
         _ecrire_cache_fichier("joueurs_registre", JOUEURS_FILE, liste_propre)
     except Exception as e:
         return False, f"Erreur lors de l'enregistrement de joueurs.json : {e}"
@@ -6918,26 +7007,29 @@ def sauvegarder_registre_joueurs(liste_joueurs, sync_sms=True):
             cfg_s["nb_semaines"] = 14
         if eq_a_jour:
             cfg_s["equipes"] = eq_a_jour
-        with open(CONFIG_SAISON_FILE, "w", encoding="utf-8") as f_cfg_w:
-            json.dump(cfg_s, f_cfg_w, indent=2, ensure_ascii=False)
+        _ecrire_json_atomique_rapide(CONFIG_SAISON_FILE, cfg_s, indent=2, creer_bak=True)
         _ecrire_cache_fichier("config_saison", CONFIG_SAISON_FILE, cfg_s)
     except Exception:
         pass
 
     commit_msg = f"Sauvegarde joueurs.json ({len(liste_propre)} joueurs)"
-    # Synchronisation immédiate vers Supabase et GitHub avant st.rerun() (évite toute course avec le redémarrage Cloud)
-    for fp_sync, msg_sync in (
-        (JOUEURS_FILE, commit_msg),
-        (CONFIG_SAISON_FILE, "Mise a jour config_saison.json"),
-    ):
-        try:
-            synchroniser_fichier_supabase(fp_sync, msg_sync)
-        except Exception:
-            pass
-        try:
-            synchroniser_fichier_github(fp_sync, msg_sync)
-        except Exception:
-            pass
+    # Synchronisation immédiate vers Supabase (rapide) et GitHub en arrière-plan pour ne pas bloquer l'UI
+    _, _, mode_reg = obtenir_parametres_supabase()
+    if mode_reg in ("supabase", "supabase_github"):
+        for fp_sync, msg_sync in (
+            (JOUEURS_FILE, commit_msg),
+            (CONFIG_SAISON_FILE, "Mise a jour config_saison.json"),
+        ):
+            try:
+                synchroniser_fichier_supabase(fp_sync, msg_sync)
+            except Exception:
+                pass
+    if mode_reg != "supabase":
+        declencher_sync_github_arriere_plan(
+            delai=1.5,
+            commit_prefix=commit_msg,
+            filepaths=[JOUEURS_FILE, CONFIG_SAISON_FILE],
+        )
 
     if sync_sms:
         try:
@@ -8314,9 +8406,9 @@ def sauvegarder_cle_gemini(cle_api):
 
     try:
 
-        with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, cfg, indent=4, creer_bak=True)
 
-            json.dump(cfg, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         declencher_sync_github_arriere_plan(delai=1.0, commit_prefix="Mise a jour cle Gemini API", filepath=ADMIN_CONFIG_FILE)
 
@@ -13484,9 +13576,9 @@ def sauvegarder_config_api_saphir(api_key, url=None):
 
     try:
 
-        with open(ADMIN_CONFIG_FILE, "w", encoding="utf-8") as f:
+        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, cfg, indent=4, creer_bak=True)
 
-            json.dump(cfg, f, ensure_ascii=False, indent=4)
+        _invalider_caches_config()
 
         declencher_sync_github_arriere_plan(delai=1.0, commit_prefix="Mise a jour cle API Saphir", filepath=ADMIN_CONFIG_FILE)
 
@@ -17031,7 +17123,7 @@ def charger_historique_matchs(num_saison=None):
 
         ok_c, val_c = _lire_cache_fichier(cle_cache_arch, fichier_archive)
         if ok_c and isinstance(val_c, list):
-            matchs_archive = _normaliser_totaux_matchs_liste(val_c)
+            matchs_archive = val_c
 
         if matchs_archive is None and os.path.exists(fichier_archive):
             try:
@@ -17060,16 +17152,17 @@ def charger_historique_matchs(num_saison=None):
                     pass
 
         # Compléter avec les matchs de l'historique actif (historique_matchs.json) appartenant à cette saison
-        matchs_actifs_brut = charger_historique_matchs(None)
+        ok_act, val_act = _lire_cache_fichier("historique_matchs", HISTORIQUE_FILE, copie=False)
+        matchs_actifs_brut = val_act if (ok_act and isinstance(val_act, list)) else charger_historique_matchs(None)
         matchs_actifs_saison = [
-            m for m in (matchs_actifs_brut or [])
+            copy.deepcopy(m) for m in (matchs_actifs_brut or [])
             if isinstance(m, dict) and deduire_saison_match(m) == ns_cible
         ]
         return _fusionner_listes_matchs(matchs_archive or [], matchs_actifs_saison)
 
     ok_c, val_c = _lire_cache_fichier("historique_matchs", HISTORIQUE_FILE)
     if ok_c and isinstance(val_c, list):
-        return _normaliser_totaux_matchs_liste(val_c)
+        return val_c
 
     if os.path.exists(HISTORIQUE_FILE):
         try:
@@ -36991,7 +37084,15 @@ if sauvegarde_existante and "matchs" in sauvegarde_existante:
 
 
 
-if demande_rechargement or ("app_initialisee" not in st.session_state) or (not est_editeur):
+premiere_init = ("app_initialisee" not in st.session_state)
+ts_backup_courant = (
+    (sauvegarde_existante.get("ts_modif"), sauvegarde_existante.get("derniere_mise_a_jour"))
+    if isinstance(sauvegarde_existante, dict)
+    else None
+)
+sauvegarde_modifiee = (ts_backup_courant != st.session_state.get("_dernier_ts_sauvegarde_restaure"))
+
+if demande_rechargement or premiere_init or ((not est_editeur) and sauvegarde_modifiee):
 
     st.session_state.app_initialisee = True
 
@@ -37014,6 +37115,8 @@ if demande_rechargement or ("app_initialisee" not in st.session_state) or (not e
         try:
 
             restaurer_session(sauvegarde_existante)
+
+            st.session_state["_dernier_ts_sauvegarde_restaure"] = ts_backup_courant
 
         except Exception:
 
