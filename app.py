@@ -5283,7 +5283,9 @@ def restaurer_session(data):
 
     # 0. Date de la feuille de match
     if "date_match" in data or "date" in data:
-        safe_set("date_match_feuille", data.get("date_match") or data.get("date"))
+        _d_rest = data.get("date_match") or data.get("date")
+        safe_set("date_match_feuille", _d_rest)
+        _synchroniser_date_picker_saisie(_d_rest)
     if "date_enregistrement" in data:
         safe_set("date_enregistrement_feuille", data.get("date_enregistrement"))
 
@@ -9779,6 +9781,17 @@ def _extraire_ymd_date_match(val):
     return None
 
 
+def _synchroniser_date_picker_saisie(date_val):
+    """Met à jour le sélecteur calendrier de saisie à partir d'une date texte si elle est valide."""
+    ymd = _extraire_ymd_date_match(date_val)
+    if not ymd:
+        return
+    try:
+        st.session_state["saisie_date_match_picker"] = date(*ymd)
+    except Exception:
+        pass
+
+
 def verifier_match_scan_dans_historique(data_s, historique=None):
     """Vérifie si le match issu du scan existe déjà dans l'historique officiel des matchs
     (mêmes équipes ET même date).
@@ -10090,6 +10103,7 @@ def cb_injecter_donnees_scanner(data_s, label_direct=None):
     d_feuille_inj = normaliser_date_match_feuille(data_s.get("date"), eq_r_scan, eq_v_scan)
     st.session_state["date_match_feuille_scanned"] = d_feuille_inj
     st.session_state["date_match_feuille"] = d_feuille_inj
+    _synchroniser_date_picker_saisie(d_feuille_inj)
 
 
 
@@ -41304,6 +41318,42 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
             with st.container(border=True):
 
+                c_date_match, c_date_info = st.columns([1.2, 3.2])
+
+                with c_date_match:
+
+                    _date_kwargs = {
+
+                        "label": "📅 Date du match :",
+
+                        "format": "DD/MM/YYYY",
+
+                        "key": "saisie_date_match_picker",
+
+                        "disabled": not est_editeur,
+
+                        "help": "Sélectionnez la date du match dans le calendrier (date du jour par défaut).",
+
+                    }
+
+                    if "saisie_date_match_picker" not in st.session_state:
+
+                        _date_kwargs["value"] = date.today()
+
+                    date_match_choisie = st.date_input(**_date_kwargs)
+
+                date_match_valide = date_match_choisie if isinstance(date_match_choisie, date) else date.today()
+
+                date_saisie_str = date_match_valide.strftime("%d/%m/%Y")
+
+                st.session_state["date_match_feuille"] = date_saisie_str
+
+                with c_date_info:
+
+                    st.write("")
+
+                    st.caption(f"🗓️ Date sélectionnée pour la feuille de match : **{date_saisie_str}**")
+
                 c_erg1, c_erg2, c_erg3 = st.columns([2.3, 1.05, 1.05])
 
                 with c_erg1:
@@ -41366,8 +41416,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
 
 
-            d_cand_live = st.session_state.get("date_match_feuille_scanned") or st.session_state.get("date_match_feuille")
-            date_du_match_init = normaliser_date_match_feuille(d_cand_live, equipe_receveur, equipe_visiteur)
+            date_du_match_init = date_saisie_str
 
             donnees_a_sauvegarder = {
 
@@ -41955,8 +42004,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
             # --- VALIDATION FINALE DU MATCH ET ENVOI AUTOMATIQUE (Génération HTML à la demande) ---
 
-            d_cand_val = st.session_state.get("date_match_feuille_scanned") or st.session_state.get("date_match_feuille") or donnees_a_sauvegarder.get("date_match")
-            date_du_match = normaliser_date_match_feuille(d_cand_val, equipe_receveur, equipe_visiteur)
+            date_du_match = date_saisie_str
             donnees_a_sauvegarder["date_match"] = date_du_match
             donnees_a_sauvegarder["date"] = date_du_match
 
