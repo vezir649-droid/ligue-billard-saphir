@@ -10894,6 +10894,54 @@ def _executer_analyse_scan_principale(img_data):
     return True, res_sc
 
 
+def _configurer_file_input_capture(capture_env=True):
+    """Configure dynamiquement les champs input[type=file] pour ouvrir soit l'appareil photo natif (capture='environment'), soit la galerie."""
+    mode_js = "environment" if capture_env else "gallery"
+    html_js = f"""
+    <script>
+    (function() {{
+      try {{
+        const pWin = window.parent;
+        if (!pWin || !pWin.document) return;
+        pWin.__saphirFileCaptureMode = "{mode_js}";
+        function applyCaptureAttr() {{
+          try {{
+            const mode = pWin.__saphirFileCaptureMode;
+            const inputs = pWin.document.querySelectorAll('div[data-testid="stFileUploader"] input[type="file"], input[type="file"]');
+            inputs.forEach(inp => {{
+              if (mode === "environment") {{
+                if (inp.getAttribute('capture') !== 'environment') {{
+                  inp.setAttribute('capture', 'environment');
+                }}
+                if (inp.getAttribute('accept') !== 'image/*') {{
+                  inp.setAttribute('accept', 'image/*');
+                }}
+              }} else {{
+                if (inp.hasAttribute('capture')) {{
+                  inp.removeAttribute('capture');
+                }}
+                inp.setAttribute('accept', 'image/*,.jpg,.jpeg,.png,.webp,.heic');
+              }}
+            }});
+          }} catch(e) {{}}
+        }}
+        applyCaptureAttr();
+        setTimeout(applyCaptureAttr, 60);
+        setTimeout(applyCaptureAttr, 250);
+        setTimeout(applyCaptureAttr, 700);
+        if (!pWin.__saphirFileCaptureObserver && pWin.document.body) {{
+          pWin.__saphirFileCaptureObserver = new pWin.MutationObserver(function() {{
+            applyCaptureAttr();
+          }});
+          pWin.__saphirFileCaptureObserver.observe(pWin.document.body, {{ childList: true, subtree: true }});
+        }}
+      }} catch(e) {{}}
+    }})();
+    </script>
+    """
+    st.components.v1.html(html_js, height=0)
+
+
 def afficher_scanner_ia_match_anterieur():
 
     """Module complet de numérisation IA (Gemini Vision) intégré dans l'onglet Administration -> Match passé."""
@@ -10962,38 +11010,6 @@ def afficher_scanner_ia_match_anterieur():
 
         if "Télécharger / Choisir une image" in mode_photo_ant:
 
-            html_rm_cap_ant = """
-
-            <script>
-
-            (function() {
-
-              try {
-
-                const pWin = window.parent;
-
-                if (!pWin || !pWin.document) return;
-
-                const inputs = pWin.document.querySelectorAll('input[type="file"]');
-
-                inputs.forEach(inp => {
-
-                  inp.removeAttribute('capture');
-
-                  inp.setAttribute('accept', 'image/*,.jpg,.jpeg,.png,.webp,.heic');
-
-                });
-
-              } catch(e) {}
-
-            })();
-
-            </script>
-
-            """
-
-            st.components.v1.html(html_rm_cap_ant, height=0)
-
             upl_ant_gal = st.file_uploader(
 
                 "📂 Choisir ou glisser-déposer une image de la feuille de match passée (JPG, PNG, WebP, HEIC)",
@@ -11003,6 +11019,8 @@ def afficher_scanner_ia_match_anterieur():
                 key="ant_upload_galerie_input"
 
             )
+
+            _configurer_file_input_capture(capture_env=False)
 
             if upl_ant_gal:
 
@@ -11114,47 +11132,17 @@ def afficher_scanner_ia_match_anterieur():
 
         else:
 
-            html_cap_env_ant = """
-
-            <script>
-
-            (function() {
-
-              try {
-
-                const pWin = window.parent;
-
-                if (!pWin || !pWin.document) return;
-
-                const inputs = pWin.document.querySelectorAll('input[type="file"]');
-
-                inputs.forEach(inp => {
-
-                  inp.setAttribute('capture', 'environment');
-
-                  inp.setAttribute('accept', 'image/*');
-
-                });
-
-              } catch(e) {}
-
-            })();
-
-            </script>
-
-            """
-
-            st.components.v1.html(html_cap_env_ant, height=0)
-
             upl_ant_nat = st.file_uploader(
 
                 "📷 Prendre une photo avec l'appareil natif",
 
-                type=["jpg", "jpeg", "png", "webp", "heic"],
+                type=None,
 
                 key="ant_upload_natif_input"
 
             )
+
+            _configurer_file_input_capture(capture_env=True)
 
             if upl_ant_nat:
 
@@ -12184,42 +12172,6 @@ def afficher_vue_scanner_feuille_match(label_direct):
 
         )
 
-        # S'assurer que l'attribut 'capture' est retiré pour ouvrir la galerie de fichiers et non l'appareil photo
-
-        html_remove_capture = """
-
-        <script>
-
-        (function() {
-
-          try {
-
-            const pWin = window.parent;
-
-            if (!pWin || !pWin.document) return;
-
-            const inputs = pWin.document.querySelectorAll('input[type="file"]');
-
-            inputs.forEach(inp => {
-
-              inp.removeAttribute('capture');
-
-              inp.setAttribute('accept', 'image/*,.jpg,.jpeg,.png,.webp,.heic');
-
-            });
-
-          } catch(e) {}
-
-        })();
-
-        </script>
-
-        """
-
-        st.components.v1.html(html_remove_capture, height=0)
-
-
-
         upl_galerie = st.file_uploader(
 
             "📂 Choisir ou glisser-déposer une image de la feuille de match (JPG, PNG, WebP, HEIC)",
@@ -12229,6 +12181,8 @@ def afficher_vue_scanner_feuille_match(label_direct):
             key="upload_feuille_galerie_input"
 
         )
+
+        _configurer_file_input_capture(capture_env=False)
 
         if upl_galerie:
 
@@ -12246,55 +12200,24 @@ def afficher_vue_scanner_feuille_match(label_direct):
 
         )
 
-        # Injection capture="environment" pour forcer l'appareil photo arrière natif
-
-        html_capture_env = """
-
-        <script>
-
-        (function() {
-
-          try {
-
-            const pWin = window.parent;
-
-            if (!pWin || !pWin.document) return;
-
-            const inputs = pWin.document.querySelectorAll('input[type="file"]');
-
-            inputs.forEach(inp => {
-
-              inp.setAttribute('capture', 'environment');
-
-              inp.setAttribute('accept', 'image/*');
-
-            });
-
-          } catch(e) {}
-
-        })();
-
-        </script>
-
-        """
-
-        st.components.v1.html(html_capture_env, height=0)
-
-
-
         upl_file = st.file_uploader(
 
             "Prendre une photo avec l'appareil natif",
 
-            type=["jpg", "jpeg", "png", "webp", "heic"],
+            type=None,
 
             key="upload_feuille_input"
 
         )
 
+        _configurer_file_input_capture(capture_env=True)
+
         if upl_file:
 
             img_data = upl_file.getvalue()
+            st.session_state["scan_photo_bytes"] = img_data
+        elif st.session_state.get("scan_photo_bytes"):
+            img_data = st.session_state.get("scan_photo_bytes")
 
 
 
@@ -12357,7 +12280,8 @@ def afficher_vue_scanner_feuille_match(label_direct):
                                 st.error(res_sc)
                 with col_b2:
                     if st.button("🔄 Effacer", use_container_width=True, key="btn_effacer_scan_img"):
-                        st.session_state.pop("scan_result_data", None)
+                        for _k_clr in ("scan_result_data", "scan_photo_bytes", "scan_img_raw_hash", "scan_last_analyzed_hash"):
+                            st.session_state.pop(_k_clr, None)
                         st.rerun()
 
 
