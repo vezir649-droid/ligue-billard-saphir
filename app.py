@@ -1,3 +1,5 @@
+import copy
+
 import json
 
 import math
@@ -31714,6 +31716,7 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
 
         promus_selectionnes = []
+        nb_promus = 0
 
         if nb_p < 2:
 
@@ -31990,7 +31993,149 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
             st.info("🔒 *Bouton de lancement désactivé en mode consultation (prenez la main ci-dessus pour lancer le tournoi).*")
 
+        def _generer_objet_tournoi_courant():
+            """Construit l'objet tournoi complet à partir des paramètres saisis dans le formulaire."""
+            passes_d_arg = (
+                promus_selectionnes
+                if (promus_selectionnes and len(promus_selectionnes) == nb_promus)
+                else None
+            )
+            if is_double_elim:
+                race_w = 3 if st.session_state.get(f"tournoi_fin_w_{mode}{key_suffix}", "2 de 3") == "3 de 5" else 2
+                race_l = 3 if st.session_state.get(f"tournoi_fin_l_{mode}{key_suffix}", "2 de 3") == "3 de 5" else 2
+                race_gf = 3 if st.session_state.get(f"tournoi_fin_gf_{mode}{key_suffix}", "3 de 5") == "3 de 5" else 2
+                return generer_arbre_double_elimination(
+                    participants_finaux,
+                    race_prelim=2,
+                    race_finale=race_gf,
+                    race_finale_winner=race_w,
+                    race_finale_loser=race_l,
+                    race_grande_finale=race_gf,
+                    titre=titre_saisi,
+                    heure_debut=heure_debut_str,
+                    duree_min=duree_min_saisie,
+                    nb_tables=nb_tables_saisi,
+                    passes_droits=passes_d_arg,
+                )
+            race_elim = 3 if st.session_state.get(f"tournoi_fin_elim_{mode}{key_suffix}", "3 de 5") == "3 de 5" else 2
+            return generer_arbre_elimination(
+                participants_finaux,
+                race_prelim=2,
+                race_finale=race_elim,
+                titre=titre_saisi,
+                heure_debut=heure_debut_str,
+                duree_min=duree_min_saisie,
+                nb_tables=nb_tables_saisi,
+                passes_droits=passes_d_arg,
+            )
 
+        key_prev_obj = f"previsu_tournoi_obj_{mode}{key_suffix}"
+        key_prev_sig = f"previsu_tournoi_sig_{mode}{key_suffix}"
+        sig_config = (
+            mode,
+            titre_saisi,
+            is_double_elim,
+            heure_debut_str,
+            duree_min_saisie,
+            nb_tables_saisi,
+            tuple(participants_finaux),
+            tuple(promus_selectionnes),
+            st.session_state.get(f"tournoi_fin_w_{mode}{key_suffix}", "2 de 3"),
+            st.session_state.get(f"tournoi_fin_l_{mode}{key_suffix}", "2 de 3"),
+            st.session_state.get(f"tournoi_fin_gf_{mode}{key_suffix}", "3 de 5"),
+            st.session_state.get(f"tournoi_fin_elim_{mode}{key_suffix}", "3 de 5"),
+        )
+
+        if st.session_state.get(key_prev_sig) != sig_config:
+            st.session_state.pop(key_prev_obj, None)
+            st.session_state.pop(key_prev_sig, None)
+
+        previsu_obj = st.session_state.get(key_prev_obj)
+        previsu_actif = isinstance(previsu_obj, dict) and not bloquer_lancement
+
+        if not previsu_actif:
+            if st.button(
+                "👁️ Voir le 1ᵉʳ tour (HTML) avant de lancer",
+                type="secondary",
+                use_container_width=True,
+                disabled=bloquer_lancement,
+                key=f"btn_previsu_r1_{mode}{key_suffix}",
+                help="Génère un aperçu HTML du 1ᵉʳ tour (rencontres, passe-droits, horaires et tables) juste avant le lancement officiel."
+            ):
+                t_prev = _generer_objet_tournoi_courant()
+                if t_prev:
+                    st.session_state[key_prev_obj] = t_prev
+                    st.session_state[key_prev_sig] = sig_config
+                    st.rerun()
+        else:
+            html_r1_prev = generer_html_premier_tour_tournoi(previsu_obj, mode=mode)
+            html_r1_prev_json = json.dumps(html_r1_prev).replace("</", "<\\/")
+            with st.container(border=True):
+                st.info("📋 **Aperçu du 1ᵉʳ tour (HTML) :** Ce tirage exact sera conservé si vous lancez le tournoi maintenant.")
+                col_pv1, col_pv2, col_pv3, col_pv4 = st.columns([1.15, 1.1, 1.1, 1.0])
+                with col_pv1:
+                    if st.button(
+                        "🎲 Nouveau tirage",
+                        key=f"btn_reroll_r1_{mode}{key_suffix}",
+                        use_container_width=True,
+                        help="Effectuer un nouveau tirage aléatoire des rencontres du 1ᵉʳ tour"
+                    ):
+                        t_prev_new = _generer_objet_tournoi_courant()
+                        if t_prev_new:
+                            st.session_state[key_prev_obj] = t_prev_new
+                            st.session_state[key_prev_sig] = sig_config
+                            st.rerun()
+                with col_pv2:
+                    st.components.v1.html(
+                        f"""
+                        <button onclick="ouvrirR1NouvelOnglet()" style="width:100%; height:38px; background-color:#2e7d32; color:white; border:none; border-radius:6px; font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+                            🌐 Nouvel onglet
+                        </button>
+                        <script>
+                        function ouvrirR1NouvelOnglet() {{
+                            var win = window.open('', '_blank');
+                            win.document.open();
+                            win.document.write({html_r1_prev_json});
+                            win.document.close();
+                            win.focus();
+                        }}
+                        </script>
+                        """,
+                        height=42
+                    )
+                with col_pv3:
+                    st.components.v1.html(
+                        f"""
+                        <button onclick="imprimerR1Previsu()" style="width:100%; height:38px; background-color:#0b3c5d; color:white; border:none; border-radius:6px; font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif; font-size:13px; font-weight:600; cursor:pointer; display:flex; align-items:center; justify-content:center; gap:6px;">
+                            🖨️ Imprimer (A4)
+                        </button>
+                        <script>
+                        function imprimerR1Previsu() {{
+                            var win = window.open('', '_blank');
+                            win.document.open();
+                            win.document.write({html_r1_prev_json});
+                            win.document.close();
+                            win.focus();
+                            setTimeout(function() {{
+                                win.print();
+                            }}, 350);
+                        }}
+                        </script>
+                        """,
+                        height=42
+                    )
+                with col_pv4:
+                    if st.button(
+                        "✖️ Masquer",
+                        key=f"btn_close_previsu_r1_{mode}{key_suffix}",
+                        use_container_width=True,
+                        help="Fermer l'aperçu du 1ᵉʳ tour"
+                    ):
+                        st.session_state.pop(key_prev_obj, None)
+                        st.session_state.pop(key_prev_sig, None)
+                        st.rerun()
+
+                st.components.v1.html(html_r1_prev, height=540, scrolling=True)
 
         btn_lancer = st.button(
 
@@ -32022,65 +32167,13 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                 td_current = charger_tournois_data()
 
-
-
-            if is_double_elim:
-
-                race_w = 3 if st.session_state.get(f"tournoi_fin_w_{mode}{key_suffix}", "2 de 3") == "3 de 5" else 2
-
-                race_l = 3 if st.session_state.get(f"tournoi_fin_l_{mode}{key_suffix}", "2 de 3") == "3 de 5" else 2
-
-                race_gf = 3 if st.session_state.get(f"tournoi_fin_gf_{mode}{key_suffix}", "3 de 5") == "3 de 5" else 2
-
-                t_cree = generer_arbre_double_elimination(
-
-                    participants_finaux,
-
-                    race_prelim=2,
-
-                    race_finale=race_gf,
-
-                    race_finale_winner=race_w,
-
-                    race_finale_loser=race_l,
-
-                    race_grande_finale=race_gf,
-
-                    titre=titre_saisi,
-
-                    heure_debut=heure_debut_str,
-
-                    duree_min=duree_min_saisie,
-
-                    nb_tables=nb_tables_saisi,
-
-                    passes_droits=(promus_selectionnes if (promus_selectionnes and len(promus_selectionnes) == nb_promus) else None)
-
-                )
-
+            t_previsu_existant = st.session_state.pop(key_prev_obj, None)
+            sig_previsu_existant = st.session_state.pop(key_prev_sig, None)
+            if isinstance(t_previsu_existant, dict) and sig_previsu_existant == sig_config:
+                t_cree = copy.deepcopy(t_previsu_existant)
+                t_cree["date_creation"] = datetime.now().strftime("%d/%m/%Y à %H:%M")
             else:
-
-                race_elim = 3 if st.session_state.get(f"tournoi_fin_elim_{mode}{key_suffix}", "3 de 5") == "3 de 5" else 2
-
-                t_cree = generer_arbre_elimination(
-
-                    participants_finaux,
-
-                    race_prelim=2,
-
-                    race_finale=race_elim,
-
-                    titre=titre_saisi,
-
-                    heure_debut=heure_debut_str,
-
-                    duree_min=duree_min_saisie,
-
-                    nb_tables=nb_tables_saisi,
-
-                    passes_droits=(promus_selectionnes if (promus_selectionnes and len(promus_selectionnes) == nb_promus) else None)
-
-                )
+                t_cree = _generer_objet_tournoi_courant()
 
 
 
