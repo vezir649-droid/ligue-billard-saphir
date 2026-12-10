@@ -19878,6 +19878,95 @@ def envoyer_courriel_arborescence_tournoi(tournoi_obj, mode="simple", destinatai
     return ok, msg
 
 
+def _extraire_equipes_passe_droit_premier_tour(tournoi_obj):
+    """Retourne la liste des équipes/joueurs exemptés au 1ᵉʳ tour (passe-droit) avec leur match d'accès au 2ᵉ tour."""
+    if not tournoi_obj or not isinstance(tournoi_obj, dict):
+        return []
+
+    fmt = tournoi_obj.get("format", "elimination")
+    tours = tournoi_obj.get("tours")
+    invalides = {"À déterminer", "Exempt (Passe-droit)", "", None}
+
+    tour_r1 = None
+    tour_r2 = None
+    if isinstance(tours, list) and tours:
+        if fmt == "double_elimination":
+            tours_w = [t for t in tours if isinstance(t, dict) and t.get("bracket") == "winner"]
+            if len(tours_w) >= 1:
+                tour_r1 = tours_w[0]
+            if len(tours_w) >= 2:
+                tour_r2 = tours_w[1]
+        else:
+            tour_r1 = tours[0] if isinstance(tours[0], dict) else None
+            if len(tours) >= 2 and isinstance(tours[1], dict):
+                tour_r2 = tours[1]
+
+    participants_r1_joues = set()
+    noms_pd = []
+    vus_pd = set()
+
+    def _ajouter_pd(nom_p):
+        n_clean = str(nom_p or "").strip()
+        if not n_clean or n_clean in invalides or n_clean.startswith("Vainqueur "):
+            return
+        if n_clean not in vus_pd:
+            vus_pd.add(n_clean)
+            noms_pd.append(n_clean)
+
+    if isinstance(tour_r1, dict):
+        for m in tour_r1.get("matchs", []) or []:
+            if not isinstance(m, dict):
+                continue
+            ea = m.get("equipe_a", "")
+            eb = m.get("equipe_b", "")
+            if m.get("passe_droit") or ea == "Exempt (Passe-droit)" or eb == "Exempt (Passe-droit)":
+                benef = m.get("vainqueur") or (eb if ea == "Exempt (Passe-droit)" else ea)
+                _ajouter_pd(benef)
+            else:
+                if ea not in invalides:
+                    participants_r1_joues.add(ea)
+                if eb not in invalides:
+                    participants_r1_joues.add(eb)
+
+    for p_promu in (tournoi_obj.get("promus_second_tour") or []):
+        _ajouter_pd(p_promu)
+
+    if isinstance(tour_r2, dict):
+        for m2 in tour_r2.get("matchs", []) or []:
+            if not isinstance(m2, dict):
+                continue
+            for champ in ("equipe_a", "equipe_b"):
+                cand = m2.get(champ, "")
+                if cand not in invalides and cand not in participants_r1_joues:
+                    _ajouter_pd(cand)
+
+    # Associer chaque équipe exemptée à son match du 2ᵉ tour (si présent)
+    infos_r2 = {}
+    if isinstance(tour_r2, dict):
+        for m2 in tour_r2.get("matchs", []) or []:
+            if not isinstance(m2, dict):
+                continue
+            for champ in ("equipe_a", "equipe_b"):
+                cand = m2.get(champ, "")
+                if cand in vus_pd and cand not in infos_r2:
+                    infos_r2[cand] = {
+                        "match_suivant": str(m2.get("id", "") or ""),
+                        "heure_suivante": str(m2.get("heure_estimee", "") or ""),
+                        "table_suivante": str(m2.get("table", "") or ""),
+                    }
+
+    resultat = []
+    for nom_p in noms_pd:
+        inf = infos_r2.get(nom_p, {})
+        resultat.append({
+            "nom": nom_p,
+            "match_suivant": inf.get("match_suivant", ""),
+            "heure_suivante": inf.get("heure_suivante", ""),
+            "table_suivante": inf.get("table_suivante", ""),
+        })
+    return resultat
+
+
 def _extraire_premier_tour_tournoi(tournoi_obj):
     """Extrait le nom et la liste triée des rencontres du premier tour d'un tournoi (Simple, Double ou Round-Robin)."""
     if not tournoi_obj or not isinstance(tournoi_obj, dict):
@@ -19922,9 +20011,10 @@ def _extraire_premier_tour_tournoi(tournoi_obj):
 
     matchs_filtres = [
         m for m in matchs_bruts
-        if isinstance(m, dict) and not (
-            "Exempt" in str(m.get("equipe_a", "")) and "Exempt" in str(m.get("equipe_b", ""))
-        )
+        if isinstance(m, dict)
+        and not m.get("passe_droit")
+        and m.get("equipe_a") != "Exempt (Passe-droit)"
+        and m.get("equipe_b") != "Exempt (Passe-droit)"
     ]
     matchs_tries = [m for _, m in sorted(enumerate(matchs_filtres), key=_cle_tri_r1)]
     return nom_tour, matchs_tries
@@ -19953,7 +20043,6 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
     h_deb = str(tournoi_obj.get("heure_debut", "09:00") or "09:00")
     h_fin = str(tournoi_obj.get("heure_fin_estimee", "") or "")
     horaire_txt = f"{h_deb} à ~{h_fin}" if h_fin else f"Début à {h_deb}"
-    promus = list(tournoi_obj.get("promus_second_tour", []) or [])
 
     logo_html = ""
     try:
@@ -19963,9 +20052,59 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
     except Exception:
         logo_html = ""
 
+    equipes_pd = _extraire_equipes_passe_droit_premier_tour(tournoi_obj)
     nom_r1, matchs_r1 = _extraire_premier_tour_tournoi(tournoi_obj)
 
+    promus_block = ""
+    if equipes_pd:
+        cartes_pd = []
+        for pd_item in equipes_pd:
+            nom_pd_esc = _html.escape(pd_item["nom"])
+            details_r2 = []
+            if pd_item.get("match_suivant"):
+                details_r2.append(f"Match { _html.escape(pd_item['match_suivant']) }")
+            if pd_item.get("heure_suivante") and pd_item["heure_suivante"] != "—":
+                details_r2.append(f"⏰ {_html.escape(pd_item['heure_suivante'])}")
+            if pd_item.get("table_suivante"):
+                details_r2.append(_html.escape(pd_item["table_suivante"]))
+            info_r2_txt = f" <span style='font-weight:400; color:#1e40af;'>→ 2ᵉ tour ({' • '.join(details_r2)})</span>" if details_r2 else " <span style='font-weight:400; color:#1e40af;'>→ Qualifié(e) au 2ᵉ tour</span>"
+            cartes_pd.append(
+                f"<div style='display:inline-block; margin:4px 6px 4px 0; padding:6px 12px; background:#ffffff; border:1px solid #93c5fd; border-radius:6px; font-size:13px; font-weight:700; color:#0b3c5d;'>"
+                f"🎟️ {nom_pd_esc}{info_r2_txt}</div>"
+            )
+        promus_block = (
+            f"<div style='margin:14px 0; padding:12px 16px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:8px;'>"
+            f"<div style='font-size:14px; font-weight:700; color:#1e3a8a; margin-bottom:6px;'>"
+            f"🎟️ Équipes / Joueurs avec passe-droit au 1ᵉʳ tour ({len(equipes_pd)}) — Accès direct au 2ᵉ tour</div>"
+            f"<div>{''.join(cartes_pd)}</div>"
+            f"</div>"
+        )
+
     lignes_r1_html = []
+
+    # Inclure d'abord en haut du tableau du 1er tour les équipes/joueurs ayant un passe-droit
+    for idx_pd, pd_item in enumerate(equipes_pd, start=1):
+        nom_pd_esc = _html.escape(pd_item["nom"])
+        m_suiv = _html.escape(pd_item.get("match_suivant") or "")
+        h_suiv = _html.escape(pd_item.get("heure_suivante") or "")
+        t_suiv = _html.escape(pd_item.get("table_suivante") or "")
+        cible_txt = f"Exempt (→ {m_suiv})" if m_suiv else "Exempt (Passe-droit)"
+        hr_cell = f"⏰ {h_suiv} (2ᵉ tour)" if (h_suiv and h_suiv != "—") else "Exempt 1ᵉʳ tour"
+        tbl_cell = t_suiv if t_suiv else "—"
+        lignes_r1_html.append(
+            f"<tr style='background:#eff6ff;'>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-weight:700; color:#1d4ed8;'>🎟️ PD_{idx_pd}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; white-space:nowrap; font-weight:600; color:#1e40af;'>{hr_cell}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; white-space:nowrap; color:#1e40af;'>{tbl_cell}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-weight:700; color:#0b3c5d; text-align:right;'>{nom_pd_esc}</td>"
+            f"<td style='padding:10px 10px; border-bottom:1px solid #bfdbfe; text-align:center; white-space:nowrap;'>"
+            f"<span style='background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 9px; border-radius:12px; font-size:12px; font-weight:700;'>🎟️ Qualifié (2ᵉ tour)</span>"
+            f"</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-style:italic; color:#475569; text-align:left;'>{cible_txt}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-size:12px; font-weight:700; color:#1d4ed8; text-align:center;'>Passe-droit</td>"
+            f"</tr>"
+        )
+
     for idx_m, m in enumerate(matchs_r1, start=1):
         mid = _html.escape(str(m.get("id", f"M{idx_m}")))
         hr = _html.escape(str(m.get("heure_estimee", "—") or "—"))
@@ -19998,14 +20137,10 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
             "<tr><td colspan='7' style='padding:16px; text-align:center; color:#64748b;'>Aucune rencontre générée pour le premier tour.</td></tr>"
         )
 
-    promus_block = ""
-    if promus:
-        promus_esc = ", ".join(_html.escape(str(p)) for p in promus)
-        promus_block = (
-            f"<div style='margin:14px 0; padding:10px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:6px; font-size:13px; color:#1e40af;'>"
-            f"🎟️ <strong>Participants promus d'office au 2ᵉ tour (Passe-droit) :</strong> {promus_esc}"
-            f"</div>"
-        )
+    resume_r1_parts = [f"{len(matchs_r1)} rencontre{'s' if len(matchs_r1) > 1 else ''}"]
+    if equipes_pd:
+        resume_r1_parts.insert(0, f"{len(equipes_pd)} passe-droit{'s' if len(equipes_pd) > 1 else ''}")
+    resume_r1_txt = " + ".join(resume_r1_parts)
 
     return f"""<!DOCTYPE html>
 <html lang="fr">
@@ -20043,7 +20178,7 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
             </div>
             {promus_block}
             <h2 style="margin:18px 0 10px 0; color:#0b3c5d; font-size:16px; border-left:4px solid #0b3c5d; padding-left:10px;">
-                📋 Tableau officiel du 1ᵉʳ tour ({len(matchs_r1)} rencontre{'s' if len(matchs_r1) > 1 else ''})
+                📋 Tableau officiel du 1ᵉʳ tour ({resume_r1_txt})
             </h2>
             <table style="width:100%; border-collapse:collapse; font-size:13.5px; border:1px solid #cbd5e1;">
                 <thead>
@@ -20097,6 +20232,7 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     horaire_txt = f"{h_deb} à ~{h_fin}" if h_fin else f"Début à {h_deb}"
     promus = tournoi_obj.get("promus_second_tour", [])
 
+    equipes_pd = _extraire_equipes_passe_droit_premier_tour(tournoi_obj)
     nom_r1, matchs_r1 = _extraire_premier_tour_tournoi(tournoi_obj)
     html_r1_complet = generer_html_premier_tour_tournoi(tournoi_obj, mode=mode)
 
@@ -20113,6 +20249,13 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
         "",
     ]
 
+    if equipes_pd:
+        lignes_texte.append(f"Équipes / Joueurs avec passe-droit au 1er tour ({len(equipes_pd)}) :")
+        for pd_it in equipes_pd:
+            cible_r2 = f" -> 2e tour ({pd_it['match_suivant']} {pd_it['heure_suivante']})" if pd_it.get("match_suivant") else " -> 2e tour"
+            lignes_texte.append(f"  * {pd_it['nom']}{cible_r2}")
+        lignes_texte.append("")
+
     if matchs_r1:
         lignes_texte.append(f"Rencontres du {nom_r1} ({len(matchs_r1)}) :")
         for m_r1 in matchs_r1:
@@ -20122,18 +20265,40 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
             )
         lignes_texte.append("")
 
+    import html as _html
     promus_html = ""
-    if promus:
+    if equipes_pd:
+        noms_pd_html = ", ".join(f"<strong>{_html.escape(p['nom'])}</strong>" for p in equipes_pd)
+        promus_html = (
+            f"<div style='margin-top:12px; padding:10px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:6px; font-size:13px; color:#1e40af;'>"
+            f"🎟️ <strong>Passe-droit au 1ᵉʳ tour (qualifiés d'office au 2ᵉ tour) :</strong> {noms_pd_html}"
+            f"</div>"
+        )
+    elif promus:
         promus_html = (
             f"<div style='margin-top:12px; padding:10px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:13px; color:#1e40af;'>"
             f"🎟️ <strong>Promus d'office au 2ᵉ tour (Passe-droit) :</strong> {', '.join(promus)}"
             f"</div>"
         )
 
-    import html as _html
     premier_tour_html = ""
-    if matchs_r1:
+    if matchs_r1 or equipes_pd:
         rows_r1 = []
+        for idx_pd, pd_it in enumerate(equipes_pd, start=1):
+            nom_pd_1 = _html.escape(pd_it["nom"])
+            m_suiv_1 = _html.escape(pd_it.get("match_suivant") or "")
+            hr_pd_1 = _html.escape(pd_it.get("heure_suivante") or "")
+            tbl_pd_1 = _html.escape(pd_it.get("table_suivante") or "—")
+            hr_aff_1 = f"⏰ {hr_pd_1} (2ᵉ tour)" if (hr_pd_1 and hr_pd_1 != "—") else "Exempt 1ᵉʳ tour"
+            cible_aff_1 = f"Qualifié(e) → {m_suiv_1}" if m_suiv_1 else "Qualifié(e) 2ᵉ tour"
+            rows_r1.append(
+                f"<tr style='background:#eff6ff;'>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #bfdbfe; font-weight:700; color:#1d4ed8;'>🎟️ PD_{idx_pd}</td>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #bfdbfe; white-space:nowrap; font-weight:600; color:#1e40af;'>{hr_aff_1}</td>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #bfdbfe; white-space:nowrap; color:#1e40af;'>{tbl_pd_1}</td>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #bfdbfe; font-weight:700; color:#0b3c5d;'>{nom_pd_1} <span style='color:#166534; font-weight:600; font-size:12px;'>({cible_aff_1})</span></td>"
+                f"</tr>"
+            )
         for idx_r1, m_r1 in enumerate(matchs_r1, start=1):
             mid_1 = _html.escape(str(m_r1.get("id", f"M{idx_r1}")))
             hr_1 = _html.escape(str(m_r1.get("heure_estimee", "—") or "—"))
