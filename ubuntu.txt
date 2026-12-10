@@ -1,0 +1,152 @@
+================================================================================
+GUIDE D'INSTALLATION ET DE DEMARRAGE AUTOMATIQUE SUR UBUNTU
+(PostgreSQL, Python, Streamlit et execution de test.py au demarrage de la VM)
+================================================================================
+
+--------------------------------------------------------------------------------
+PARTIE 1 : INSTALLATION DE PYTHON, POSTGRESQL ET STREAMLIT SUR UBUNTU
+--------------------------------------------------------------------------------
+
+1. Mettre a jour les paquets systeme
+------------------------------------
+sudo apt update && sudo apt upgrade -y
+
+
+2. Installer Python, pip et venv
+--------------------------------
+sudo apt install -y python3 python3-pip python3-venv python3-dev
+python3 --version
+
+
+3. Installer et configurer PostgreSQL
+-------------------------------------
+sudo apt install -y postgresql postgresql-contrib libpq-dev
+sudo systemctl enable --now postgresql
+sudo systemctl status postgresql
+
+Creer un utilisateur et une base de donnees :
+sudo -u postgres psql
+
+Dans l'invite psql, executer (remplacer les identifiants par les votres) :
+CREATE USER mon_utilisateur WITH PASSWORD 'mot_de_passe_solide';
+CREATE DATABASE ma_base OWNER mon_utilisateur;
+\q
+
+Tester la connexion :
+psql -h localhost -U mon_utilisateur -d ma_base
+(Taper \q pour quitter.)
+
+
+4. Creer un environnement virtuel et installer Streamlit
+------------------------------------------------------
+(Sur Ubuntu 23.04 / 24.04+, un environnement virtuel venv est requis pour pip.)
+
+mkdir -p ~/LigueBillardSaphir && cd ~/LigueBillardSaphir
+python3 -m venv .venv
+source .venv/bin/activate
+
+pip install --upgrade pip
+pip install streamlit pandas numpy psycopg2-binary
+(Ou depuis le depot : pip install -r requirements.txt)
+
+Verifier Streamlit :
+streamlit --version
+
+
+--------------------------------------------------------------------------------
+PARTIE 2 : SCRIPT ET SERVICE SYSTEMD AU DEMARRAGE DE LA MACHINE VIRTUELLE
+--------------------------------------------------------------------------------
+
+1. Script de demarrage : ~/LigueBillardSaphir/start_test.sh
+-----------------------------------------------------------
+Creer le fichier :
+nano ~/LigueBillardSaphir/start_test.sh
+
+Contenu du script :
+-------------------
+#!/usr/bin/env bash
+set -euo pipefail
+
+# A adapter selon l'emplacement de votre projet et de votre venv
+PROJECT_DIR="$HOME/LigueBillardSaphir"
+VENV_DIR="$PROJECT_DIR/.venv"
+APP_FILE="test.py"
+PORT=8501
+
+# Si le script est lance manuellement et que PostgreSQL est arrete, on le demarre
+if ! pg_isready -q; then
+    echo "Demarrage de PostgreSQL..."
+    sudo systemctl start postgresql
+fi
+
+# Attendre que PostgreSQL soit pret (max 30 secondes)
+for i in $(seq 1 30); do
+    if pg_isready -q; then
+        echo "PostgreSQL est pret."
+        break
+    fi
+    sleep 1
+done
+
+if ! pg_isready -q; then
+    echo "Erreur : PostgreSQL n'a pas demarre a temps." >&2
+    exit 1
+fi
+
+cd "$PROJECT_DIR"
+
+# "exec" permet a systemd de gerer directement le processus Streamlit
+exec "$VENV_DIR/bin/streamlit" run "$APP_FILE" \
+    --server.address 0.0.0.0 \
+    --server.port "$PORT" \
+    --server.headless true
+-------------------
+
+Rendre le script executable :
+chmod +x ~/LigueBillardSaphir/start_test.sh
+
+
+2. Installation du service systemd
+----------------------------------
+Remplacez VOTRE_USER par votre nom d'utilisateur Ubuntu (visible avec `whoami`).
+
+Etape A - S'assurer que PostgreSQL demarre au boot :
+sudo systemctl enable --now postgresql
+
+Etape B - Creer le fichier de service systemd :
+sudo nano /etc/systemd/system/streamlit-test.service
+
+Contenu du fichier :
+--------------------
+[Unit]
+Description=Application Streamlit test.py (avec PostgreSQL)
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=simple
+User=VOTRE_USER
+Environment="HOME=/home/VOTRE_USER"
+WorkingDirectory=/home/VOTRE_USER/LigueBillardSaphir
+ExecStart=/home/VOTRE_USER/LigueBillardSaphir/start_test.sh
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
+--------------------
+
+Etape C - Activer et demarrer le service :
+sudo systemctl daemon-reload
+sudo systemctl enable --now streamlit-test.service
+
+Etape D - Verifier le statut et les journaux :
+sudo systemctl status streamlit-test.service
+journalctl -u streamlit-test.service -f
+
+Etape E - Ouvrir le port 8501 si le pare-feu ufw est actif :
+sudo ufw allow 8501/tcp
+
+Redemarrez la VM (`sudo reboot`) pour confirmer que PostgreSQL et l'application
+Streamlit sont accessibles automatiquement sur : http://<IP-DE-LA-VM>:8501
