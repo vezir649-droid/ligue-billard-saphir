@@ -20212,10 +20212,16 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
 </html>"""
 
 
-def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destinataires_specifiques=None):
-    """Envoie aux administrateurs par courriel l'horaire des joueurs actifs et le fichier HTML officiel du premier tour lors du lancement d'un tournoi."""
+def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destinataires_specifiques=None, est_apercu=False):
+    """Envoie par courriel l'horaire des joueurs actifs et le fichier HTML officiel du premier tour (lancement ou aperçu avant lancement)."""
+    import html as _html
     config_email = charger_config_email()
-    destinataires = (destinataires_specifiques or config_email.get("destinataires", "")).strip()
+    if est_apercu:
+        destinataires = (destinataires_specifiques or "").strip()
+        if not destinataires:
+            return False, "Veuillez saisir au moins une adresse courriel de destinataire."
+    else:
+        destinataires = (destinataires_specifiques or config_email.get("destinataires", "")).strip()
 
     if not destinataires:
         return False, "Aucun destinataire administrateur configuré pour l'envoi courriel."
@@ -20243,10 +20249,19 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     nom_r1, matchs_r1 = _extraire_premier_tour_tournoi(tournoi_obj)
     html_r1_complet = generer_html_premier_tour_tournoi(tournoi_obj, mode=mode)
 
-    sujet = f"🎱 [LANCEMENT TOURNOI] {titre_t} ({mode_label}) — 1ᵉʳ tour & horaire (HTML joint)"
+    if est_apercu:
+        sujet = f"👁️ [APERÇU 1ᵉʳ TOUR] {titre_t} ({mode_label}) — 1ᵉʳ tour & horaire (HTML joint)"
+        entete_txt = "LIGUE DE BILLARD BOULE EN MAIN — APERÇU DU 1ER TOUR"
+        entete_html = f"👁️ Aperçu 1ᵉʳ tour : {_html.escape(str(titre_t))}"
+        pied_html = "Aperçu du 1ᵉʳ tour généré avant le lancement officiel du tournoi."
+    else:
+        sujet = f"🎱 [LANCEMENT TOURNOI] {titre_t} ({mode_label}) — 1ᵉʳ tour & horaire (HTML joint)"
+        entete_txt = "LIGUE DE BILLARD BOULE EN MAIN — LANCEMENT DE TOURNOI"
+        entete_html = f"🎱 Lancement : {_html.escape(str(titre_t))}"
+        pied_html = "Courriel automatique envoyé aux administrateurs lors du lancement du tournoi."
 
     lignes_texte = [
-        "LIGUE DE BILLARD BOULE EN MAIN — LANCEMENT DE TOURNOI",
+        entete_txt,
         "======================================================",
         f"Tournoi : {titre_t}",
         f"Catégorie : {mode_label}",
@@ -20272,7 +20287,6 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
             )
         lignes_texte.append("")
 
-    import html as _html
     promus_html = ""
     if equipes_pd:
         noms_pd_html = ", ".join(f"<strong>{_html.escape(p['nom'])}</strong>" for p in equipes_pd)
@@ -20387,7 +20401,7 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     import tempfile
     slug_titre = re.sub(r"[^a-zA-Z0-9_-]", "_", titre_t)
     pj_r1_nom = f"premier_tour_{slug_titre}_{mode}.html"
-    pj_nom = f"lancement_tournoi_{slug_titre}_{mode}.html"
+    pj_nom = f"{'apercu' if est_apercu else 'lancement'}_tournoi_{slug_titre}_{mode}.html"
 
     corps_html = f"""<!DOCTYPE html>
 <html lang="fr">
@@ -20396,7 +20410,7 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     <div style="max-width:760px; margin:0 auto; background:#ffffff; border-radius:10px; border:1px solid #e2e8f0; overflow:hidden; box-shadow:0 2px 8px rgba(0,0,0,0.06);">
         <div style="background:linear-gradient(135deg, #0b3c5d, #1d4ed8); color:#ffffff; padding:18px 24px;">
             <div style="font-size:12px; text-transform:uppercase; letter-spacing:1px; opacity:0.85;">Ligue de billard Boule en main — Salle Le Saphir</div>
-            <h2 style="margin:4px 0 0 0; font-size:20px;">🎱 Lancement : {titre_t}</h2>
+            <h2 style="margin:4px 0 0 0; font-size:20px;">{entete_html}</h2>
         </div>
         <div style="padding:20px 24px;">
             <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 16px; font-size:13.5px; line-height:1.6;">
@@ -20413,7 +20427,7 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
             </div>
         </div>
         <div style="background:#f1f5f9; border-top:1px solid #e2e8f0; padding:12px 24px; text-align:center; font-size:11.5px; color:#64748b;">
-            Courriel automatique envoyé aux administrateurs lors du lancement du tournoi.
+            {pied_html}
         </div>
     </div>
 </body>
@@ -32072,7 +32086,7 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
             html_r1_prev_json = json.dumps(html_r1_prev).replace("</", "<\\/")
             with st.container(border=True):
                 st.info("📋 **Aperçu du 1ᵉʳ tour (HTML) :** Ce tirage exact sera conservé si vous lancez le tournoi maintenant.")
-                col_pv1, col_pv2, col_pv3, col_pv4 = st.columns([1.15, 1.1, 1.1, 1.0])
+                col_pv1, col_pv2, col_pv3, col_pv_mail, col_pv4 = st.columns([1.05, 1.0, 1.0, 1.2, 0.85])
                 with col_pv1:
                     if st.button(
                         "🎲 Nouveau tirage",
@@ -32124,6 +32138,50 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                         """,
                         height=42
                     )
+                with col_pv_mail:
+                    with st.popover(
+                        "📧 Envoyer par courriel",
+                        use_container_width=True,
+                        help="Envoyer cet aperçu HTML du 1ᵉʳ tour à des adresses courriel saisies manuellement"
+                    ):
+                        st.markdown("##### 📧 Envoyer l'aperçu du 1ᵉʳ tour")
+                        st.caption("Saisissez une ou plusieurs adresses courriel (séparées par virgule, point-virgule ou retour à la ligne) :")
+                        dest_prev_saisi = st.text_area(
+                            "Destinataire(s) :",
+                            value="",
+                            height=85,
+                            placeholder="ex: joueur1@gmail.com, joueur2@gmail.com",
+                            key=f"dest_mail_previsu_r1_{mode}{key_suffix}",
+                        )
+                        if st.button(
+                            "📤 Envoyer l'aperçu HTML",
+                            type="primary",
+                            use_container_width=True,
+                            key=f"btn_send_previsu_r1_mail_{mode}{key_suffix}",
+                        ):
+                            import email.utils as _email_utils
+                            dest_propre = _normaliser_liste_destinataires(dest_prev_saisi)
+                            items_dest = [d.strip() for d in dest_propre.split(",") if d.strip()] if dest_propre else []
+                            invalides_dest = [
+                                d for d in items_dest
+                                if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", (_email_utils.parseaddr(d)[1] or d).strip())
+                            ]
+                            if not items_dest:
+                                st.warning("⚠️ Veuillez saisir au moins une adresse courriel.")
+                            elif invalides_dest:
+                                st.error(f"❌ Adresse(s) invalide(s) : {', '.join(invalides_dest)}")
+                            else:
+                                with st.spinner("Envoi de l'aperçu HTML du 1ᵉʳ tour..."):
+                                    ok_pv_m, msg_pv_m = envoyer_courriel_lancement_winner_bracket(
+                                        previsu_obj,
+                                        mode=mode,
+                                        destinataires_specifiques=dest_propre,
+                                        est_apercu=True,
+                                    )
+                                if ok_pv_m:
+                                    st.success(f"✅ Aperçu HTML du 1ᵉʳ tour envoyé à : {dest_propre}")
+                                else:
+                                    st.error(f"❌ {msg_pv_m}")
                 with col_pv4:
                     if st.button(
                         "✖️ Masquer",
