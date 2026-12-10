@@ -34164,9 +34164,111 @@ def afficher_section_historique_tournois():
 
 
 
-def afficher_onglet_tournois():
+def _parse_date_sauv_tournoi(date_str):
+    """Parse une date de sauvegarde de tournoi ('DD/MM/YYYY à HH:MM:SS' ou 'DD/MM/YYYY à HH:MM') pour comparaison."""
+    if not date_str or not isinstance(date_str, str):
+        return datetime.min
+    for fmt in ("%d/%m/%Y à %H:%M:%S", "%d/%m/%Y à %H:%M", "%Y-%m-%dT%H:%M:%SZ"):
+        try:
+            return datetime.strptime(date_str.strip(), fmt)
+        except Exception:
+            continue
+    return datetime.min
+
+
+def _est_tournoi_en_cours_actif(t_obj):
+    """Retourne True si l'objet tournoi correspond à un tournoi actif en cours avec des rencontres."""
+    return bool(
+        t_obj
+        and isinstance(t_obj, dict)
+        and t_obj.get("statut") == "en_cours"
+        and (t_obj.get("tours") or t_obj.get("matchs"))
+    )
+
+
+def _preparer_entree_volet_tournois():
+    """Lors de l'entrée dans le volet Tournois, recharge la dernière sauvegarde et ouvre tout tournoi en cours en mode saisie."""
+    _FILE_MEM_CACHE.pop("tournois_data", None)
+    _FILE_MEM_CACHE.pop("historique_tournois", None)
+    td = charger_tournois_data()
+
+    simple_actif = _est_tournoi_en_cours_actif(td.get("simple"))
+    double_actif = _est_tournoi_en_cours_actif(td.get("double"))
+
+    # Repli : si aucun tournoi actif n'est présent dans tournois_data.json, vérifier les tournois en cours récupérables
+    if not simple_actif and not double_actif:
+        recup_auto = obtenir_tournois_recuperables(mode=None)
+        if recup_auto:
+            t_recup = copy.deepcopy(recup_auto[0])
+            m_recup = t_recup.get("mode") if t_recup.get("mode") in ("simple", "double") else "simple"
+            t_recup["mode"] = m_recup
+            t_recup["est_actif"] = True
+            t_recup["statut"] = "en_cours"
+            td[m_recup] = t_recup
+            sauvegarder_tournois_data(td, action="chargement_auto_entree")
+            _FILE_MEM_CACHE.pop("tournois_data", None)
+            td = charger_tournois_data()
+            simple_actif = _est_tournoi_en_cours_actif(td.get("simple"))
+            double_actif = _est_tournoi_en_cours_actif(td.get("double"))
+
+    if not simple_actif and not double_actif:
+        return
+
+    if simple_actif and not double_actif:
+        cible = "simple"
+    elif double_actif and not simple_actif:
+        cible = "double"
+    else:
+        dt_s = _parse_date_sauv_tournoi((td.get("simple") or {}).get("date_derniere_sauvegarde"))
+        dt_d = _parse_date_sauv_tournoi((td.get("double") or {}).get("date_derniere_sauvegarde"))
+        if dt_d > dt_s:
+            cible = "double"
+        elif dt_s > dt_d:
+            cible = "simple"
+        else:
+            nav_act = st.session_state.get("nav_onglet_tournois")
+            cible = nav_act if nav_act in ("simple", "double") else "simple"
+
+    st.session_state["nav_onglet_tournois"] = cible
+    st.session_state[f"auto_bascule_{cible}"] = True
+    st.session_state.pop(f"nav_bracket_de_{cible}", None)
+    st.session_state.pop(f"nav_tour_se_{cible}", None)
+
+    prefixes_saisie = ("sc_a_", "sc_b_", "rr_a_", "rr_b_", "m_sc_a_", "m_sc_b_")
+    for k_s in [k for k in list(st.session_state.keys()) if k.startswith(prefixes_saisie)]:
+        st.session_state.pop(k_s, None)
+
+    if os.path.exists(TOURNOIS_FILE):
+        try:
+            st.session_state["dernier_mtime_tournois_vu"] = os.path.getmtime(TOURNOIS_FILE)
+        except Exception:
+            pass
+
+    if st.session_state.get("authentifie", False) and not st.session_state.get("est_spectateur", False):
+        my_sid = st.session_state.get("user_session_id", "")
+        est_ed_ok, _, _ = gerer_verrou_session(my_sid, veut_etre_editeur=True)
+        if est_ed_ok:
+            st.session_state["mode_consultation"] = False
+
+    t_cible_obj = td.get(cible) or {}
+    titre_cible = t_cible_obj.get("titre", f"Tournoi {cible}")
+    date_sauv_c = t_cible_obj.get("date_derniere_sauvegarde") or (td.get("derniere_sauvegarde") or {}).get("date", "")
+    info_date = f" (sauvegarde du {date_sauv_c})" if date_sauv_c else ""
+    try:
+        if st.session_state.get("authentifie", False) and not st.session_state.get("est_spectateur", False) and not st.session_state.get("mode_consultation", False):
+            st.toast(f"🏆 Tournoi « {titre_cible} » chargé en mode saisie de résultats{info_date}.", icon="🎱")
+        else:
+            st.toast(f"🏆 Tournoi en cours « {titre_cible} » chargé{info_date}.", icon="🏆")
+    except Exception:
+        pass
+
+
+def afficher_onglet_tournois(entree_volet=False):
 
     """Onglet principal Tournois avec bandeau de verrou, prise/cession de main, Création de nouveau tournoi, Simple, Double et Historique."""
+
+    if entree_volet:
+        _preparer_entree_volet_tournois()
 
     afficher_bandeau_verrou_tournoi()
 
@@ -34178,10 +34280,10 @@ def afficher_onglet_tournois():
 
     t_double = td.get("double")
 
-    simple_actif = bool(t_simple and isinstance(t_simple, dict) and t_simple.get("statut") == "en_cours" and (t_simple.get("tours") or t_simple.get("matchs")))
+    simple_actif = _est_tournoi_en_cours_actif(t_simple)
     simple_termine = bool(t_simple and isinstance(t_simple, dict) and t_simple.get("statut") == "termine")
 
-    double_actif = bool(t_double and isinstance(t_double, dict) and t_double.get("statut") == "en_cours" and (t_double.get("tours") or t_double.get("matchs")))
+    double_actif = _est_tournoi_en_cours_actif(t_double)
     double_termine = bool(t_double and isinstance(t_double, dict) and t_double.get("statut") == "termine")
 
     if simple_actif:
@@ -39926,6 +40028,8 @@ onglet_actif = st.radio(
     label_visibility="collapsed",
     key="nav_onglet_principal",
 )
+_onglet_principal_precedent = st.session_state.get("_dernier_onglet_principal_vu")
+st.session_state["_dernier_onglet_principal_vu"] = onglet_actif
 
 if onglet_actif == "🎱 Feuille de match & Consultation":
     _restaurer_etat_widgets_feuille()
@@ -45363,5 +45467,5 @@ elif onglet_actif == "📈 Statistiques & Progression":
 
 elif onglet_actif == "🏆 Tournois":
 
-    afficher_onglet_tournois()
+    afficher_onglet_tournois(entree_volet=(_onglet_principal_precedent != "🏆 Tournois"))
 
