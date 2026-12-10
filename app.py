@@ -19166,7 +19166,7 @@ def sauvegarder_tournois_data(data, marqueur_session=None, action="sauvegarde", 
         _ecrire_json_atomique(TOURNOIS_FILE, data)
 
         fichiers_cibles = [TOURNOIS_FILE, HISTORIQUE_TOURNOIS_FILE] if synchroniser_historique else [TOURNOIS_FILE]
-        actions_critiques = {"cession_de_main", "cloture_tournoi_termine", "annulation_complete", "finale_terminee"}
+        actions_critiques = {"cession_de_main", "cloture_tournoi_termine", "annulation_complete", "finale_terminee", "sauvegarde_manuelle"}
         a_tournoi_termine = any(
             isinstance(data.get(m_k), dict) and data[m_k].get("statut") == "termine"
             for m_k in ("simple", "double")
@@ -31761,6 +31761,19 @@ def afficher_onglet_nouveau_tournoi():
 
 
 
+def _sauvegarder_tournoi_sur_demande(tournoi, mode="simple", key_prefix=""):
+    """Sauvegarde immédiatement l'état du tournoi sur disque et dans le cloud sur demande du marqueur."""
+    td_fresh = charger_tournois_data()
+    if not key_prefix or (td_fresh.get(mode) and td_fresh[mode].get("id_archive") == tournoi.get("id_archive")):
+        td_fresh[mode] = tournoi
+        return sauvegarder_tournois_data(
+            td_fresh,
+            marqueur_session=st.session_state.get("user_session_id"),
+            action="sauvegarde_manuelle",
+        )
+    return archiver_tournoi(tournoi, mode=mode, notifier_admin=False)
+
+
 def afficher_deroulement_matchs_tournoi(tournoi, mode="simple", est_editeur=True, key_prefix=""):
     """Affiche l'ensemble des rencontres, la saisie des scores et les classements pour un tournoi (Simple ou Double)."""
     if not tournoi or not isinstance(tournoi, dict):
@@ -31770,6 +31783,34 @@ def afficher_deroulement_matchs_tournoi(tournoi, mode="simple", est_editeur=True
     statut = tournoi.get("statut", "en_cours")
     race_to = tournoi.get("race_to", 2)
     tournois_data = charger_tournois_data()
+
+    cle_msg_save = f"msg_save_manuel_{key_prefix}{mode}"
+    if cle_msg_save in st.session_state:
+        msg_sv_ok = st.session_state.pop(cle_msg_save)
+        st.success(msg_sv_ok)
+        try:
+            st.toast(msg_sv_ok, icon="💾")
+        except Exception:
+            pass
+
+    def _rendre_bouton_sauvegarde_sur_demande(suffix="top"):
+        if not est_editeur:
+            return
+        if st.button(
+            "💾 Sauvegarder le tournoi",
+            key=f"btn_save_tournoi_manuel_{key_prefix}{mode}_{suffix}",
+            type="secondary",
+            use_container_width=True,
+            help="Enregistre immédiatement l'état actuel du tournoi (scores, horaires et arborescence) sur le disque et dans le cloud",
+        ):
+            with st.spinner("Sauvegarde du tournoi en cours..."):
+                ok_sv_m = _sauvegarder_tournoi_sur_demande(tournoi, mode=mode, key_prefix=key_prefix)
+            if ok_sv_m:
+                now_sv = datetime.now().strftime("%H:%M:%S")
+                st.session_state[cle_msg_save] = f"💾 Tournoi sauvegardé sur demande à {now_sv} (disque et cloud)."
+                st.rerun()
+            else:
+                st.error("❌ Erreur lors de la sauvegarde du tournoi.")
 
 # DÉROULEMENT SELON LE FORMAT
 
@@ -31784,7 +31825,11 @@ div[data-testid="stSelectbox"] div[data-baseweb="select"] * {
 }
 </style>""", unsafe_allow_html=True)
 
-        st.markdown("##### 🎯 Saisie des scores & Déroulement des rencontres")
+        col_hdr_t1, col_hdr_t2 = st.columns([2.6, 1.4])
+        with col_hdr_t1:
+            st.markdown("##### 🎯 Saisie des scores & Déroulement des rencontres")
+        with col_hdr_t2:
+            _rendre_bouton_sauvegarde_sur_demande(suffix="top")
 
         if tournoi.get("promus_second_tour"):
 
@@ -32409,7 +32454,14 @@ div[data-testid="stSelectbox"] div[data-baseweb="select"] * {
                     for _, m in matchs_tries:
                         afficher_carte_rencontre(m, tour_courant, tour_num, tour_race, tour_fmt)
 
-
+        if est_editeur:
+            col_bot_s1, col_bot_s2 = st.columns([2.6, 1.4])
+            with col_bot_s1:
+                derniere_s = tournoi.get("date_derniere_sauvegarde") or (tournois_data.get("derniere_sauvegarde") or {}).get("date", "")
+                if derniere_s:
+                    st.caption(f"💾 Dernière sauvegarde enregistrée : {derniere_s}")
+            with col_bot_s2:
+                _rendre_bouton_sauvegarde_sur_demande(suffix="bottom")
 
     else:
 
@@ -32463,7 +32515,11 @@ div[data-testid="stSelectbox"] div[data-baseweb="select"] * {
 
         st.divider()
 
-        st.markdown("##### 📋 Calendrier des rencontres")
+        col_rr_hdr1, col_rr_hdr2 = st.columns([2.6, 1.4])
+        with col_rr_hdr1:
+            st.markdown("##### 📋 Calendrier des rencontres")
+        with col_rr_hdr2:
+            _rendre_bouton_sauvegarde_sur_demande(suffix="rr_top")
 
 
 
@@ -32789,7 +32845,14 @@ div[data-testid="stSelectbox"] div[data-baseweb="select"] * {
                         else:
                             st.caption("✅ *Rencontre terminée et validée*")
 
-
+        if est_editeur:
+            col_rr_bot1, col_rr_bot2 = st.columns([2.6, 1.4])
+            with col_rr_bot1:
+                derniere_s_rr = tournoi.get("date_derniere_sauvegarde") or (tournois_data.get("derniere_sauvegarde") or {}).get("date", "")
+                if derniere_s_rr:
+                    st.caption(f"💾 Dernière sauvegarde enregistrée : {derniere_s_rr}")
+            with col_rr_bot2:
+                _rendre_bouton_sauvegarde_sur_demande(suffix="rr_bottom")
 
         if tous_termines and statut != "termine" and classement_rr:
 
