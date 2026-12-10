@@ -31763,8 +31763,15 @@ def afficher_onglet_nouveau_tournoi():
 
 def _sauvegarder_tournoi_sur_demande(tournoi, mode="simple", key_prefix=""):
     """Sauvegarde immédiatement l'état du tournoi sur disque et dans le cloud sur demande du marqueur."""
+    if not tournoi.get("statut") and not tournoi.get("vainqueur_final"):
+        tournoi["statut"] = "en_cours"
     td_fresh = charger_tournois_data()
-    if not key_prefix or (td_fresh.get(mode) and td_fresh[mode].get("id_archive") == tournoi.get("id_archive")):
+    est_emplacement_actif = (
+        not key_prefix
+        or (td_fresh.get(mode) and td_fresh[mode].get("id_archive") == tournoi.get("id_archive"))
+        or (tournoi.get("statut") == "en_cours" and td_fresh.get(mode) is None)
+    )
+    if est_emplacement_actif:
         td_fresh[mode] = tournoi
         return sauvegarder_tournois_data(
             td_fresh,
