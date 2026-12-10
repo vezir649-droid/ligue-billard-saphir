@@ -3398,6 +3398,8 @@ def restaurer_depuis_github_au_reveil(forcer=False):
 
                         json.dump(gh_em, f_ew, ensure_ascii=False, indent=4)
 
+                    _invalider_caches_config()
+
                     nb_maj += 1
 
                     details.append("config_email.json")
@@ -4920,9 +4922,24 @@ def sauvegarder_donnees(data):
 
 
 
+def _normaliser_liste_destinataires(dest_str):
+    """Normalise une chaîne de courriels séparés par virgule, point-virgule ou saut de ligne."""
+    if not dest_str:
+        return ""
+    items = [d.strip() for d in re.split(r"[,;\n\r]+", str(dest_str)) if d.strip()]
+    uniques = []
+    vus = set()
+    for it in items:
+        cle = it.lower()
+        if cle not in vus:
+            vus.add(cle)
+            uniques.append(it)
+    return ", ".join(uniques)
+
+
 def charger_config_email():
 
-    """Charge la configuration SMTP au démarrage de l'application depuis config_email.json, st.secrets et l'environnement."""
+    """Charge la configuration SMTP depuis os.environ, st.secrets et config_email.json (la sauvegarde admin locale/cloud reste prioritaire)."""
 
     from collections.abc import Mapping
 
@@ -4955,89 +4972,7 @@ def charger_config_email():
 
     sources = {}
 
-
-
-    if os.path.exists(CONFIG_EMAIL_FILE):
-
-        try:
-
-            with open(CONFIG_EMAIL_FILE, "r", encoding="utf-8") as f:
-
-                d = json.load(f)
-
-                if isinstance(d, dict):
-
-                    d_norm = normaliser_donnees_email(d)
-
-                    defaut.update(d_norm)
-
-                    for k in d_norm:
-
-                        sources[k] = "config_email.json"
-
-        except Exception:
-
-            pass
-
-
-
-    # Prise en compte de st.secrets (Streamlit Secrets / Cloud)
-
-    try:
-
-        if hasattr(st, "secrets"):
-
-            for sec_em in ["email", "Email", "EMAIL", "smtp", "Smtp", "SMTP", "mail", "Mail"]:
-
-                if sec_em in st.secrets:
-
-                    sec_val = st.secrets[sec_em]
-
-                    if isinstance(sec_val, (dict, Mapping)) or hasattr(sec_val, "items"):
-
-                        norm_em = normaliser_donnees_email(dict(sec_val))
-
-                        for k, v in norm_em.items():
-
-                            defaut[k] = v
-
-                            sources[k] = f"st.secrets [{sec_em}]"
-
-
-
-            # Clés directes à la racine
-
-            try:
-
-                racine_em = {}
-
-                for r_k in st.secrets.keys():
-
-                    r_v = st.secrets[r_k]
-
-                    if not isinstance(r_v, (dict, Mapping)) and not hasattr(r_v, "items"):
-
-                        racine_em[r_k] = r_v
-
-                norm_root_em = normaliser_donnees_email(racine_em)
-
-                for k, v in norm_root_em.items():
-
-                    defaut[k] = v
-
-                    sources[k] = "st.secrets [racine]"
-
-            except Exception:
-
-                pass
-
-    except Exception:
-
-        pass
-
-
-
-    # Prise en compte de os.environ
+    # 1. Variables d'environnement (repli initial)
 
     for env_k, def_k in [
 
@@ -5057,7 +4992,97 @@ def charger_config_email():
 
             sources[def_k] = f"os.environ ({env_k})"
 
+    # 2. Streamlit Secrets (complète les valeurs non définies dans config_email.json)
 
+    try:
+
+        if hasattr(st, "secrets"):
+
+            for sec_em in ["email", "Email", "EMAIL", "smtp", "Smtp", "SMTP", "mail", "Mail"]:
+
+                if sec_em in st.secrets:
+
+                    sec_val = st.secrets[sec_em]
+
+                    if isinstance(sec_val, (dict, Mapping)) or hasattr(sec_val, "items"):
+
+                        norm_em = normaliser_donnees_email(dict(sec_val))
+
+                        for k, v in norm_em.items():
+
+                            if k in defaut:
+
+                                defaut[k] = v
+
+                                sources[k] = f"st.secrets [{sec_em}]"
+
+            # Clés directes à la racine
+
+            try:
+
+                racine_em = {}
+
+                for r_k in st.secrets.keys():
+
+                    r_v = st.secrets[r_k]
+
+                    if not isinstance(r_v, (dict, Mapping)) and not hasattr(r_v, "items"):
+
+                        racine_em[r_k] = r_v
+
+                norm_root_em = normaliser_donnees_email(racine_em)
+
+                for k, v in norm_root_em.items():
+
+                    if k in defaut:
+
+                        defaut[k] = v
+
+                        sources[k] = "st.secrets [racine]"
+
+            except Exception:
+
+                pass
+
+    except Exception:
+
+        pass
+
+    # 3. Fichier config_email.json (sauvegarde explicite de l'administrateur : prioritaire sur secrets/environ)
+
+    if os.path.exists(CONFIG_EMAIL_FILE):
+
+        try:
+
+            with open(CONFIG_EMAIL_FILE, "r", encoding="utf-8") as f:
+
+                d = json.load(f)
+
+                if isinstance(d, dict):
+
+                    est_perso_admin = bool(d.get("personnalise_admin", False))
+
+                    d_norm = normaliser_donnees_email(d)
+
+                    for k in ("destinataires", "smtp_serveur", "smtp_port", "smtp_expediteur", "smtp_mdp", "smtp_ssl"):
+
+                        if k in d_norm:
+
+                            defaut[k] = d_norm[k]
+
+                            sources[k] = "config_email.json"
+
+                        elif est_perso_admin and k in d and k != "smtp_mdp":
+
+                            defaut[k] = d[k]
+
+                            sources[k] = "config_email.json"
+
+        except Exception:
+
+            pass
+
+    defaut["destinataires"] = _normaliser_liste_destinataires(defaut.get("destinataires", ""))
 
     try:
 
@@ -5066,8 +5091,6 @@ def charger_config_email():
     except Exception:
 
         pass
-
-
 
     _CONFIG_MEM_CACHE["email"] = (_signature_fichier_disque(CONFIG_EMAIL_FILE), (dict(defaut), dict(sources)))
 
@@ -5079,11 +5102,53 @@ def sauvegarder_config_email(cfg):
 
     try:
 
-        _ecrire_json_atomique_rapide(CONFIG_EMAIL_FILE, cfg, indent=4, creer_bak=True)
+        cfg_propre = {
+
+            "destinataires": _normaliser_liste_destinataires(cfg.get("destinataires", "")),
+
+            "smtp_serveur": str(cfg.get("smtp_serveur", "smtp.gmail.com") or "").strip(),
+
+            "smtp_port": int(cfg.get("smtp_port", 587)) if str(cfg.get("smtp_port", "")).isdigit() else 587,
+
+            "smtp_expediteur": str(cfg.get("smtp_expediteur", "") or "").strip(),
+
+            "smtp_mdp": str(cfg.get("smtp_mdp", "") or "").strip().replace(" ", ""),
+
+            "smtp_ssl": bool(cfg.get("smtp_ssl", False)),
+
+            "personnalise_admin": True,
+
+            "maj_admin_at": datetime.now().strftime("%d/%m/%Y à %H:%M:%S"),
+
+        }
+
+        _ecrire_json_atomique_rapide(CONFIG_EMAIL_FILE, cfg_propre, indent=4, creer_bak=True)
 
         _invalider_caches_config()
 
-        synchroniser_tous_les_fichiers_github(commit_prefix="Mise a jour config_email.json")
+        try:
+
+            st.session_state.pop("sources_config_email", None)
+
+        except Exception:
+
+            pass
+
+        try:
+
+            ok_cld, msg_cld = synchroniser_fichier_cloud(CONFIG_EMAIL_FILE, "Mise a jour config_email.json", forcer=True)
+
+        except Exception as e_cld:
+
+            ok_cld, msg_cld = False, str(e_cld)
+
+        try:
+
+            st.session_state["dernier_statut_sync_email"] = (ok_cld, msg_cld)
+
+        except Exception:
+
+            pass
 
         return True
 
@@ -18486,7 +18551,7 @@ def envoyer_courriel(destinataires_str, sujet, texte_brut, html_contenu, config,
 
 
 
-    destinataires = [d.strip() for d in str(destinataires_str or "").split(",") if d.strip()]
+    destinataires = [d.strip() for d in re.split(r"[,;\n\r]+", str(destinataires_str or "")) if d.strip()]
 
     if not destinataires:
 
@@ -43906,7 +43971,22 @@ def _afficher_admin_sauvegardes():
 def _afficher_admin_smtp():
     """Affiche l'onglet avancé de configuration et de test du serveur SMTP."""
     global config_email
+    config_email = charger_config_email()
+
+    if st.session_state.pop("_rafraichir_widgets_smtp", False):
+        port_sync = int(config_email.get("smtp_port", 587)) if str(config_email.get("smtp_port", "")).isdigit() else 587
+        st.session_state["admin_smtp_dest"] = config_email.get("destinataires", "")
+        st.session_state["admin_smtp_serveur"] = config_email.get("smtp_serveur", "smtp.gmail.com")
+        st.session_state["admin_smtp_port"] = port_sync
+        st.session_state["admin_smtp_exp"] = config_email.get("smtp_expediteur", "")
+        st.session_state["admin_smtp_ssl"] = bool(config_email.get("smtp_ssl", False) or port_sync == 465)
+
     st.markdown("#### ⚙️ Configuration du serveur de messagerie (SMTP)")
+
+    if "msg_smtp_save_ok" in st.session_state:
+        st.success(st.session_state.pop("msg_smtp_save_ok"))
+    if "msg_smtp_sync_warn" in st.session_state:
+        st.warning(st.session_state.pop("msg_smtp_sync_warn"))
 
     st.info(
 
@@ -43929,6 +44009,13 @@ def _afficher_admin_smtp():
         help="Adresses qui recevront les résultats officiels des matchs, feuilles numérisées et sauvegardes."
 
     )
+
+    src_dest = (st.session_state.get("sources_config_email") or {}).get("destinataires", "non défini")
+    dest_actifs_aff = config_email.get("destinataires", "").strip()
+    if dest_actifs_aff:
+        st.caption(f"📬 Destinataire(s) actif(s) enregistré(s) : `{dest_actifs_aff}` *(source : `{src_dest}`)*")
+    else:
+        st.caption("⚠️ Aucun courriel administrateur enregistré actuellement.")
 
     col_c1, col_c2 = st.columns(2)
 
@@ -44052,9 +44139,11 @@ def _afficher_admin_smtp():
 
 
 
+            dest_propre_cfg = _normaliser_liste_destinataires(smtp_dest)
+
             nouvelle_cfg = {
 
-                "destinataires": smtp_dest.strip(),
+                "destinataires": dest_propre_cfg,
 
                 "smtp_serveur": smtp_serveur.strip(),
 
@@ -44070,11 +44159,25 @@ def _afficher_admin_smtp():
 
             if sauvegarder_config_email(nouvelle_cfg):
 
-                config_email = nouvelle_cfg
+                config_email = charger_config_email()
 
-                st.success("✅ Configuration SMTP enregistrée avec succès dans le fichier !")
+                st.session_state["_rafraichir_widgets_smtp"] = True
 
-                time.sleep(0.5)
+                dest_aff = config_email.get("destinataires", "") or "aucun"
+
+                ok_cld_s, msg_cld_s = st.session_state.pop("dernier_statut_sync_email", (False, ""))
+
+                if ok_cld_s:
+
+                    st.session_state["msg_smtp_save_ok"] = f"✅ Configuration SMTP enregistrée et synchronisée dans le cloud ! Destinataire(s) : `{dest_aff}`"
+
+                else:
+
+                    st.session_state["msg_smtp_save_ok"] = f"✅ Configuration SMTP enregistrée localement dans `config_email.json` ! Destinataire(s) : `{dest_aff}`"
+
+                    if msg_cld_s:
+
+                        st.session_state["msg_smtp_sync_warn"] = f"☁️ Synchronisation cloud non effectuée : {msg_cld_s}"
 
                 st.rerun()
 
@@ -44108,9 +44211,11 @@ def _afficher_admin_smtp():
 
                     p_test = 465
 
+                dest_test_clean = _normaliser_liste_destinataires(smtp_dest)
+
                 cfg_test = {
 
-                    "destinataires": smtp_dest.strip(),
+                    "destinataires": dest_test_clean,
 
                     "smtp_serveur": smtp_serveur.strip(),
 
@@ -44128,7 +44233,7 @@ def _afficher_admin_smtp():
 
                     succes_test, msg_test = envoyer_courriel(
 
-                        smtp_dest,
+                        dest_test_clean,
 
                         "🎱 Test de configuration SMTP - Ligue de billard Boule en main",
 
