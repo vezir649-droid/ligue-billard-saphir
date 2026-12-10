@@ -20048,12 +20048,17 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
     try:
         logo_b64 = charger_armoiries_base64()
         if logo_b64:
-            logo_html = f'<img src="{logo_b64}" alt="Armoiries" style="height:52px; width:52px; object-fit:contain; border-radius:6px; background:#fff; padding:2px;">'
+            logo_html = f'<img src="{logo_b64}" alt="Armoiries" style="height:40px; width:40px; object-fit:contain; border-radius:5px; background:#fff; padding:2px; flex-shrink:0;">'
     except Exception:
         logo_html = ""
 
     equipes_pd = _extraire_equipes_passe_droit_premier_tour(tournoi_obj)
     nom_r1, matchs_r1 = _extraire_premier_tour_tournoi(tournoi_obj)
+    total_lignes = len(equipes_pd) + len(matchs_r1)
+    est_dense = total_lignes > 10
+    pad_cell = "4px 8px" if est_dense else "6px 10px"
+    font_tbl = "11.5px" if est_dense else "12.5px"
+    font_badge = "10.5px" if est_dense else "11px"
 
     promus_block = ""
     if equipes_pd:
@@ -20062,21 +20067,19 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
             nom_pd_esc = _html.escape(pd_item["nom"])
             details_r2 = []
             if pd_item.get("match_suivant"):
-                details_r2.append(f"Match { _html.escape(pd_item['match_suivant']) }")
+                details_r2.append(_html.escape(pd_item["match_suivant"]))
             if pd_item.get("heure_suivante") and pd_item["heure_suivante"] != "—":
-                details_r2.append(f"⏰ {_html.escape(pd_item['heure_suivante'])}")
-            if pd_item.get("table_suivante"):
-                details_r2.append(_html.escape(pd_item["table_suivante"]))
-            info_r2_txt = f" <span style='font-weight:400; color:#1e40af;'>→ 2ᵉ tour ({' • '.join(details_r2)})</span>" if details_r2 else " <span style='font-weight:400; color:#1e40af;'>→ Qualifié(e) au 2ᵉ tour</span>"
+                details_r2.append(_html.escape(pd_item["heure_suivante"]))
+            info_r2_txt = f" <span style='font-weight:400; color:#1e40af;'>(→ {' • '.join(details_r2)})</span>" if details_r2 else ""
             cartes_pd.append(
-                f"<div style='display:inline-block; margin:4px 6px 4px 0; padding:6px 12px; background:#ffffff; border:1px solid #93c5fd; border-radius:6px; font-size:13px; font-weight:700; color:#0b3c5d;'>"
-                f"🎟️ {nom_pd_esc}{info_r2_txt}</div>"
+                f"<span style='display:inline-block; margin:2px 4px 2px 0; padding:2px 7px; background:#ffffff; border:1px solid #93c5fd; border-radius:4px; font-size:11.5px; font-weight:700; color:#0b3c5d;'>"
+                f"🎟️ {nom_pd_esc}{info_r2_txt}</span>"
             )
         promus_block = (
-            f"<div style='margin:14px 0; padding:12px 16px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:8px;'>"
-            f"<div style='font-size:14px; font-weight:700; color:#1e3a8a; margin-bottom:6px;'>"
-            f"🎟️ Équipes / Joueurs avec passe-droit au 1ᵉʳ tour ({len(equipes_pd)}) — Accès direct au 2ᵉ tour</div>"
-            f"<div>{''.join(cartes_pd)}</div>"
+            f"<div style='margin:8px 0; padding:6px 10px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:6px; line-height:1.35;'>"
+            f"<span style='font-size:12px; font-weight:700; color:#1e3a8a; margin-right:6px;'>"
+            f"🎟️ Passe-droits 1ᵉʳ tour ({len(equipes_pd)}) :</span>"
+            f"{''.join(cartes_pd)}"
             f"</div>"
         )
 
@@ -20089,19 +20092,19 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
         h_suiv = _html.escape(pd_item.get("heure_suivante") or "")
         t_suiv = _html.escape(pd_item.get("table_suivante") or "")
         cible_txt = f"Exempt (→ {m_suiv})" if m_suiv else "Exempt (Passe-droit)"
-        hr_cell = f"⏰ {h_suiv} (2ᵉ tour)" if (h_suiv and h_suiv != "—") else "Exempt 1ᵉʳ tour"
+        hr_cell = f"⏰ {h_suiv} (T2)" if (h_suiv and h_suiv != "—") else "Exempt 1ᵉʳ tour"
         tbl_cell = t_suiv if t_suiv else "—"
         lignes_r1_html.append(
             f"<tr style='background:#eff6ff;'>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-weight:700; color:#1d4ed8;'>🎟️ PD_{idx_pd}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; white-space:nowrap; font-weight:600; color:#1e40af;'>{hr_cell}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; white-space:nowrap; color:#1e40af;'>{tbl_cell}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-weight:700; color:#0b3c5d; text-align:right;'>{nom_pd_esc}</td>"
-            f"<td style='padding:10px 10px; border-bottom:1px solid #bfdbfe; text-align:center; white-space:nowrap;'>"
-            f"<span style='background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 9px; border-radius:12px; font-size:12px; font-weight:700;'>🎟️ Qualifié (2ᵉ tour)</span>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; font-weight:700; color:#1d4ed8; white-space:nowrap;'>🎟️ PD_{idx_pd}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; white-space:nowrap; font-weight:600; color:#1e40af;'>{hr_cell}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; white-space:nowrap; color:#1e40af;'>{tbl_cell}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; font-weight:700; color:#0b3c5d; text-align:right;'>{nom_pd_esc}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; text-align:center; white-space:nowrap;'>"
+            f"<span style='background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 7px; border-radius:10px; font-size:{font_badge}; font-weight:700;'>🎟️ Qualifié (2ᵉ tour)</span>"
             f"</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-style:italic; color:#475569; text-align:left;'>{cible_txt}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #bfdbfe; font-size:12px; font-weight:700; color:#1d4ed8; text-align:center;'>Passe-droit</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; font-style:italic; color:#475569; text-align:left;'>{cible_txt}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #bfdbfe; font-size:{font_badge}; font-weight:700; color:#1d4ed8; text-align:center; white-space:nowrap;'>Passe-droit</td>"
             f"</tr>"
         )
 
@@ -20117,24 +20120,24 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
             sb = m.get("score_b", 0)
             score_cell = f"<strong style='color:#15803d;'>{sa} — {sb}</strong>"
         else:
-            score_cell = "<span style='display:inline-block; min-width:24px; border-bottom:1.5px solid #94a3b8;'>&nbsp;</span> &nbsp;vs&nbsp; <span style='display:inline-block; min-width:24px; border-bottom:1.5px solid #94a3b8;'>&nbsp;</span>"
+            score_cell = "<span style='display:inline-block; min-width:20px; border-bottom:1.5px solid #94a3b8;'>&nbsp;</span> <span style='color:#64748b;'>vs</span> <span style='display:inline-block; min-width:20px; border-bottom:1.5px solid #94a3b8;'>&nbsp;</span>"
 
         bg_row = "#ffffff" if idx_m % 2 == 1 else "#f8fafc"
         lignes_r1_html.append(
             f"<tr style='background:{bg_row};'>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0b3c5d;'>{mid}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; white-space:nowrap; font-weight:700; color:#0369a1;'>⏰ {hr}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; white-space:nowrap;'>{tbl}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a; text-align:right;'>{ea}</td>"
-            f"<td style='padding:10px 10px; border-bottom:1px solid #e2e8f0; text-align:center; white-space:nowrap;'>{score_cell}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a; text-align:left;'>{eb}</td>"
-            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-size:12px; color:#475569; text-align:center;'>{m_fmt}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0b3c5d; white-space:nowrap;'>{mid}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; white-space:nowrap; font-weight:700; color:#0369a1;'>⏰ {hr}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; white-space:nowrap;'>{tbl}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a; text-align:right;'>{ea}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; text-align:center; white-space:nowrap;'>{score_cell}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a; text-align:left;'>{eb}</td>"
+            f"<td style='padding:{pad_cell}; border-bottom:1px solid #e2e8f0; font-size:{font_badge}; color:#475569; text-align:center; white-space:nowrap;'>{m_fmt}</td>"
             f"</tr>"
         )
 
     if not lignes_r1_html:
         lignes_r1_html.append(
-            "<tr><td colspan='7' style='padding:16px; text-align:center; color:#64748b;'>Aucune rencontre générée pour le premier tour.</td></tr>"
+            "<tr><td colspan='7' style='padding:12px; text-align:center; color:#64748b;'>Aucune rencontre générée pour le premier tour.</td></tr>"
         )
 
     resume_r1_parts = [f"{len(matchs_r1)} rencontre{'s' if len(matchs_r1) > 1 else ''}"]
@@ -20148,48 +20151,50 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
 <meta charset="utf-8">
 <title>1er tour — {_html.escape(titre_t)}</title>
 <style>
-@page {{ size: A4 landscape; margin: 12mm; }}
+* {{ box-sizing: border-box; }}
+@page {{ size: A4 landscape; margin: 7mm; }}
 @media print {{
     .no-print {{ display: none !important; }}
-    body {{ background: #ffffff !important; padding: 0 !important; }}
-    .page-card {{ box-shadow: none !important; border: none !important; max-width: 100% !important; }}
+    html, body {{ margin: 0 !important; padding: 0 !important; background: #ffffff !important; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+    .page-card {{ box-shadow: none !important; border: 1px solid #cbd5e1 !important; max-width: 100% !important; width: 100% !important; border-radius: 6px !important; page-break-inside: avoid; break-inside: avoid; }}
+    table, tr, thead, tbody {{ page-break-inside: avoid; break-inside: avoid; }}
 }}
 </style>
 </head>
-<body style="font-family: Arial, Helvetica, sans-serif; background:#f1f5f9; margin:0; padding:20px; color:#0f172a;">
-    <div class="no-print" style="max-width:960px; margin:0 auto 12px auto; text-align:right;">
-        <button onclick="window.print()" style="background:#0b3c5d; color:#ffffff; border:none; border-radius:6px; padding:8px 16px; font-weight:700; cursor:pointer; font-size:13px;">🖨️ Imprimer la feuille du 1ᵉʳ tour</button>
+<body style="font-family: Arial, Helvetica, sans-serif; background:#f1f5f9; margin:0; padding:10px 14px; color:#0f172a;">
+    <div class="no-print" style="max-width:1080px; margin:0 auto 8px auto; text-align:right;">
+        <button onclick="window.print()" style="background:#0b3c5d; color:#ffffff; border:none; border-radius:6px; padding:6px 14px; font-weight:700; cursor:pointer; font-size:12.5px;">🖨️ Imprimer la feuille du 1ᵉʳ tour</button>
     </div>
-    <div class="page-card" style="max-width:960px; margin:0 auto; background:#ffffff; border-radius:10px; border:1px solid #cbd5e1; overflow:hidden; box-shadow:0 3px 12px rgba(0,0,0,0.08);">
-        <div style="background:linear-gradient(135deg, #0b3c5d, #1d4ed8); color:#ffffff; padding:16px 24px; display:flex; align-items:center; gap:16px;">
+    <div class="page-card" style="max-width:1080px; margin:0 auto; background:#ffffff; border-radius:8px; border:1px solid #cbd5e1; overflow:hidden; box-shadow:0 2px 10px rgba(0,0,0,0.08);">
+        <div style="background:linear-gradient(135deg, #0b3c5d, #1d4ed8); color:#ffffff; padding:10px 18px; display:flex; align-items:center; gap:12px;">
             {logo_html}
-            <div>
-                <div style="font-size:12px; text-transform:uppercase; letter-spacing:1px; opacity:0.88;">Ligue de billard Boule en main — Salle Le Saphir</div>
-                <h1 style="margin:4px 0 0 0; font-size:21px;">🎱 {_html.escape(titre_t)} — {_html.escape(nom_r1)}</h1>
+            <div style="min-width:0;">
+                <div style="font-size:11px; text-transform:uppercase; letter-spacing:0.8px; opacity:0.88;">Ligue de billard Boule en main — Salle Le Saphir</div>
+                <h1 style="margin:2px 0 0 0; font-size:18px; line-height:1.2;">🎱 {_html.escape(titre_t)} — {_html.escape(nom_r1)}</h1>
             </div>
         </div>
-        <div style="padding:20px 24px;">
-            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 16px; font-size:13.5px; line-height:1.6;">
+        <div style="padding:10px 18px 12px 18px;">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:6px; padding:7px 12px; font-size:12px; line-height:1.45;">
                 <strong>Catégorie :</strong> {_html.escape(mode_label)} &nbsp;|&nbsp;
-                <strong>Formule :</strong> {_html.escape(fmt_label)}<br>
+                <strong>Formule :</strong> {_html.escape(fmt_label)} &nbsp;|&nbsp;
                 <strong>Participants :</strong> {nb_participants} &nbsp;|&nbsp;
                 <strong>Horaire :</strong> {_html.escape(horaire_txt)} ({nb_tables} tables) &nbsp;|&nbsp;
                 <strong>Créé le :</strong> {_html.escape(date_t)}
             </div>
             {promus_block}
-            <h2 style="margin:18px 0 10px 0; color:#0b3c5d; font-size:16px; border-left:4px solid #0b3c5d; padding-left:10px;">
+            <h2 style="margin:10px 0 6px 0; color:#0b3c5d; font-size:14px; border-left:4px solid #0b3c5d; padding-left:8px;">
                 📋 Tableau officiel du 1ᵉʳ tour ({resume_r1_txt})
             </h2>
-            <table style="width:100%; border-collapse:collapse; font-size:13.5px; border:1px solid #cbd5e1;">
+            <table style="width:100%; border-collapse:collapse; font-size:{font_tbl}; border:1px solid #cbd5e1;">
                 <thead>
                     <tr style="background:#0b3c5d; color:#ffffff;">
-                        <th style="padding:10px 12px; text-align:left;">Match</th>
-                        <th style="padding:10px 12px; text-align:left;">Heure</th>
-                        <th style="padding:10px 12px; text-align:left;">Table</th>
-                        <th style="padding:10px 12px; text-align:right;">Participant / Équipe A</th>
-                        <th style="padding:10px 10px; text-align:center;">Score</th>
-                        <th style="padding:10px 12px; text-align:left;">Participant / Équipe B</th>
-                        <th style="padding:10px 12px; text-align:center;">Format</th>
+                        <th style="padding:{pad_cell}; text-align:left; white-space:nowrap;">Match</th>
+                        <th style="padding:{pad_cell}; text-align:left; white-space:nowrap;">Heure</th>
+                        <th style="padding:{pad_cell}; text-align:left; white-space:nowrap;">Table</th>
+                        <th style="padding:{pad_cell}; text-align:right;">Participant / Équipe A</th>
+                        <th style="padding:{pad_cell}; text-align:center; white-space:nowrap;">Score</th>
+                        <th style="padding:{pad_cell}; text-align:left;">Participant / Équipe B</th>
+                        <th style="padding:{pad_cell}; text-align:center; white-space:nowrap;">Format</th>
                     </tr>
                 </thead>
                 <tbody>
@@ -20197,7 +20202,7 @@ def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
                 </tbody>
             </table>
         </div>
-        <div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:10px 24px; text-align:center; font-size:11.5px; color:#64748b;">
+        <div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:6px 18px; text-align:center; font-size:10.5px; color:#64748b;">
             Feuille officielle du premier tour générée par l'application Ligue de billard Boule en main — Salle Le Saphir.
         </div>
     </div>
