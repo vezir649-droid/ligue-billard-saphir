@@ -19878,8 +19878,200 @@ def envoyer_courriel_arborescence_tournoi(tournoi_obj, mode="simple", destinatai
     return ok, msg
 
 
+def _extraire_premier_tour_tournoi(tournoi_obj):
+    """Extrait le nom et la liste triée des rencontres du premier tour d'un tournoi (Simple, Double ou Round-Robin)."""
+    if not tournoi_obj or not isinstance(tournoi_obj, dict):
+        return "1ᵉʳ tour", []
+
+    fmt = tournoi_obj.get("format", "elimination")
+    tours = tournoi_obj.get("tours")
+    nom_tour = "1ᵉʳ tour"
+    matchs_bruts = []
+
+    if isinstance(tours, list) and tours:
+        tour_cible = None
+        if fmt == "double_elimination":
+            for t_item in tours:
+                if isinstance(t_item, dict) and t_item.get("bracket") == "winner":
+                    tour_cible = t_item
+                    break
+        if tour_cible is None and isinstance(tours[0], dict):
+            tour_cible = tours[0]
+        if isinstance(tour_cible, dict):
+            nom_tour = tour_cible.get("nom") or "1ᵉʳ tour"
+            matchs_bruts = list(tour_cible.get("matchs", []) or [])
+    elif isinstance(tournoi_obj.get("matchs"), list):
+        tous_rr = list(tournoi_obj.get("matchs") or [])
+        nb_p = len(tournoi_obj.get("participants", []) or [])
+        nb_r1 = max(1, nb_p // 2) if nb_p >= 2 else len(tous_rr)
+        nom_tour = "1ᵉʳ tour (Premières rencontres)"
+        matchs_bruts = tous_rr[:nb_r1]
+
+    def _cle_tri_r1(pair):
+        idx_m, m_item = pair
+        hr = (m_item.get("heure_estimee") or "").strip()
+        if hr and hr != "—":
+            try:
+                t_o = parse_heure_str_vers_time(hr)
+                tk = (0, t_o.hour, t_o.minute)
+            except Exception:
+                tk = (1, 99, 99)
+        else:
+            tk = (1, 99, 99)
+        return (*tk, str(m_item.get("table", "Table 1")), idx_m)
+
+    matchs_filtres = [
+        m for m in matchs_bruts
+        if isinstance(m, dict) and not (
+            "Exempt" in str(m.get("equipe_a", "")) and "Exempt" in str(m.get("equipe_b", ""))
+        )
+    ]
+    matchs_tries = [m for _, m in sorted(enumerate(matchs_filtres), key=_cle_tri_r1)]
+    return nom_tour, matchs_tries
+
+
+def generer_html_premier_tour_tournoi(tournoi_obj, mode="simple"):
+    """Génère le fichier HTML complet et imprimable (format A4) du premier tour d'un tournoi."""
+    import html as _html
+
+    if not tournoi_obj or not isinstance(tournoi_obj, dict):
+        return ""
+
+    titre_t = str(tournoi_obj.get("titre", "Tournoi officiel") or "Tournoi officiel")
+    mode_label = "Simple (1 contre 1)" if mode == "simple" else "Double / Équipes (2 contre 2)"
+    fmt = tournoi_obj.get("format", "elimination")
+    if fmt == "double_elimination":
+        fmt_label = "Double élimination (Winner & Loser Bracket)"
+    elif fmt == "elimination":
+        fmt_label = "Élimination directe"
+    else:
+        fmt_label = f"Championnat Round-Robin ({tournoi_obj.get('format_label', '2 de 3')})"
+
+    date_t = str(tournoi_obj.get("date_creation", "") or datetime.now().strftime("%d/%m/%Y à %H:%M"))
+    nb_participants = len(tournoi_obj.get("participants", []) or [])
+    nb_tables = tournoi_obj.get("nb_tables", 2)
+    h_deb = str(tournoi_obj.get("heure_debut", "09:00") or "09:00")
+    h_fin = str(tournoi_obj.get("heure_fin_estimee", "") or "")
+    horaire_txt = f"{h_deb} à ~{h_fin}" if h_fin else f"Début à {h_deb}"
+    promus = list(tournoi_obj.get("promus_second_tour", []) or [])
+
+    logo_html = ""
+    try:
+        logo_b64 = charger_armoiries_base64()
+        if logo_b64:
+            logo_html = f'<img src="{logo_b64}" alt="Armoiries" style="height:52px; width:52px; object-fit:contain; border-radius:6px; background:#fff; padding:2px;">'
+    except Exception:
+        logo_html = ""
+
+    nom_r1, matchs_r1 = _extraire_premier_tour_tournoi(tournoi_obj)
+
+    lignes_r1_html = []
+    for idx_m, m in enumerate(matchs_r1, start=1):
+        mid = _html.escape(str(m.get("id", f"M{idx_m}")))
+        hr = _html.escape(str(m.get("heure_estimee", "—") or "—"))
+        tbl = _html.escape(str(m.get("table", "Table 1") or "Table 1"))
+        ea = _html.escape(str(m.get("equipe_a", "À déterminer") or "À déterminer"))
+        eb = _html.escape(str(m.get("equipe_b", "À déterminer") or "À déterminer"))
+        m_fmt = _html.escape(str(m.get("format_label", tournoi_obj.get("format_label", "2 de 3")) or "2 de 3"))
+        if m.get("termine"):
+            sa = m.get("score_a", 0)
+            sb = m.get("score_b", 0)
+            score_cell = f"<strong style='color:#15803d;'>{sa} — {sb}</strong>"
+        else:
+            score_cell = "<span style='display:inline-block; min-width:24px; border-bottom:1.5px solid #94a3b8;'>&nbsp;</span> &nbsp;vs&nbsp; <span style='display:inline-block; min-width:24px; border-bottom:1.5px solid #94a3b8;'>&nbsp;</span>"
+
+        bg_row = "#ffffff" if idx_m % 2 == 1 else "#f8fafc"
+        lignes_r1_html.append(
+            f"<tr style='background:{bg_row};'>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0b3c5d;'>{mid}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; white-space:nowrap; font-weight:700; color:#0369a1;'>⏰ {hr}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; white-space:nowrap;'>{tbl}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a; text-align:right;'>{ea}</td>"
+            f"<td style='padding:10px 10px; border-bottom:1px solid #e2e8f0; text-align:center; white-space:nowrap;'>{score_cell}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a; text-align:left;'>{eb}</td>"
+            f"<td style='padding:10px 12px; border-bottom:1px solid #e2e8f0; font-size:12px; color:#475569; text-align:center;'>{m_fmt}</td>"
+            f"</tr>"
+        )
+
+    if not lignes_r1_html:
+        lignes_r1_html.append(
+            "<tr><td colspan='7' style='padding:16px; text-align:center; color:#64748b;'>Aucune rencontre générée pour le premier tour.</td></tr>"
+        )
+
+    promus_block = ""
+    if promus:
+        promus_esc = ", ".join(_html.escape(str(p)) for p in promus)
+        promus_block = (
+            f"<div style='margin:14px 0; padding:10px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-left:4px solid #1d4ed8; border-radius:6px; font-size:13px; color:#1e40af;'>"
+            f"🎟️ <strong>Participants promus d'office au 2ᵉ tour (Passe-droit) :</strong> {promus_esc}"
+            f"</div>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>1er tour — {_html.escape(titre_t)}</title>
+<style>
+@page {{ size: A4 landscape; margin: 12mm; }}
+@media print {{
+    .no-print {{ display: none !important; }}
+    body {{ background: #ffffff !important; padding: 0 !important; }}
+    .page-card {{ box-shadow: none !important; border: none !important; max-width: 100% !important; }}
+}}
+</style>
+</head>
+<body style="font-family: Arial, Helvetica, sans-serif; background:#f1f5f9; margin:0; padding:20px; color:#0f172a;">
+    <div class="no-print" style="max-width:960px; margin:0 auto 12px auto; text-align:right;">
+        <button onclick="window.print()" style="background:#0b3c5d; color:#ffffff; border:none; border-radius:6px; padding:8px 16px; font-weight:700; cursor:pointer; font-size:13px;">🖨️ Imprimer la feuille du 1ᵉʳ tour</button>
+    </div>
+    <div class="page-card" style="max-width:960px; margin:0 auto; background:#ffffff; border-radius:10px; border:1px solid #cbd5e1; overflow:hidden; box-shadow:0 3px 12px rgba(0,0,0,0.08);">
+        <div style="background:linear-gradient(135deg, #0b3c5d, #1d4ed8); color:#ffffff; padding:16px 24px; display:flex; align-items:center; gap:16px;">
+            {logo_html}
+            <div>
+                <div style="font-size:12px; text-transform:uppercase; letter-spacing:1px; opacity:0.88;">Ligue de billard Boule en main — Salle Le Saphir</div>
+                <h1 style="margin:4px 0 0 0; font-size:21px;">🎱 {_html.escape(titre_t)} — {_html.escape(nom_r1)}</h1>
+            </div>
+        </div>
+        <div style="padding:20px 24px;">
+            <div style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:12px 16px; font-size:13.5px; line-height:1.6;">
+                <strong>Catégorie :</strong> {_html.escape(mode_label)} &nbsp;|&nbsp;
+                <strong>Formule :</strong> {_html.escape(fmt_label)}<br>
+                <strong>Participants :</strong> {nb_participants} &nbsp;|&nbsp;
+                <strong>Horaire :</strong> {_html.escape(horaire_txt)} ({nb_tables} tables) &nbsp;|&nbsp;
+                <strong>Créé le :</strong> {_html.escape(date_t)}
+            </div>
+            {promus_block}
+            <h2 style="margin:18px 0 10px 0; color:#0b3c5d; font-size:16px; border-left:4px solid #0b3c5d; padding-left:10px;">
+                📋 Tableau officiel du 1ᵉʳ tour ({len(matchs_r1)} rencontre{'s' if len(matchs_r1) > 1 else ''})
+            </h2>
+            <table style="width:100%; border-collapse:collapse; font-size:13.5px; border:1px solid #cbd5e1;">
+                <thead>
+                    <tr style="background:#0b3c5d; color:#ffffff;">
+                        <th style="padding:10px 12px; text-align:left;">Match</th>
+                        <th style="padding:10px 12px; text-align:left;">Heure</th>
+                        <th style="padding:10px 12px; text-align:left;">Table</th>
+                        <th style="padding:10px 12px; text-align:right;">Participant / Équipe A</th>
+                        <th style="padding:10px 10px; text-align:center;">Score</th>
+                        <th style="padding:10px 12px; text-align:left;">Participant / Équipe B</th>
+                        <th style="padding:10px 12px; text-align:center;">Format</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {''.join(lignes_r1_html)}
+                </tbody>
+            </table>
+        </div>
+        <div style="background:#f8fafc; border-top:1px solid #e2e8f0; padding:10px 24px; text-align:center; font-size:11.5px; color:#64748b;">
+            Feuille officielle du premier tour générée par l'application Ligue de billard Boule en main — Salle Le Saphir.
+        </div>
+    </div>
+</body>
+</html>"""
+
+
 def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destinataires_specifiques=None):
-    """Envoie aux administrateurs par courriel en HTML les deux premières rondes de la Winner Bracket lors du lancement d'un tournoi."""
+    """Envoie aux administrateurs par courriel l'horaire des joueurs actifs et le fichier HTML officiel du premier tour lors du lancement d'un tournoi."""
     config_email = charger_config_email()
     destinataires = (destinataires_specifiques or config_email.get("destinataires", "")).strip()
 
@@ -19896,7 +20088,7 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     fmt_label = (
         "Double élimination (Winner & Loser Bracket)"
         if fmt == "double_elimination"
-        else "Élimination directe"
+        else ("Élimination directe" if fmt == "elimination" else "Championnat Round-Robin")
     )
     nb_participants = len(tournoi_obj.get("participants", []))
     nb_tables = tournoi_obj.get("nb_tables", 2)
@@ -19905,7 +20097,10 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     horaire_txt = f"{h_deb} à ~{h_fin}" if h_fin else f"Début à {h_deb}"
     promus = tournoi_obj.get("promus_second_tour", [])
 
-    sujet = f"🎱 [LANCEMENT TOURNOI] {titre_t} ({mode_label}) — Horaire des joueurs actifs"
+    nom_r1, matchs_r1 = _extraire_premier_tour_tournoi(tournoi_obj)
+    html_r1_complet = generer_html_premier_tour_tournoi(tournoi_obj, mode=mode)
+
+    sujet = f"🎱 [LANCEMENT TOURNOI] {titre_t} ({mode_label}) — 1ᵉʳ tour & horaire (HTML joint)"
 
     lignes_texte = [
         "LIGUE DE BILLARD BOULE EN MAIN — LANCEMENT DE TOURNOI",
@@ -19918,11 +20113,54 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
         "",
     ]
 
+    if matchs_r1:
+        lignes_texte.append(f"Rencontres du {nom_r1} ({len(matchs_r1)}) :")
+        for m_r1 in matchs_r1:
+            lignes_texte.append(
+                f"  - {m_r1.get('id', '')} | {m_r1.get('heure_estimee', '—')} | {m_r1.get('table', 'Table 1')} : "
+                f"{m_r1.get('equipe_a', 'À déterminer')} vs {m_r1.get('equipe_b', 'À déterminer')}"
+            )
+        lignes_texte.append("")
+
     promus_html = ""
     if promus:
         promus_html = (
             f"<div style='margin-top:12px; padding:10px 14px; background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; font-size:13px; color:#1e40af;'>"
             f"🎟️ <strong>Promus d'office au 2ᵉ tour (Passe-droit) :</strong> {', '.join(promus)}"
+            f"</div>"
+        )
+
+    import html as _html
+    premier_tour_html = ""
+    if matchs_r1:
+        rows_r1 = []
+        for idx_r1, m_r1 in enumerate(matchs_r1, start=1):
+            mid_1 = _html.escape(str(m_r1.get("id", f"M{idx_r1}")))
+            hr_1 = _html.escape(str(m_r1.get("heure_estimee", "—") or "—"))
+            tbl_1 = _html.escape(str(m_r1.get("table", "Table 1") or "Table 1"))
+            ea_1 = _html.escape(str(m_r1.get("equipe_a", "À déterminer") or "À déterminer"))
+            eb_1 = _html.escape(str(m_r1.get("equipe_b", "À déterminer") or "À déterminer"))
+            rows_r1.append(
+                f"<tr>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0b3c5d;'>{mid_1}</td>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #e2e8f0; white-space:nowrap; font-weight:700; color:#0369a1;'>⏰ {hr_1}</td>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #e2e8f0; white-space:nowrap;'>{tbl_1}</td>"
+                f"<td style='padding:7px 10px; border-bottom:1px solid #e2e8f0; font-weight:700; color:#0f172a;'>{ea_1} <span style='color:#64748b; font-weight:400;'>vs</span> {eb_1}</td>"
+                f"</tr>"
+            )
+        premier_tour_html = (
+            f"<div style='margin-top:16px;'>"
+            f"<h3 style='margin:0 0 8px 0; color:#0b3c5d; font-size:15px; border-left:4px solid #1d4ed8; padding-left:10px;'>"
+            f"📋 {_html.escape(nom_r1)} ({len(matchs_r1)} rencontre{'s' if len(matchs_r1) > 1 else ''})</h3>"
+            f"<table style='width:100%; border-collapse:collapse; font-size:13px; background:#ffffff; border:1px solid #cbd5e1; border-radius:6px; overflow:hidden;'>"
+            f"<thead><tr style='background:#f1f5f9; color:#334155; text-align:left;'>"
+            f"<th style='padding:8px 10px; border-bottom:2px solid #cbd5e1;'>Match</th>"
+            f"<th style='padding:8px 10px; border-bottom:2px solid #cbd5e1;'>Heure</th>"
+            f"<th style='padding:8px 10px; border-bottom:2px solid #cbd5e1;'>Table</th>"
+            f"<th style='padding:8px 10px; border-bottom:2px solid #cbd5e1;'>Rencontre</th>"
+            f"</tr></thead>"
+            f"<tbody>{''.join(rows_r1)}</tbody>"
+            f"</table>"
             f"</div>"
         )
 
@@ -19974,6 +20212,11 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
         )
         lignes_texte.append("")
 
+    import tempfile
+    slug_titre = re.sub(r"[^a-zA-Z0-9_-]", "_", titre_t)
+    pj_r1_nom = f"premier_tour_{slug_titre}_{mode}.html"
+    pj_nom = f"lancement_tournoi_{slug_titre}_{mode}.html"
+
     corps_html = f"""<!DOCTYPE html>
 <html lang="fr">
 <head><meta charset="utf-8"></head>
@@ -19991,7 +20234,11 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
                 <strong>Horaires :</strong> {horaire_txt} ({nb_tables} tables)
             </div>
             {promus_html}
+            {premier_tour_html}
             {joueurs_actifs_html}
+            <div style="background:#e3f2fd; border:1px solid #90caf9; border-radius:6px; padding:12px; margin-top:18px; font-size:13px; color:#0d47a1;">
+                📎 <strong>Pièce jointe principale :</strong> <code>{pj_r1_nom}</code> (Feuille HTML imprimable A4 du 1ᵉʳ tour).
+            </div>
         </div>
         <div style="background:#f1f5f9; border-top:1px solid #e2e8f0; padding:12px 24px; text-align:center; font-size:11.5px; color:#64748b;">
             Courriel automatique envoyé aux administrateurs lors du lancement du tournoi.
@@ -20000,11 +20247,18 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
 </body>
 </html>"""
 
-    import tempfile
-    slug_titre = re.sub(r"[^a-zA-Z0-9_-]", "_", titre_t)
-    pj_nom = f"lancement_tournoi_{slug_titre}_{mode}.html"
-    pj_path = os.path.join(tempfile.gettempdir(), pj_nom)
     pieces_jointes = []
+    pj_r1_path = os.path.join(tempfile.gettempdir(), pj_r1_nom)
+    try:
+        if html_r1_complet:
+            with open(pj_r1_path, "w", encoding="utf-8") as f_r1:
+                f_r1.write(html_r1_complet)
+            if os.path.exists(pj_r1_path):
+                pieces_jointes.append(pj_r1_path)
+    except Exception:
+        pass
+
+    pj_path = os.path.join(tempfile.gettempdir(), pj_nom)
     try:
         with open(pj_path, "w", encoding="utf-8") as f_pj:
             f_pj.write(corps_html)
@@ -20013,6 +20267,7 @@ def envoyer_courriel_lancement_winner_bracket(tournoi_obj, mode="simple", destin
     except Exception:
         pass
 
+    lignes_texte.append(f"Fichier HTML du 1er tour joint : {pj_r1_nom}")
     texte_brut = "\n".join(lignes_texte)
     ok, msg = envoyer_courriel(destinataires, sujet, texte_brut, corps_html, config_email, pieces_jointes=pieces_jointes)
     return ok, msg
@@ -31677,7 +31932,7 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                 ok_app_j, msg_app_j = envoyer_demande_approbation_tournoi(t_cree, mode=mode)
                 if ok_mail_wb:
                     extra_app = f" • 🔐 {msg_app_j}" if ok_app_j else ""
-                    st.session_state[f"msg_lancement_mail_{mode}"] = f"📧 Courriel HTML de l'horaire des joueurs actifs envoyé aux administrateurs{extra_app}"
+                    st.session_state[f"msg_lancement_mail_{mode}"] = f"📧 Courriel HTML du 1ᵉʳ tour et de l'horaire envoyé aux administrateurs{extra_app}"
                 else:
                     st.session_state[f"msg_lancement_mail_{mode}"] = f"⚠️ Tournoi lancé, mais courriel non envoyé : {msg_mail_wb}"
 
@@ -33304,6 +33559,20 @@ def afficher_section_tournoi(mode="simple"):
                     else:
 
                         st.error(f"❌ {msg_act_m}")
+
+                if st.button("📋 Envoyer le 1ᵉʳ tour (HTML)", type="secondary", use_container_width=True, key=f"btn_send_r1_mail_{mode}", help="Transmet le fichier HTML imprimable du 1ᵉʳ tour et l'horaire aux destinataires"):
+
+                    with st.spinner("Envoi du fichier HTML du 1ᵉʳ tour..."):
+
+                        ok_r1_m, msg_r1_m = envoyer_courriel_lancement_winner_bracket(tournoi, mode=mode, destinataires_specifiques=dest_act_saisi)
+
+                    if ok_r1_m:
+
+                        st.success("✅ Fichier HTML du 1ᵉʳ tour transmis avec succès !")
+
+                    else:
+
+                        st.error(f"❌ {msg_r1_m}")
 
                 if est_editeur:
                     st.divider()
