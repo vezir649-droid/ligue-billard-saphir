@@ -1,14 +1,5 @@
 [
     {
-        "id": "cmd_1794166573_530",
-        "type": "test_sms",
-        "telephone": "4188720836",
-        "message": "[TOURNOI SAPHIR] Appel Table 2 (M4)\nG. Dumais & G. Vezina vs M. Larouche & D. Viens\nVotre match est prevu a 19h51. Presentez-vous a votre table !",
-        "statut": "envoye",
-        "date": "2026-11-08 19:36:13",
-        "date_envoi": "2026-11-08 14:36:14"
-    },
-    {
         "id": "cmd_1794166597_249",
         "type": "test_sms",
         "telephone": "4188720836",
@@ -356,5 +347,13 @@
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nC. Harvey & G. Dumais vs D. Beaudoin & A. Bellemare\nMatch prevu a 09h00. Presentez-vous a votre table !",
         "statut": "en_attente",
         "date": "2026-12-12 13:29:24"
+    },
+    {
+        "id": "cmd_t_1797082166_0_6680",
+        "type": "tournoi_sms",
+        "telephone": "4188720836",
+        "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nR. Vezina & M. Larouche vs A. St-Pierre & L. Morin\nMatch prevu a 09h00. Presentez-vous a votre table !",
+        "statut": "en_attente",
+        "date": "2026-12-12 13:29:26"
     }
 ]
