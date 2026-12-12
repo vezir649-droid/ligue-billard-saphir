@@ -1,14 +1,5 @@
 [
     {
-        "id": "cmd_1794166500_454",
-        "type": "test_sms",
-        "telephone": "4188720836",
-        "message": "[TOURNOI SAPHIR] Appel Table 2 (M4)\nG. Dumais & G. Vezina vs M. Larouche & D. Viens\nVotre match est prevu a 19h49. Presentez-vous a votre table !",
-        "statut": "envoye",
-        "date": "2026-11-08 19:35:00",
-        "date_envoi": "2026-11-08 14:35:01"
-    },
-    {
         "id": "cmd_1794166547_109",
         "type": "test_sms",
         "telephone": "4188720836",
@@ -220,127 +211,151 @@
         "type": "tournoi_sms",
         "telephone": "4188061492",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nR. Theberge & J. Brochu vs A. St-Pierre & A. Bellemare\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:35"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:35",
+        "date_envoi": "2026-11-22 15:58:27"
     },
     {
         "id": "cmd_t_1795377755_1_1108",
         "type": "tournoi_sms",
         "telephone": "3673806038",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nR. Theberge & J. Brochu vs A. St-Pierre & A. Bellemare\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:35"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:35",
+        "date_envoi": "2026-11-22 15:58:27"
     },
     {
         "id": "cmd_t_1795377755_2_7647",
         "type": "tournoi_sms",
         "telephone": "4189311177",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nR. Theberge & J. Brochu vs A. St-Pierre & A. Bellemare\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:35"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:35",
+        "date_envoi": "2026-11-22 15:58:27"
     },
     {
         "id": "cmd_t_1795377755_3_7818",
         "type": "tournoi_sms",
         "telephone": "4384046870",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nR. Theberge & J. Brochu vs A. St-Pierre & A. Bellemare\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:35"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:35",
+        "date_envoi": "2026-11-22 15:58:28"
     },
     {
         "id": "cmd_t_1795377757_0_1054",
         "type": "tournoi_sms",
         "telephone": "4189072287",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nP. Fortin & G. Labrecque vs G. Vezina & G. Lavoie\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:37"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:37",
+        "date_envoi": "2026-11-22 15:58:28"
     },
     {
         "id": "cmd_t_1795377757_1_449",
         "type": "tournoi_sms",
         "telephone": "4186555454",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nP. Fortin & G. Labrecque vs G. Vezina & G. Lavoie\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:37"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:37",
+        "date_envoi": "2026-11-22 15:58:28"
     },
     {
         "id": "cmd_t_1795377757_2_5716",
         "type": "tournoi_sms",
         "telephone": "4184077542",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nP. Fortin & G. Labrecque vs G. Vezina & G. Lavoie\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:37"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:37",
+        "date_envoi": "2026-11-22 15:58:28"
     },
     {
         "id": "cmd_t_1795377757_3_6286",
         "type": "tournoi_sms",
         "telephone": "4188475277",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nP. Fortin & G. Labrecque vs G. Vezina & G. Lavoie\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:02:37"
+        "statut": "envoye",
+        "date": "2026-11-22 20:02:37",
+        "date_envoi": "2026-11-22 15:58:29"
     },
     {
         "id": "cmd_t_1795381068_0_8368",
         "type": "tournoi_sms",
         "telephone": "4188476115",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nA. Lauzon & A. Bellemare vs D. Chamberland & M. Caron\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:48"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:48",
+        "date_envoi": "2026-11-22 15:58:29"
     },
     {
         "id": "cmd_t_1795381068_1_3058",
         "type": "tournoi_sms",
         "telephone": "4384046870",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nA. Lauzon & A. Bellemare vs D. Chamberland & M. Caron\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:48"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:48",
+        "date_envoi": "2026-11-22 15:58:29"
     },
     {
         "id": "cmd_t_1795381068_2_8659",
         "type": "tournoi_sms",
         "telephone": "4188032744",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nA. Lauzon & A. Bellemare vs D. Chamberland & M. Caron\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:48"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:48",
+        "date_envoi": "2026-11-22 15:58:29"
     },
     {
         "id": "cmd_t_1795381068_3_2627",
         "type": "tournoi_sms",
         "telephone": "4183765548",
         "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nA. Lauzon & A. Bellemare vs D. Chamberland & M. Caron\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:48"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:48",
+        "date_envoi": "2026-11-22 15:58:29"
     },
     {
         "id": "cmd_t_1795381070_0_6198",
         "type": "tournoi_sms",
         "telephone": "4189534241",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nD. Beaudoin & G. Dumais vs R. Lavoie & V. Turcotte\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:50"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:50",
+        "date_envoi": "2026-11-22 15:58:29"
     },
     {
         "id": "cmd_t_1795381070_1_2089",
         "type": "tournoi_sms",
         "telephone": "4188430300",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nD. Beaudoin & G. Dumais vs R. Lavoie & V. Turcotte\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:50"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:50",
+        "date_envoi": "2026-11-22 15:58:30"
     },
     {
         "id": "cmd_t_1795381070_2_6619",
         "type": "tournoi_sms",
         "telephone": "4184564959",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nD. Beaudoin & G. Dumais vs R. Lavoie & V. Turcotte\nMatch prevu a 09h00. Presentez-vous a votre table !",
-        "statut": "en_attente",
-        "date": "2026-11-22 20:57:50"
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:50",
+        "date_envoi": "2026-11-22 15:58:30"
     },
     {
         "id": "cmd_t_1795381070_3_7517",
         "type": "tournoi_sms",
         "telephone": "4185763878",
         "message": "[TOURNOI SAPHIR] Appel Table 2 (W1_M2)\nD. Beaudoin & G. Dumais vs R. Lavoie & V. Turcotte\nMatch prevu a 09h00. Presentez-vous a votre table !",
+        "statut": "envoye",
+        "date": "2026-11-22 20:57:50",
+        "date_envoi": "2026-11-22 15:58:30"
+    },
+    {
+        "id": "cmd_t_1797082162_0_7653",
+        "type": "tournoi_sms",
+        "telephone": "5818499683",
+        "message": "[TOURNOI SAPHIR] Match W1_M1 en attente\nC. Harvey & G. Dumais vs D. Beaudoin & A. Bellemare\nPrevu vers 09h00 (Table 1). Restez prets!",
         "statut": "en_attente",
-        "date": "2026-11-22 20:57:50"
+        "date": "2026-12-12 13:29:22"
     }
 ]
