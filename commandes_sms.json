@@ -1,14 +1,5 @@
 [
     {
-        "id": "cmd_1794166547_109",
-        "type": "test_sms",
-        "telephone": "4188720836",
-        "message": "[SAPHIR SMS TEST] Connexion reussie a 19:35:42 ! La Sentinelle de la Ligue de billard est active et prete.",
-        "statut": "envoye",
-        "date": "2026-11-08 19:35:47",
-        "date_envoi": "2026-11-08 14:35:48"
-    },
-    {
         "id": "cmd_1794166573_530",
         "type": "test_sms",
         "telephone": "4188720836",
@@ -357,5 +348,13 @@
         "message": "[TOURNOI SAPHIR] Match W1_M1 en attente\nC. Harvey & G. Dumais vs D. Beaudoin & A. Bellemare\nPrevu vers 09h00 (Table 1). Restez prets!",
         "statut": "en_attente",
         "date": "2026-12-12 13:29:22"
+    },
+    {
+        "id": "cmd_t_1797082164_0_8552",
+        "type": "tournoi_sms",
+        "telephone": "5818499683",
+        "message": "[TOURNOI SAPHIR] Appel Table 1 (W1_M1)\nC. Harvey & G. Dumais vs D. Beaudoin & A. Bellemare\nMatch prevu a 09h00. Presentez-vous a votre table !",
+        "statut": "en_attente",
+        "date": "2026-12-12 13:29:24"
     }
 ]
