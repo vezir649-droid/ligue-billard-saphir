@@ -1322,15 +1322,24 @@ def obtenir_diagnostic_secrets_streamlit():
 
         }
 
-        sb_u, sb_k, _ = obtenir_parametres_supabase()
+        sb_u, sb_k, sb_m = obtenir_parametres_supabase()
+        pg_cfg = obtenir_parametres_postgres_local()
 
-        diag["elements"]["supabase"] = {
+        if sb_m == "postgres_local":
+            diag["elements"]["supabase"] = {
+                "configure": bool(pg_cfg.get("configured")),
+                "source": f"PostgreSQL local ({pg_cfg.get('source', 'non configuré')})",
+                "mode": "postgres_local"
+            }
+        else:
+            diag["elements"]["supabase"] = {
 
-            "configure": bool(sb_u and sb_k),
+                "configure": bool(sb_u and sb_k),
 
-            "source": ("st.secrets" if sb_k and not cfg_adm.get("supabase_key") else ("config_admin.json" if cfg_adm.get("supabase_key") else "non configuré"))
+                "source": ("st.secrets" if sb_k and not cfg_adm.get("supabase_key") else ("config_admin.json" if cfg_adm.get("supabase_key") else "non configuré")),
+                "mode": sb_m
 
-        }
+            }
 
     except Exception:
 
@@ -1421,8 +1430,10 @@ def afficher_etat_secrets_admin():
         with col_s5:
 
             sb_s = el.get("supabase", {})
-
-            st.markdown(f"**🗄️ Supabase Cloud**<br>{'🟢 Connecté' if sb_s.get('configure') else '🟠 Non configuré'}<br><small style='color:gray;'>Source : {sb_s.get('source', '-')}</small>", unsafe_allow_html=True)
+            if sb_s.get("mode") == "postgres_local":
+                st.markdown(f"**🐘 PostgreSQL Local**<br>{'🟢 Configuré' if sb_s.get('configure') else '🟠 Non configuré'}<br><small style='color:gray;'>Source : {sb_s.get('source', '-')}</small>", unsafe_allow_html=True)
+            else:
+                st.markdown(f"**🗄️ Supabase Cloud**<br>{'🟢 Connecté' if sb_s.get('configure') else '🟠 Non configuré'}<br><small style='color:gray;'>Source : {sb_s.get('source', '-')}</small>", unsafe_allow_html=True)
 
 
 
@@ -2066,13 +2077,7 @@ def lister_fichiers_locaux_donnees():
 
         CONFIG_SAISON_FILE,
 
-        JOUEURS_FILE,
-
-        JOUEURS_SMS_FILE,
-
-        CONFIG_SMS_FILE,
-
-        COMMANDES_SMS_FILE
+        JOUEURS_FILE
 
     ]
 
@@ -2110,7 +2115,7 @@ def lister_fichiers_locaux_donnees():
 
                 if ext in (".json", ".csv"):
 
-                    if nom_l in ("manifest.json", "session_lock.json") or nom_l.endswith(".tmp") or nom_l.endswith(".bak"):
+                    if nom_l in ("manifest.json", "session_lock.json", "joueurs_sms.json", "config_sms.json", "commandes_sms.json") or nom_l.endswith(".tmp") or nom_l.endswith(".bak"):
 
                         continue
 
@@ -3575,7 +3580,7 @@ def obtenir_parametres_supabase():
 
     key = SUPABASE_KEY_DEFAULT or ""
 
-    mode = "supabase"  # Mode 1 par défaut : Supabase prioritaire
+    mode = "postgres_local"  # Fork Ubuntu : PostgreSQL local autonome par défaut
 
 
 
@@ -3723,6 +3728,14 @@ def obtenir_parametres_supabase():
 
 
 
+    try:
+        pg_cfg_auto = obtenir_parametres_postgres_local()
+        if pg_cfg_auto.get("configured") and str(pg_cfg_auto.get("source", "")).startswith(("st.secrets", "os.environ")):
+            if not (os.environ.get("CLOUD_MODE") or os.environ.get("MODE_CLOUD")):
+                mode = "postgres_local"
+    except Exception:
+        pass
+
     _CONFIG_MEM_CACHE["supabase"] = (_signature_fichier_disque(ADMIN_CONFIG_FILE), (url, key, mode))
     return url, key, mode
 
@@ -3752,6 +3765,276 @@ def sauvegarder_parametres_supabase(url, key, mode="supabase"):
 
         return False
 
+
+
+def obtenir_parametres_postgres_local():
+    """Récupère les paramètres PostgreSQL local depuis config_admin.json, os.environ et st.secrets."""
+    from collections.abc import Mapping
+
+    cfg = {
+        "dsn": "",
+        "host": "localhost",
+        "port": 5432,
+        "dbname": "saphir",
+        "user": "saphir_user",
+        "password": "",
+        "configured": False,
+        "source": "défaut",
+    }
+
+    try:
+        cfg_adm = charger_config_admin()
+        if isinstance(cfg_adm, dict):
+            if cfg_adm.get("database_url"):
+                cfg["dsn"] = str(cfg_adm["database_url"]).strip()
+                cfg["configured"] = True
+                cfg["source"] = "config_admin.json"
+            for src_k, dst_k in [
+                ("postgres_host", "host"),
+                ("postgres_port", "port"),
+                ("postgres_db", "dbname"),
+                ("postgres_dbname", "dbname"),
+                ("postgres_user", "user"),
+                ("postgres_password", "password"),
+            ]:
+                if cfg_adm.get(src_k):
+                    cfg[dst_k] = int(cfg_adm[src_k]) if dst_k == "port" and str(cfg_adm[src_k]).isdigit() else str(cfg_adm[src_k]).strip()
+                    cfg["configured"] = True
+                    cfg["source"] = "config_admin.json"
+    except Exception:
+        pass
+
+    env_dsn = os.environ.get("DATABASE_URL") or os.environ.get("POSTGRES_URL")
+    if env_dsn:
+        cfg["dsn"] = env_dsn.strip()
+        cfg["configured"] = True
+        cfg["source"] = "os.environ"
+    for env_k, dst_k in [
+        ("PGHOST", "host"),
+        ("PGPORT", "port"),
+        ("PGDATABASE", "dbname"),
+        ("PGUSER", "user"),
+        ("PGPASSWORD", "password"),
+    ]:
+        if os.environ.get(env_k):
+            val_e = os.environ[env_k].strip()
+            cfg[dst_k] = int(val_e) if dst_k == "port" and val_e.isdigit() else val_e
+            cfg["configured"] = True
+            cfg["source"] = "os.environ"
+
+    try:
+        if hasattr(st, "secrets") and st.secrets is not None:
+            pg_sec = None
+            for sec_name in ("postgres", "postgresql", "pg"):
+                if sec_name in st.secrets:
+                    pg_sec = st.secrets[sec_name]
+                    break
+            if pg_sec is not None and (isinstance(pg_sec, (dict, Mapping)) or hasattr(pg_sec, "items")):
+                for k, v in pg_sec.items():
+                    if not v:
+                        continue
+                    kl = str(k).lower().strip()
+                    vs = str(v).strip()
+                    if kl in ("dsn", "url", "database_url"):
+                        cfg["dsn"] = vs
+                    elif kl in ("host", "hostname"):
+                        cfg["host"] = vs
+                    elif kl == "port" and vs.isdigit():
+                        cfg["port"] = int(vs)
+                    elif kl in ("dbname", "database", "db"):
+                        cfg["dbname"] = vs
+                    elif kl in ("user", "username"):
+                        cfg["user"] = vs
+                    elif kl in ("password", "pass", "pwd"):
+                        cfg["password"] = vs
+                cfg["configured"] = True
+                cfg["source"] = "st.secrets [postgres]"
+            for rk in ("database_url", "postgres_url", "pg_dsn"):
+                if rk in st.secrets and st.secrets[rk]:
+                    cfg["dsn"] = str(st.secrets[rk]).strip()
+                    cfg["configured"] = True
+                    cfg["source"] = f"st.secrets [{rk}]"
+    except Exception:
+        pass
+
+    return cfg
+
+
+def _ouvrir_connexion_postgres_local():
+    """Ouvre une connexion psycopg2 vers le PostgreSQL local et garantit l'existence de public.saphir_files."""
+    import psycopg2
+
+    pg = obtenir_parametres_postgres_local()
+    if pg.get("dsn"):
+        conn = psycopg2.connect(pg["dsn"], connect_timeout=5)
+    else:
+        conn = psycopg2.connect(
+            host=pg["host"],
+            port=int(pg["port"]),
+            dbname=pg["dbname"],
+            user=pg["user"],
+            password=pg["password"],
+            connect_timeout=5,
+        )
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            CREATE TABLE IF NOT EXISTS public.saphir_files (
+                filename TEXT PRIMARY KEY,
+                content TEXT NOT NULL,
+                sha1 TEXT NOT NULL,
+                commit_message TEXT DEFAULT '',
+                updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+            );
+            """
+        )
+    conn.commit()
+    return conn
+
+
+def tester_connexion_postgres_local():
+    """Teste la connexion au PostgreSQL local Ubuntu et vérifie la table public.saphir_files."""
+    try:
+        with _ouvrir_connexion_postgres_local() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT COUNT(*) FROM public.saphir_files;")
+                nb = cur.fetchone()[0]
+        return True, f"Connexion établie avec PostgreSQL local ({nb} fichier(s) dans public.saphir_files)."
+    except Exception as e:
+        return False, f"Impossible de joindre PostgreSQL local : {e}"
+
+
+def telecharger_fichier_postgres_local(filename):
+    """Télécharge le contenu brut d'un fichier stocké dans public.saphir_files (PostgreSQL local)."""
+    try:
+        with _ouvrir_connexion_postgres_local() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT content FROM public.saphir_files WHERE filename = %s;", (filename,))
+                row = cur.fetchone()
+                if row:
+                    return row[0]
+    except Exception:
+        pass
+    return None
+
+
+def telecharger_tous_fichiers_postgres_local():
+    """Télécharge tous les fichiers stockés dans public.saphir_files (PostgreSQL local)."""
+    try:
+        with _ouvrir_connexion_postgres_local() as conn:
+            with conn.cursor() as cur:
+                cur.execute("SELECT filename, content, sha1, updated_at FROM public.saphir_files;")
+                rows = cur.fetchall()
+                resultat = {}
+                for fn, content, sha1_val, updated_at in rows:
+                    if fn:
+                        resultat[str(fn)] = {
+                            "filename": str(fn),
+                            "content": content,
+                            "sha1": sha1_val,
+                            "updated_at": updated_at.isoformat() if updated_at else "",
+                        }
+                return resultat
+    except Exception:
+        pass
+    return None
+
+
+def synchroniser_fichier_postgres_local(filepath, commit_message=None, forcer=False):
+    """Pousse un fichier local (.json ou .csv) vers public.saphir_files dans PostgreSQL local."""
+    if not filepath or not os.path.exists(filepath):
+        return False, "Fichier local introuvable."
+    filename = os.path.basename(filepath)
+    if filename in ("joueurs_sms.json", "config_sms.json", "commandes_sms.json"):
+        return True, f"Fichier SMS {filename} ignoré (mode courriel uniquement)."
+
+    try:
+        import hashlib
+        from datetime import datetime, timezone
+
+        with open(filepath, "r", encoding="utf-8") as f:
+            content = f.read()
+
+        if filename == "config_admin.json":
+            try:
+                d_sec = json.loads(content)
+                d_sec["github_token"] = ""
+                d_sec["gemini_api_key"] = ""
+                d_sec["supabase_key"] = ""
+                d_sec["postgres_password"] = ""
+                content = json.dumps(d_sec, indent=4, ensure_ascii=False)
+            except Exception:
+                pass
+
+        sha1_initial = hashlib.sha1(content.encode("utf-8")).hexdigest()
+        if not forcer and _LAST_SYNCED_SHA_SUPABASE.get(filename) == sha1_initial:
+            return True, f"Fichier {filename} déjà strictement à jour dans PostgreSQL local (cache SHA1)."
+
+        if filename == "historique_matchs.json" and not forcer:
+            try:
+                raw_ex = telecharger_fichier_postgres_local("historique_matchs.json")
+                if raw_ex:
+                    pg_ex_list = json.loads(raw_ex)
+                    if isinstance(pg_ex_list, list) and len(pg_ex_list) > 0:
+                        cur_m_list = json.loads(content)
+                        if isinstance(cur_m_list, list):
+                            cles_loc = {_cle_match_unique(m) for m in cur_m_list if isinstance(m, dict)}
+                            pg_a_garder = [m for m in pg_ex_list if isinstance(m, dict) and _cle_match_unique(m) not in cles_loc]
+                            if pg_a_garder:
+                                cur_m_list.extend(pg_a_garder)
+                                content = json.dumps(cur_m_list, ensure_ascii=False, indent=4)
+                                with open(filepath, "w", encoding="utf-8") as f_rew:
+                                    f_rew.write(content)
+                                _FILE_MEM_CACHE.pop("historique_matchs", None)
+            except Exception:
+                pass
+
+        sha1_val = hashlib.sha1(content.encode("utf-8")).hexdigest()
+        msg_final = commit_message or f"Sauvegarde {filename} ({datetime.now().strftime('%H:%M:%S')})"
+        now_utc = datetime.now(timezone.utc)
+
+        with _ouvrir_connexion_postgres_local() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO public.saphir_files (filename, content, sha1, commit_message, updated_at)
+                    VALUES (%s, %s, %s, %s, %s)
+                    ON CONFLICT (filename) DO UPDATE SET
+                        content = EXCLUDED.content,
+                        sha1 = EXCLUDED.sha1,
+                        commit_message = EXCLUDED.commit_message,
+                        updated_at = EXCLUDED.updated_at;
+                    """,
+                    (filename, content, sha1_val, msg_final, now_utc),
+                )
+            conn.commit()
+
+        _LAST_SYNCED_SHA_SUPABASE[filename] = sha1_val
+        try:
+            st.session_state["dernier_sync_cloud"] = f"✅ {filename} enregistré dans PostgreSQL local ({datetime.now().strftime('%H:%M:%S')})"
+        except Exception:
+            pass
+        return True, f"Fichier {filename} sauvegardé dans PostgreSQL local."
+    except Exception as e:
+        return False, f"Erreur sauvegarde PostgreSQL local ({filename}) : {e}"
+
+
+def synchroniser_tous_les_fichiers_postgres_local(commit_prefix=None):
+    """Pousse tous les fichiers locaux .json et .csv vers PostgreSQL local."""
+    fichiers = lister_fichiers_locaux_donnees()
+    succes = []
+    erreurs = []
+    prefix = (commit_prefix or "Sauvegarde automatique").strip()
+    date_str = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+    for fp in fichiers:
+        fn = os.path.basename(fp)
+        msg = f"{prefix} {fn} ({date_str})"
+        ok, info = synchroniser_fichier_postgres_local(fp, msg)
+        if ok:
+            succes.append(fn)
+        else:
+            erreurs.append(f"{fn} ({info})")
+    return len(succes), succes, erreurs
 
 
 def tester_connexion_supabase(url=None, key=None):
@@ -3802,141 +4085,15 @@ def tester_connexion_supabase(url=None, key=None):
 
 def diffuser_evenement_pubsub_sms(action="CHECK_NOW", details=None):
 
-    """
+    """SMS et diffusion Pub/Sub Supabase Realtime désactivés (mode courriel uniquement)."""
 
-    Diffuse un événement en direct via l'infrastructure Pub/Sub Supabase Realtime Broadcast.
-
-    Permet à l'application mobile Android SaphirSMS (connectée en direct via WebSocket)
-
-    de réagir instantanément (< 1 sec) en temps réel dès la diffusion du signal.
-
-    """
-
-    url_sb, key_sb, _ = obtenir_parametres_supabase()
-
-    if not url_sb or not key_sb:
-
-        return False, "Supabase non configuré."
-
-
-
-    try:
-
-        import urllib.request
-
-        base_url = url_sb.rstrip("/")
-
-        headers = {
-
-            "apikey": key_sb,
-
-            "Authorization": f"Bearer {key_sb}",
-
-            "Content-Type": "application/json"
-
-        }
-
-
-
-        payload_data = {
-
-            "action": action,
-
-            "timestamp": int(time.time()),
-
-            "details": details or {}
-
-        }
-
-
-
-        # 1. Envoi direct via URL Supabase Realtime Broadcast
-
-        direct_url = f"{base_url}/realtime/v1/api/broadcast/saphir_sms/events/sms_trigger"
-
-        direct_req = urllib.request.Request(
-
-            direct_url,
-
-            data=json.dumps(payload_data, ensure_ascii=False).encode("utf-8"),
-
-            headers=headers,
-
-            method="POST"
-
-        )
-
-        try:
-
-            with urllib.request.urlopen(direct_req, timeout=4) as resp_d:
-
-                if resp_d.status in (200, 201, 202, 204):
-
-                    pass
-
-        except Exception:
-
-            pass
-
-
-
-        # 2. Envoi au format batch (topic = 'saphir_sms')
-
-        batch_body = {
-
-            "messages": [
-
-                {
-
-                    "topic": "saphir_sms",
-
-                    "event": "sms_trigger",
-
-                    "payload": payload_data
-
-                }
-
-            ]
-
-        }
-
-        batch_req = urllib.request.Request(
-
-            f"{base_url}/realtime/v1/api/broadcast",
-
-            data=json.dumps(batch_body, ensure_ascii=False).encode("utf-8"),
-
-            headers=headers,
-
-            method="POST"
-
-        )
-
-        try:
-
-            with urllib.request.urlopen(batch_req, timeout=4) as resp_b:
-
-                if resp_b.status in (200, 201, 202, 204):
-
-                    return True, "Notification Pub/Sub diffusée en direct."
-
-        except Exception:
-
-            pass
-
-
-
-        return True, "Diffusion Pub/Sub transmise."
-
-    except Exception as e:
-
-        return False, f"Diffusion Pub/Sub ignorée : {e}"
+    return False, "SMS désactivés (courriel uniquement)."
 
 
 
 def synchroniser_fichier_supabase(filepath, commit_message=None, forcer=False):
 
-    """Pousse un fichier local (.json ou .csv) vers la table public.saphir_files de Supabase (upsert)."""
+    """Pousse un fichier local (.json ou .csv) vers la table public.saphir_files (PostgreSQL local ou Supabase)."""
 
     if not filepath or not os.path.exists(filepath):
 
@@ -3944,7 +4101,10 @@ def synchroniser_fichier_supabase(filepath, commit_message=None, forcer=False):
 
     filename = os.path.basename(filepath)
 
-    url_sb, key_sb, _ = obtenir_parametres_supabase()
+    url_sb, key_sb, mode_actif = obtenir_parametres_supabase()
+
+    if mode_actif == "postgres_local":
+        return synchroniser_fichier_postgres_local(filepath, commit_message=commit_message, forcer=forcer)
 
     if not url_sb or not key_sb:
 
@@ -4110,9 +4270,12 @@ def synchroniser_fichier_supabase(filepath, commit_message=None, forcer=False):
 
 def telecharger_fichier_supabase(filename):
 
-    """Télécharge le contenu brut d'un fichier stocké dans la table public.saphir_files de Supabase."""
+    """Télécharge le contenu brut d'un fichier stocké dans la table public.saphir_files (PostgreSQL local ou Supabase)."""
 
-    url_sb, key_sb, _ = obtenir_parametres_supabase()
+    url_sb, key_sb, mode_actif = obtenir_parametres_supabase()
+
+    if mode_actif == "postgres_local":
+        return telecharger_fichier_postgres_local(filename)
 
     if not url_sb or not key_sb:
 
@@ -4158,8 +4321,10 @@ def telecharger_fichier_supabase(filename):
 
 
 def telecharger_tous_fichiers_supabase():
-    """Télécharge en une seule requête REST tous les fichiers stockés dans public.saphir_files (filename, content, sha1, updated_at)."""
-    url_sb, key_sb, _ = obtenir_parametres_supabase()
+    """Télécharge en une seule requête tous les fichiers stockés dans public.saphir_files (PostgreSQL local ou Supabase)."""
+    url_sb, key_sb, mode_actif = obtenir_parametres_supabase()
+    if mode_actif == "postgres_local":
+        return telecharger_tous_fichiers_postgres_local()
     if not url_sb or not key_sb:
         return None
     try:
@@ -4252,11 +4417,15 @@ def synchroniser_fichiers_cibles_cloud(filepaths, commit_prefix=None):
 
 def synchroniser_fichier_cloud(filepath, commit_message=None, forcer=False):
 
-    """Route la synchronisation du fichier selon le mode Cloud Hybride configuré (Mode 1 Supabase, Mode 2 Hybride, Mode 3 GitHub)."""
+    """Route la synchronisation du fichier selon le mode configuré (postgres_local, supabase, supabase_github, github)."""
 
     _, _, mode = obtenir_parametres_supabase()
 
-    if mode == "supabase":
+    if mode == "postgres_local":
+
+        return synchroniser_fichier_postgres_local(filepath, commit_message, forcer=forcer)
+
+    elif mode == "supabase":
 
         return synchroniser_fichier_supabase(filepath, commit_message, forcer=forcer)
 
@@ -4276,11 +4445,15 @@ def synchroniser_fichier_cloud(filepath, commit_message=None, forcer=False):
 
 def synchroniser_tous_les_fichiers_cloud(commit_prefix=None):
 
-    """Synchronise tous les fichiers de données selon le mode Cloud Hybride configuré."""
+    """Synchronise tous les fichiers de données selon le mode configuré."""
 
     _, _, mode = obtenir_parametres_supabase()
 
-    if mode == "supabase":
+    if mode == "postgres_local":
+
+        return synchroniser_tous_les_fichiers_postgres_local(commit_prefix)
+
+    elif mode == "supabase":
 
         return synchroniser_tous_les_fichiers_supabase(commit_prefix)
 
@@ -4474,9 +4647,6 @@ def restaurer_tout_depuis_supabase(forcer=False):
             ("config_email.json", CONFIG_EMAIL_FILE),
             ("joueurs.json", JOUEURS_FILE),
             ("config_saison.json", CONFIG_SAISON_FILE),
-            ("joueurs_sms.json", JOUEURS_SMS_FILE),
-            ("config_sms.json", CONFIG_SMS_FILE),
-            ("commandes_sms.json", COMMANDES_SMS_FILE),
         ]
         noms_deja_traites = {
             "historique_matchs.json",
@@ -4535,7 +4705,15 @@ def restaurer_depuis_cloud_au_reveil(forcer=False):
 
     _, _, mode = obtenir_parametres_supabase()
 
-
+    if mode == "postgres_local":
+        ok_pg, msg_pg = restaurer_tout_depuis_supabase(forcer=forcer)
+        try:
+            st.session_state["cloud_wake_sync_done"] = True
+        except Exception:
+            pass
+        if ok_pg and "deja a jour" in str(msg_pg).lower():
+            return False, msg_pg
+        return ok_pg, msg_pg
 
     # Si Mode 1 ou Mode 2 : Restauration depuis Supabase prioritaire
 
@@ -15451,14 +15629,98 @@ def raccourcir_equipe(equipe_str):
 
 
 def est_sms_admin_actif():
-    """Verifie si l'envoi automatique des SMS est active globalement dans le volet Administration."""
+    """Les SMS sont définitivement désactivés dans cette version (courriel uniquement)."""
+    return False
+
+
+def est_courriel_notification_actif():
+    """Vérifie si la configuration SMTP permet d'expédier des notifications par courriel."""
     try:
-        cfg_sms = charger_config_sms()
-        if isinstance(cfg_sms, dict):
-            return bool(cfg_sms.get("sms_actif", True))
+        cfg_em = charger_config_email()
+        return bool(
+            isinstance(cfg_em, dict)
+            and cfg_em.get("smtp_serveur")
+            and cfg_em.get("smtp_expediteur")
+            and cfg_em.get("smtp_mdp")
+        )
     except Exception:
-        pass
-    return True
+        return False
+
+
+def trouver_courriels_match_tournoi(ea, eb):
+    """Retourne les adresses courriel uniques des joueurs actifs impliqués dans un match (ea vs eb)."""
+    import unicodedata
+
+    def _norm(s):
+        if not s:
+            return ""
+        n = unicodedata.normalize("NFD", str(s))
+        n = "".join(c for c in n if unicodedata.category(c) != "Mn")
+        return re.sub(r"[^a-zA-Z0-9]", "", n).lower()
+
+    try:
+        base_j = charger_joueurs() or []
+    except Exception:
+        base_j = []
+
+    index_emails = {}
+    for j in base_j:
+        if not isinstance(j, dict) or not j.get("actif", True):
+            continue
+        nom_j = j.get("nom", "")
+        mail_j = str(j.get("courriel", "") or "").strip()
+        if nom_j and "@" in mail_j and "." in mail_j.split("@")[-1]:
+            k = _norm(nom_j)
+            if k and k not in index_emails:
+                index_emails[k] = mail_j
+
+    joueurs_noms = [
+        j.strip()
+        for j in re.split(r"\s*(?:&|/)\s*", f"{ea} & {eb}")
+        if j.strip() and j.strip() not in ("À déterminer", "Exempt (Passe-droit)")
+    ]
+    emails = []
+    vus = set()
+    for nom_p in joueurs_noms:
+        k_p = _norm(nom_p)
+        adr = index_emails.get(k_p)
+        if not adr and k_p:
+            for k_idx, val_idx in index_emails.items():
+                if k_p in k_idx or k_idx in k_p:
+                    adr = val_idx
+                    break
+        if adr and adr.lower() not in vus:
+            vus.add(adr.lower())
+            emails.append(adr)
+    return emails
+
+
+def envoyer_courriel_convocation_tournoi(sujet, message_texte, ea, eb):
+    """Expédie une convocation ou un avis d'horaire par courriel aux joueurs d'un match."""
+    if not est_courriel_notification_actif():
+        return 0, "Configuration SMTP incomplète."
+    emails = trouver_courriels_match_tournoi(ea, eb)
+    if not emails:
+        return 0, "Aucun joueur avec adresse courriel valide."
+    cfg_email = charger_config_email()
+    import html as _html_mod
+    lignes_html = "".join(
+        f"<p style='margin:6px 0;'>{_html_mod.escape(line)}</p>" if line.strip() else "<br>"
+        for line in str(message_texte or "").splitlines()
+    )
+    html_body = (
+        "<div style='font-family:Segoe UI,Arial,sans-serif;max-width:600px;margin:auto;"
+        "border:1px solid #cbd5e1;border-radius:8px;overflow:hidden;'>"
+        "<div style='background:#0b3c5d;color:#ffffff;padding:12px 16px;font-weight:700;'>"
+        "🎱 Ligue de Billard Saphir — Notification Tournoi"
+        "</div>"
+        f"<div style='padding:16px;color:#0f172a;font-size:14px;line-height:1.5;'>{lignes_html}</div>"
+        "</div>"
+    )
+    ok, msg = envoyer_courriel(", ".join(emails), sujet, str(message_texte or ""), html_body, cfg_email)
+    if ok:
+        return len(emails), f"{len(emails)} courriel(s) envoyé(s)."
+    return 0, msg
 
 
 def trouver_destinataires_match_tournoi(ea, eb, base_sms=None):
@@ -15542,68 +15804,12 @@ def formater_sms_changement_horaire_tournoi(mid, ea, eb, table, nouvelle_heure):
 
 
 def envoyer_sms_groupe_tournoi(destinataires, message_texte):
-    """Enregistre un lot de SMS pour les joueurs du tournoi et diffuse un signal Pub/Sub unique."""
-    if not est_sms_admin_actif():
-        return 0, "Service SMS desactive globalement dans l'administration."
-
-    if not destinataires:
-        return 0, "Aucun destinataire."
-
-    valides = [
-        d for d in destinataires
-        if d.get("telephone")
-        and len(str(d.get("telephone", "")).strip()) >= 7
-        and d.get("consentement", True)
-        and d.get("actif", True)
-    ]
-    if not valides:
-        return 0, "Aucun joueur autorise (consentement SMS requis / joueur actif) avec un numero valide."
-
-    commandes = charger_commandes_sms()
-    nb_ajoutes = 0
-    t_now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    ts = int(time.time())
-
-    for i, dest in enumerate(valides):
-        tel_clean = re.sub(r"[^0-9+]", "", str(dest.get("telephone", ""))).strip()
-
-        deja_present = False
-        for cmd_ex in commandes:
-            if (
-                isinstance(cmd_ex, dict)
-                and cmd_ex.get("statut") == "en_attente"
-                and cmd_ex.get("telephone") == tel_clean
-                and cmd_ex.get("message") == message_texte
-            ):
-                deja_present = True
-                break
-        if deja_present:
-            continue
-
-        nouvelle_cmd = {
-            "id": f"cmd_t_{ts}_{i}_{int(random.random()*10000)}",
-            "type": "tournoi_sms",
-            "telephone": tel_clean,
-            "message": message_texte,
-            "statut": "en_attente",
-            "date": t_now_str
-        }
-        commandes.append(nouvelle_cmd)
-        nb_ajoutes += 1
-
-    if nb_ajoutes > 0:
-        commandes = commandes[-40:]
-        sauvegarder_commandes_sms(commandes)
-        try:
-            diffuser_evenement_pubsub_sms("TEST_SMS", {"nb_tournoi": nb_ajoutes})
-        except Exception:
-            pass
-        return nb_ajoutes, f"{nb_ajoutes} SMS transmis a Sentinelle pour expedition."
-    return 0, "SMS deja en file d'attente ou aucun nouveau message a expedier."
+    """Obsolète : les notifications SMS ont été remplacées par l'envoi par courriel."""
+    return 0, "SMS désactivés (mode courriel uniquement)."
 
 
 def diffuser_convocation_match_tournoi(match_obj, tournoi):
-    """Prepare et expedie les convocations SMS pour un match de tournoi pret aux tables."""
+    """Prépare et expédie les convocations par courriel pour un match de tournoi prêt aux tables."""
     if not match_obj or not isinstance(match_obj, dict):
         return 0, "Match invalide."
     mid = match_obj.get("id", "")
@@ -15615,13 +15821,14 @@ def diffuser_convocation_match_tournoi(match_obj, tournoi):
     if ea in ["À déterminer", "Exempt (Passe-droit)", ""] or eb in ["À déterminer", "Exempt (Passe-droit)", ""]:
         return 0, "Match incomplet."
 
-    dests = trouver_destinataires_match_tournoi(ea, eb)
+    titre_t = str((tournoi or {}).get("titre") or "Tournoi Saphir").strip()
+    sujet = f"[{titre_t}] Convocation {table} ({mid}) : {ea} vs {eb}"
     msg_txt = formater_sms_convocation_tournoi(mid, ea, eb, table, heure)
-    return envoyer_sms_groupe_tournoi(dests, msg_txt)
+    return envoyer_courriel_convocation_tournoi(sujet, msg_txt, ea, eb)
 
 
 def diffuser_changement_horaire_match_tournoi(match_obj, nouvelle_table, nouvelle_heure, tournoi):
-    """Prepare et expedie les SMS d'avis de changement d'horaire pour une rencontre."""
+    """Prépare et expédie les courriels d'avis de changement d'horaire pour une rencontre."""
     if not match_obj or not isinstance(match_obj, dict):
         return 0, "Match invalide."
     mid = match_obj.get("id", "")
@@ -15632,14 +15839,19 @@ def diffuser_changement_horaire_match_tournoi(match_obj, nouvelle_table, nouvell
     if ea in ["À déterminer", "Exempt (Passe-droit)", ""] or eb in ["À déterminer", "Exempt (Passe-droit)", ""]:
         return 0, "Match incomplet."
 
-    dests = trouver_destinataires_match_tournoi(ea, eb)
+    titre_t = str((tournoi or {}).get("titre") or "Tournoi Saphir").strip()
+    sujet = f"[{titre_t}] Changement d'horaire ({mid}) : {ea} vs {eb}"
     msg_txt = formater_sms_changement_horaire_tournoi(mid, ea, eb, table, nouvelle_heure)
-    return envoyer_sms_groupe_tournoi(dests, msg_txt)
+    return envoyer_courriel_convocation_tournoi(sujet, msg_txt, ea, eb)
 
 
 
 
 def generer_script_termux_saphir():
+    """Obsolète : le service SMS Termux est désactivé dans cette version (courriel uniquement)."""
+    return "# Service SMS désactivé (mode courriel uniquement)\n"
+
+def _generer_script_termux_saphir_archive():
 
     """Genere le script Python complet saphir_sms_poller.py pre-configure avec l'URL et la cle Supabase actives."""
 
@@ -15758,24 +15970,8 @@ def sauvegarder_fichier_supabase(nom_fichier, data_obj):
 
 
 def envoyer_sms_termux(numero, message):
-
-    try:
-
-        num_clean = "".join(c for c in str(numero) if c.isdigit() or c == "+")
-
-        if not num_clean:
-
-            return False
-
-        res = subprocess.run(["termux-sms-send", "-n", num_clean, message], capture_output=True, text=True)
-
-        return res.returncode == 0
-
-    except Exception as e:
-
-        print(f"❌ Erreur envoi SMS a {numero} : {e}")
-
-        return False
+    # Obsolète : les SMS Termux sont désactivés (courriel uniquement).
+    return False
 
 
 
@@ -21950,7 +22146,7 @@ def verifier_et_diffuser_sms_tournoi_prochaine_demi_heure(tournoi, tous_les_matc
     """
     if not tournoi or not isinstance(tournoi, dict) or not tournoi.get("sms_tournoi_actif", False):
         return 0, []
-    if not est_sms_admin_actif():
+    if not est_courriel_notification_actif():
         return 0, []
 
     if tous_les_matchs is None:
@@ -22025,7 +22221,7 @@ def envoyer_sms_joueurs_en_attente_tournoi(tournoi, tous_les_matchs=None):
         return 0, []
 
     tournoi["sms_tournoi_actif"] = True
-    if not est_sms_admin_actif():
+    if not est_courriel_notification_actif():
         return 0, []
 
     if tous_les_matchs is None:
@@ -22071,10 +22267,10 @@ def envoyer_sms_joueurs_en_attente_tournoi(tournoi, tous_les_matchs=None):
             else:
                 ea_c = raccourcir_equipe(ea)
                 eb_c = raccourcir_equipe(eb)
-                horaire_part = f"Prevu vers {h_propre} ({tbl})." if h_propre else f"Sur {tbl}."
-                msg_txt = _gsm7(f"[TOURNOI SAPHIR] Match {mid} en attente\n{ea_c} vs {eb_c}\n{horaire_part} Restez prets!")
-                dests = trouver_destinataires_match_tournoi(ea, eb)
-                nb_e, _ = envoyer_sms_groupe_tournoi(dests, msg_txt)
+                horaire_part = f"Prévu vers {h_propre} ({tbl})." if h_propre else f"Sur {tbl}."
+                msg_txt = f"[TOURNOI SAPHIR] Match {mid} en attente\n{ea_c} vs {eb_c}\n{horaire_part} Restez prêts!"
+                sujet_att = f"[{tournoi.get('titre') or 'Tournoi Saphir'}] Match {mid} prévu : {ea} vs {eb}"
+                nb_e, _ = envoyer_courriel_convocation_tournoi(sujet_att, msg_txt, ea, eb)
 
             convocations[cle_m] = {
                 "date": now_dt.strftime("%H:%M"),
@@ -22092,10 +22288,10 @@ def envoyer_sms_joueurs_en_attente_tournoi(tournoi, tous_les_matchs=None):
             if cle_att in convocations:
                 continue
             p_c = raccourcir_equipe(participant)
-            horaire_part = f"prevu vers {h_propre} ({tbl})" if h_propre else f"sur {tbl}"
-            msg_txt = _gsm7(f"[TOURNOI SAPHIR] En attente ({mid})\n{p_c}, votre prochain match est {horaire_part}. Restez pret!")
-            dests = trouver_destinataires_match_tournoi(participant, "")
-            nb_e, _ = envoyer_sms_groupe_tournoi(dests, msg_txt)
+            horaire_part = f"prévu vers {h_propre} ({tbl})" if h_propre else f"sur {tbl}"
+            msg_txt = f"[TOURNOI SAPHIR] En attente ({mid})\n{p_c}, votre prochain match est {horaire_part}. Restez prêt!"
+            sujet_att = f"[{tournoi.get('titre') or 'Tournoi Saphir'}] En attente ({mid}) : {participant}"
+            nb_e, _ = envoyer_courriel_convocation_tournoi(sujet_att, msg_txt, participant, "")
             convocations[cle_att] = {
                 "date": now_dt.strftime("%H:%M"),
                 "nb": nb_e,
@@ -22206,7 +22402,7 @@ def envoyer_convocations_changement_heure_match(tournoi, match_obj, nouvelle_heu
     """
     if not tournoi or not isinstance(tournoi, dict) or not match_obj or not isinstance(match_obj, dict):
         return 0, []
-    if not est_sms_admin_actif():
+    if not est_courriel_notification_actif():
         return 0, []
 
     convocations = tournoi.setdefault("convocations_sms_envoyees", {})
@@ -34180,10 +34376,10 @@ def afficher_section_tournoi(mode="simple"):
                         col_sms_1, col_sms_2 = st.columns([1.15, 1.15])
                         with col_sms_1:
                             sms_auto_val = st.toggle(
-                                "🔔 Convocations SMS auto (1/2 h)",
+                                "🔔 Convocations courriel auto (1/2 h)",
                                 value=bool(tournoi.get("sms_tournoi_actif", False)),
                                 key=f"tgl_sms_auto_{mode}_{t_uid_sms}",
-                                help="Désactivé au lancement du tournoi. Lorsque vous activez l'option, les convocations SMS sont immédiatement expédiées aux joueurs cédulés, puis 30 minutes avant chaque partie."
+                                help="Désactivé au lancement du tournoi. Lorsque vous activez l'option, les convocations par courriel sont immédiatement expédiées aux joueurs cédulés, puis 30 minutes avant chaque partie."
                             )
                             if sms_auto_val != tournoi.get("sms_tournoi_actif", False):
                                 tournoi["sms_tournoi_actif"] = sms_auto_val
@@ -34192,42 +34388,42 @@ def afficher_section_tournoi(mode="simple"):
                                         tournoi, tous_les_matchs_t, nb_tables=nb_tables_aff, forcer_prochains_tables=True
                                     )
                                     ok_mail_act, _ = envoyer_courriel_horaire_joueurs_actifs(tournoi, mode=mode)
-                                    mail_note = " + courriel joueurs actifs envoyé" if ok_mail_act else ""
+                                    mail_note = " + horaire joueurs actifs envoyé" if ok_mail_act else ""
                                     if nb_act > 0:
-                                        st.session_state[f"msg_act_sms_{mode}"] = f"🔔 SMS activés{mail_note} : {nb_act} convocation(s) expédiée(s) ({', '.join(list_act)}) !"
+                                        st.session_state[f"msg_act_sms_{mode}"] = f"📧 Convocations courriel activées{mail_note} : {nb_act} courriel(s) expédié(s) ({', '.join(list_act)}) !"
                                     else:
-                                        st.session_state[f"msg_act_sms_{mode}"] = f"🔔 SMS activés{mail_note} : convocations programmées 30 minutes avant chaque match."
+                                        st.session_state[f"msg_act_sms_{mode}"] = f"📧 Convocations courriel activées{mail_note} : envoi programmé 30 minutes avant chaque match."
                                 else:
-                                    st.session_state[f"msg_act_sms_{mode}"] = "🔕 Envoi de SMS désactivé pour ce tournoi."
+                                    st.session_state[f"msg_act_sms_{mode}"] = "🔕 Convocations courriel automatiques désactivées pour ce tournoi."
                                 sauvegarder_tournois_data(tournois_data)
                                 st.rerun()
 
                         with col_sms_2:
                             if st.button(
-                                "📲 Activer & envoyer SMS aux joueurs en attente",
+                                "📧 Activer & aviser par courriel les joueurs en attente",
                                 key=f"btn_sms_attente_{mode}_{t_uid_sms}",
                                 type="secondary",
                                 use_container_width=True,
-                                help="Active l'envoi SMS du tournoi et expédie immédiatement un SMS à tous les joueurs en attente de leur prochain match."
+                                help="Active les convocations par courriel et expédie immédiatement un courriel à tous les joueurs en attente de leur prochain match."
                             ):
                                 nb_att, list_att = envoyer_sms_joueurs_en_attente_tournoi(tournoi, tous_les_matchs_t)
                                 ok_mail_att, _ = envoyer_courriel_horaire_joueurs_actifs(tournoi, mode=mode)
-                                mail_note = " + courriel joueurs actifs envoyé" if ok_mail_att else ""
+                                mail_note = " + horaire joueurs actifs envoyé" if ok_mail_att else ""
                                 sauvegarder_tournois_data(tournois_data)
                                 if nb_att > 0:
-                                    st.session_state[f"msg_act_sms_{mode}"] = f"📲 SMS activés{mail_note} : {nb_att} SMS expédié(s) aux joueurs en attente ({', '.join(list_att[:4])}{'...' if len(list_att) > 4 else ''}) !"
+                                    st.session_state[f"msg_act_sms_{mode}"] = f"📧 Courriels activés{mail_note} : {nb_att} courriel(s) expédié(s) aux joueurs en attente ({', '.join(list_att[:4])}{'...' if len(list_att) > 4 else ''}) !"
                                 else:
-                                    st.session_state[f"msg_act_sms_{mode}"] = f"📲 SMS activés{mail_note} : tous les joueurs en attente ont déjà été avisés ou aucun nouveau joueur en attente."
+                                    st.session_state[f"msg_act_sms_{mode}"] = f"📧 Courriels activés{mail_note} : tous les joueurs en attente ont déjà été avisés ou aucune adresse courriel disponible."
                                 st.rerun()
 
                     if f"msg_act_sms_{mode}" in st.session_state:
-                        st.toast(st.session_state.pop(f"msg_act_sms_{mode}"), icon="📲")
+                        st.toast(st.session_state.pop(f"msg_act_sms_{mode}"), icon="📧")
 
                     if prochains_jouables:
 
                         st.markdown("**🎱 En direct / Matchs prévus dans la prochaine demi-heure :**")
 
-                        # Automatisation continue des convocations SMS : envoi pour les joueurs prévus dans la prochaine demi-heure
+                        # Automatisation continue des convocations courriel : envoi pour les joueurs prévus dans la prochaine demi-heure
                         convocations = tournoi.setdefault("convocations_sms_envoyees", {})
                         if tournoi.get("sms_tournoi_actif", False):
                             nb_nouv_sms, liste_convoques = verifier_et_diffuser_sms_tournoi_prochaine_demi_heure(
@@ -34236,7 +34432,7 @@ def afficher_section_tournoi(mode="simple"):
                             if nb_nouv_sms > 0:
                                 sauvegarder_tournois_data(tournois_data)
                                 for c_txt in liste_convoques:
-                                    st.toast(f"🔔 SMS de convocation envoyé aux joueurs de la {c_txt} (prévu dans la prochaine demi-heure) !", icon="📲")
+                                    st.toast(f"📧 Courriel de convocation envoyé aux joueurs de la {c_txt} (prévu dans la prochaine demi-heure) !", icon="📧")
 
                         # Sélection des cartes : matchs prévus dans la demi-heure en priorité, sinon les prochains jouables
                         matchs_demi_h = [
@@ -34265,11 +34461,11 @@ def afficher_section_tournoi(mode="simple"):
                             cle_m = f"{mid_p}_{ea_p}_{eb_p}_{tbl_p}"
                             if cle_m in convocations:
                                 info_c = convocations[cle_m]
-                                sms_badge = f" &nbsp;•&nbsp; <span style='background:#e8f5e9; color:#2e7d32; padding:1px 6px; border-radius:3px; font-weight:600; font-size:11px;'>📱 Convoqué ({info_c.get('date')})</span>"
+                                sms_badge = f" &nbsp;•&nbsp; <span style='background:#e8f5e9; color:#2e7d32; padding:1px 6px; border-radius:3px; font-weight:600; font-size:11px;'>📧 Convoqué ({info_c.get('date')})</span>"
                             else:
                                 diff_p = calculer_minutes_avant_match(hr_p)
                                 if diff_p is not None and diff_p > 30:
-                                    sms_badge = f" &nbsp;•&nbsp; <span style='background:#f5f5f5; color:#616161; padding:1px 6px; border-radius:3px; font-size:11px;'>⏳ SMS à H-30m ({diff_p}m)</span>"
+                                    sms_badge = f" &nbsp;•&nbsp; <span style='background:#f5f5f5; color:#616161; padding:1px 6px; border-radius:3px; font-size:11px;'>⏳ Courriel à H-30m ({diff_p}m)</span>"
                                 elif diff_p is not None and -60 <= diff_p <= 30:
                                     sms_badge = f" &nbsp;•&nbsp; <span style='background:#fff3e0; color:#e65100; padding:1px 6px; border-radius:3px; font-size:11px;'>⚡ En cours de convocation</span>"
                                 else:
@@ -44952,6 +45148,8 @@ def _afficher_admin_securite():
 
     modes_options = [
 
+        "🐘 Mode 0 : PostgreSQL local Ubuntu (Autonome, sans Cloud externe)",
+
         "🟢 Mode 1 : Supabase PostgreSQL prioritaire (Recommandé - Anti-rechargement)",
 
         "🔵 Mode 2 : Hybride (Supabase PostgreSQL + Backup GitHub)",
@@ -44962,33 +45160,41 @@ def _afficher_admin_securite():
 
     mode_index = 0
 
-    if mode_sb_actuel == "supabase_github":
+    if mode_sb_actuel == "supabase":
 
         mode_index = 1
 
-    elif mode_sb_actuel == "github":
+    elif mode_sb_actuel == "supabase_github":
 
         mode_index = 2
+
+    elif mode_sb_actuel == "github":
+
+        mode_index = 3
 
 
 
     choix_mode_str = st.radio(
 
-        "**Mode de persistance Cloud :**",
+        "**Mode de persistance des données :**",
 
         options=modes_options,
 
         index=mode_index,
 
-        help="En Mode 1, les données sont envoyées instantanément à Supabase sans créer de commits GitHub, évitant ainsi le rechargement intempestif de Streamlit Cloud."
+        help="Le Mode 0 utilise uniquement le PostgreSQL local de la VM Ubuntu sans aucun appel externe vers Supabase ou GitHub."
 
     )
 
 
 
-    nouveau_mode = "supabase"
+    nouveau_mode = "postgres_local"
 
-    if "Mode 2" in choix_mode_str:
+    if "Mode 1" in choix_mode_str:
+
+        nouveau_mode = "supabase"
+
+    elif "Mode 2" in choix_mode_str:
 
         nouveau_mode = "supabase_github"
 
@@ -44998,7 +45204,11 @@ def _afficher_admin_securite():
 
 
 
-    if nouveau_mode == "supabase":
+    if nouveau_mode == "postgres_local":
+
+        st.info("💡 **Mode 0 actif :** Toutes les données sont stockées localement dans PostgreSQL sur la VM Ubuntu (100 % autonome).")
+
+    elif nouveau_mode == "supabase":
 
         st.info("💡 **Mode 1 actif :** Les scores et historiques sont sauvegardés instantanément sur votre base Supabase PostgreSQL. Aucune coupure de session Streamlit Cloud.")
 
@@ -45009,6 +45219,26 @@ def _afficher_admin_securite():
     else:
 
         st.info("💡 **Mode 3 actif :** Les données sont poussées directement sur GitHub via des commits Git.")
+
+
+
+    with st.expander("🐘 Configuration PostgreSQL local (VM Ubuntu)", expanded=(nouveau_mode == "postgres_local")):
+        pg_info = obtenir_parametres_postgres_local()
+        col_pg1, col_pg2 = st.columns([2, 1])
+        with col_pg1:
+            st.caption(
+                f"Hôte : `{pg_info.get('host')}:{pg_info.get('port')}` | Base : `{pg_info.get('dbname')}` | Utilisateur : `{pg_info.get('user')}` "
+                f"(Source : `{pg_info.get('source')}`)"
+            )
+            st.caption("Configurez les identifiants dans `.streamlit/secrets.toml` (`[postgres]`) ou via `DATABASE_URL` / `PG*`.")
+        with col_pg2:
+            if st.button("🧪 Tester PostgreSQL local", use_container_width=True, key="btn_test_pg_local"):
+                with st.spinner("Test de connexion PostgreSQL local..."):
+                    ok_pg_t, msg_pg_t = tester_connexion_postgres_local()
+                if ok_pg_t:
+                    st.success(f"✅ {msg_pg_t}")
+                else:
+                    st.error(f"❌ {msg_pg_t}")
 
 
 
@@ -45219,11 +45449,10 @@ def _afficher_admin_securite():
 
 def _afficher_admin_avance():
     """Regroupe les onglets avancés d'administration à partir de 🗓️ Saison."""
-    tab_saison, tab_export, tab_api_saphir, tab_sms, tab_smtp, tab_secu = st.tabs([
+    tab_saison, tab_export, tab_api_saphir, tab_smtp, tab_secu = st.tabs([
         "🗓️ Saison",
         "💾 Sauvegardes",
         "🌐 Test POST Saphir",
-        "📲 Sentinelle SMS",
         "📧 SMTP",
         "🔑 Sécurité",
     ])
@@ -45237,9 +45466,6 @@ def _afficher_admin_avance():
     with tab_api_saphir:
         afficher_module_test_post_saphir(key_prefix="admin_tab")
 
-    with tab_sms:
-        afficher_onglet_sentinelle_sms()
-
     with tab_smtp:
         _afficher_admin_smtp()
 
@@ -45252,11 +45478,11 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
         st.markdown("### ⚙️ Espace Administration de la Ligue")
 
-        st.caption("Gérez les joueurs et contraintes, la composition des équipes de la saison, les matchs passés et rectifications, ou ouvrez **🔧 Avancé** pour la saison, les sauvegardes, l'API, les SMS, le SMTP et la sécurité.")
+        st.caption("Gérez les joueurs et contraintes, la composition des équipes de la saison, les matchs passés et rectifications, ou ouvrez **🔧 Avancé** pour la saison, les sauvegardes, l'API, le SMTP et la sécurité.")
 
         if True:
 
-            st.info("📌 **Sections d'administration :** 👥 Joueurs & Contraintes | 🛡️ Équipes de la saison | 📝 Match passé | ✏️ Rectifications | 🔧 Avancé *(🗓️ Saison, 💾 Sauvegardes, 🌐 Test POST Saphir, 📲 Sentinelle SMS, 📧 SMTP, 🔑 Sécurité)*")
+            st.info("📌 **Sections d'administration :** 👥 Joueurs & Contraintes | 🛡️ Équipes de la saison | 📝 Match passé | ✏️ Rectifications | 🔧 Avancé *(🗓️ Saison, 💾 Sauvegardes, 🌐 Test POST Saphir, 📧 SMTP, 🔑 Sécurité)*")
 
             afficher_etat_secrets_admin()
 
