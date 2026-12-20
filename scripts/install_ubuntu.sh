@@ -34,11 +34,13 @@ sudo apt-get install -y \
     postgresql \
     postgresql-contrib \
     libpq-dev \
+    cron \
     ufw
 
-# 2. Fuseau horaire & NTP
+# 2. Fuseau horaire, NTP & cron
 sudo timedatectl set-timezone "$TIMEZONE" || true
 sudo timedatectl set-ntp true || true
+sudo systemctl enable --now cron || true
 
 # 3. Démarrer PostgreSQL et créer l'utilisateur / base
 sudo systemctl enable --now postgresql
@@ -53,7 +55,7 @@ if [[ -z "$DB_PASSWORD" ]]; then
 fi
 
 DB_PASS_ESCAPED="${DB_PASSWORD//\'/\'\'}"
-sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
+(cd /tmp && sudo -u postgres psql -v ON_ERROR_STOP=1 <<SQL
 DO \$\$
 BEGIN
     IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '${DB_USER}') THEN
@@ -64,13 +66,14 @@ BEGIN
 END
 \$\$;
 SQL
+)
 
-if ! sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'" | grep -q 1; then
-    sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${DB_NAME}\" OWNER \"${DB_USER}\";"
+if ! (cd /tmp && sudo -u postgres psql -tAc "SELECT 1 FROM pg_database WHERE datname='${DB_NAME}'") | grep -q 1; then
+    (cd /tmp && sudo -u postgres psql -v ON_ERROR_STOP=1 -c "CREATE DATABASE \"${DB_NAME}\" OWNER \"${DB_USER}\";")
 fi
 
-sudo -u postgres psql -v ON_ERROR_STOP=1 -d "$DB_NAME" -f "$PROJECT_DIR/schema_postgres.sql"
-sudo -u postgres psql -v ON_ERROR_STOP=1 -d "$DB_NAME" -c "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO \"${DB_USER}\";"
+# Appliquer le schéma en tant que DB_USER (évite tout problème de droits 0750 sur $HOME et valide la connexion TCP)
+PGPASSWORD="$DB_PASSWORD" psql -h localhost -U "$DB_USER" -d "$DB_NAME" -v ON_ERROR_STOP=1 -f "$PROJECT_DIR/schema_postgres.sql"
 
 # 4. Environnement virtuel Python & dépendances
 if [[ ! -d "$PROJECT_DIR/.venv" ]]; then
@@ -85,14 +88,17 @@ mkdir -p "$PROJECT_DIR/.streamlit"
 if [[ ! -f "$SECRETS_FILE" ]]; then
     cp "$PROJECT_DIR/.streamlit/secrets.toml.example" "$SECRETS_FILE"
     chmod 600 "$SECRETS_FILE"
-    python3 - "$SECRETS_FILE" "$DB_NAME" "$DB_USER" "$DB_PASSWORD" <<'PY'
+    VM_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+    PUBLIC_URL="http://${VM_IP:-<IP-DE-LA-VM>}:${PORT}"
+    python3 - "$SECRETS_FILE" "$DB_NAME" "$DB_USER" "$DB_PASSWORD" "$PUBLIC_URL" <<'PY'
 import sys
-path, dbname, user, password = sys.argv[1:5]
+path, dbname, user, password, public_url = sys.argv[1:6]
 with open(path, "r", encoding="utf-8") as f:
     txt = f.read()
 txt = txt.replace('dbname = "saphir"', f'dbname = "{dbname}"')
 txt = txt.replace('user = "saphir_user"', f'user = "{user}"')
 txt = txt.replace('password = "CHANGEZ_MOI_MOT_DE_PASSE"', f'password = "{password}"')
+txt = txt.replace('public_url = "http://<IP-DE-LA-VM>:8501"', f'public_url = "{public_url}"')
 with open(path, "w", encoding="utf-8") as f:
     f.write(txt)
 PY
