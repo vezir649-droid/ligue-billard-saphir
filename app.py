@@ -41164,6 +41164,12 @@ def _afficher_admin_sauvegardes():
 
                                         json.dump(fusion, f_w, ensure_ascii=False, indent=4)
 
+                                    if obtenir_mode_stockage() != "github":
+                                        try:
+                                            synchroniser_fichier_postgres_local(HISTORIQUE_FILE, "Restauration historique_matchs.json (fusion locale + PostgreSQL)", forcer=True)
+                                        except Exception:
+                                            pass
+
                                     try:
 
                                         _FILE_MEM_CACHE.pop("historique_matchs", None)
@@ -41251,6 +41257,12 @@ def _afficher_admin_sauvegardes():
                                     with open(HISTORIQUE_FILE, "w", encoding="utf-8") as f_w:
 
                                         json.dump(fusion, f_w, ensure_ascii=False, indent=4)
+
+                                    if obtenir_mode_stockage() != "github":
+                                        try:
+                                            synchroniser_fichier_postgres_local(HISTORIQUE_FILE, "Restauration historique_matchs.json depuis GitHub", forcer=True)
+                                        except Exception:
+                                            pass
 
                                     try:
 
@@ -41566,6 +41578,13 @@ def _afficher_admin_sauvegardes():
                                     except Exception:
 
                                         pass
+
+                                    if obtenir_mode_stockage() != "github":
+                                        try:
+                                            synchroniser_fichier_postgres_local(HISTORIQUE_TOURNOIS_FILE, "Restauration historique_tournois.json depuis GitHub", forcer=True)
+                                            synchroniser_fichier_postgres_local(TOURNOIS_FILE, "Restauration tournois_data.json depuis GitHub", forcer=True)
+                                        except Exception:
+                                            pass
 
                                     try:
 
@@ -42242,6 +42261,11 @@ def _afficher_admin_securite():
         if st.button("🐙 Tout restaurer de GitHub", use_container_width=True, key="btn_pull_all_github", help="Télécharge et restaure l'ensemble des fichiers de données depuis la branche de sauvegarde GitHub (repli main)"):
             with st.spinner("Restauration complète depuis GitHub en cours..."):
                 maj_ok, msg_pull = restaurer_depuis_github_au_reveil(forcer=True)
+                if maj_ok and obtenir_mode_stockage() != "github":
+                    try:
+                        synchroniser_tous_les_fichiers_postgres_local("Restauration complète depuis GitHub")
+                    except Exception:
+                        pass
             if maj_ok:
                 st.success(f"✅ Données restaurées depuis GitHub : {msg_pull}")
                 time.sleep(0.8)
