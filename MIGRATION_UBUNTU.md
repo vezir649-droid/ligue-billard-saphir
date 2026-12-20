@@ -92,6 +92,42 @@ sudo systemctl restart saphir-app.service
 
 ---
 
+## 3 bis. Accès externe HTTPS via Cloudflare Tunnel (`cloudflared`)
+
+Cloudflare Tunnel permet d'exposer la VM en **HTTPS sécurisé** depuis Internet **sans ouvrir de port sur votre routeur** (compatible avec Streamlit et les WebSockets).
+
+### A. Créer le tunnel dans Cloudflare Zero Trust
+1. Connectez-vous sur `https://one.dash.cloudflare.com/`.
+2. Allez dans **Networks → Tunnels → Create a tunnel → Cloudflared**.
+3. Donnez un nom au tunnel (ex. `billard-saphir-vm`) et copiez le **jeton** affiché.
+4. Dans l'onglet **Public Hostname**, ajoutez une route :
+   - Subdomain / Domain : ex. `billard.votredomaine.com`
+   - Service Type : `HTTP`
+   - URL : `127.0.0.1:8501`
+
+### B. Installer et activer sur la VM Ubuntu
+```bash
+cd ~/LigueBillardSaphir
+./scripts/install_cloudflare_tunnel.sh \
+    --token "COLLER_VOTRE_JETON_ICI" \
+    --public-url "https://billard.votredomaine.com"
+```
+Ce script installe `cloudflared` via le dépôt officiel Cloudflare, active le service `systemd` `cloudflared` au démarrage, met à jour automatiquement `[app].public_url` dans `.streamlit/secrets.toml` (pour les liens dans les courriels) et redémarre `saphir-app.service`.
+
+### C. Mode test rapide sans nom de domaine
+Pour obtenir immédiatement une URL HTTPS temporaire (`https://*.trycloudflare.com`) :
+```bash
+./scripts/install_cloudflare_tunnel.sh --quick
+```
+
+### Vérification
+```bash
+sudo systemctl status cloudflared --no-pager
+journalctl -u cloudflared -n 30 --no-pager
+```
+
+---
+
 ## 4. Stratégie de déploiement & rollback
 
 Pour publier une nouvelle version depuis GitHub vers la VM :
