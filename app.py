@@ -1189,8 +1189,6 @@ def obtenir_diagnostic_secrets_streamlit():
 
         "elements": {
 
-            "mot_de_passe_marqueur": {"configure": False, "est_defaut": True, "source": "défaut (saphir2026)"},
-
             "mot_de_passe_admin": {"configure": False, "est_defaut": True, "source": "défaut"},
 
             "saphir_api_key": {"configure": False, "est_defaut": True, "source": "défaut"},
@@ -1272,16 +1270,6 @@ def obtenir_diagnostic_secrets_streamlit():
 
 
     try:
-
-        diag["elements"]["mot_de_passe_marqueur"] = {
-
-            "configure": bool(cfg_adm.get("mot_de_passe")),
-
-            "est_defaut": cfg_adm.get("mot_de_passe") in (None, "", "saphir2026"),
-
-            "source": sources_adm.get("mot_de_passe", "défaut (saphir2026)")
-
-        }
 
         diag["elements"]["mot_de_passe_admin"] = {
 
@@ -1742,16 +1730,6 @@ def charger_config_admin():
 
 
 
-def charger_mot_de_passe_admin():
-
-    """Charge le mot de passe Marqueur / Éditeur (défaut: saphir2026)."""
-
-    data = charger_config_admin()
-
-    return str(data.get("mot_de_passe", "saphir2026")).strip() or "saphir2026"
-
-
-
 def charger_mot_de_passe_super_admin():
 
     """Charge le mot de passe Administrateur ayant seul accès au volet Administration (défaut: admin2026)."""
@@ -1759,30 +1737,6 @@ def charger_mot_de_passe_super_admin():
     data = charger_config_admin()
 
     return str(data.get("mot_de_passe_admin", "admin2026")).strip() or "admin2026"
-
-
-
-def verifier_mot_de_passe_admin(saisie):
-
-    """Vérifie si le mot de passe Marqueur saisi est valide (tolérance aux espaces et casse)."""
-
-    if not saisie or not isinstance(saisie, str):
-
-        return False
-
-    s_clean = saisie.strip()
-
-    if s_clean.lower() == "saphir2026":
-
-        return True
-
-    mdp_actuel = charger_mot_de_passe_admin()
-
-    if s_clean == mdp_actuel or s_clean.lower() == mdp_actuel.lower():
-
-        return True
-
-    return False
 
 
 
@@ -1807,30 +1761,6 @@ def verifier_mot_de_passe_super_admin(saisie):
         return True
 
     return False
-
-
-
-def sauvegarder_mot_de_passe_admin(nouveau_mdp):
-
-    """Enregistre le nouveau mot de passe Marqueur / Éditeur."""
-
-    try:
-
-        data = charger_config_admin()
-
-        data["mot_de_passe"] = nouveau_mdp.strip()
-
-        _ecrire_json_atomique_rapide(ADMIN_CONFIG_FILE, data, indent=4, creer_bak=True)
-
-        _invalider_caches_config()
-
-        synchroniser_tous_les_fichiers_github(commit_prefix="Mise a jour mot de passe marqueur")
-
-        return True
-
-    except Exception:
-
-        return False
 
 
 
@@ -16673,7 +16603,7 @@ def prendre_la_main_avec_rechargement(session_id):
 
     Prend la main pour marquer un tournoi, charge fraîchement la dernière sauvegarde du tournoi
 
-    depuis le disque et vérifie que la sauvegarde faite par le marqueur précédent est récupérée.
+    depuis le disque et vérifie que la sauvegarde faite par l'administrateur précédent est récupérée.
 
     """
 
@@ -16723,7 +16653,7 @@ def prendre_la_main_avec_rechargement(session_id):
 
             st.session_state["msg_prise_main"] = (
 
-                f"✅ Prise de main réussie ! La sauvegarde effectuée par le marqueur qui a cédé la main "
+                f"✅ Prise de main réussie ! La sauvegarde effectuée par l'administrateur qui a cédé la main "
 
                 f"({date_sauv_t}) a été chargée avec succès depuis le disque."
 
@@ -28039,7 +27969,7 @@ div[data-testid="stSidebar"] { display: none !important; }
 
                 f"Aucun tournoi n'est actuellement lancé dans cette catégorie. "
 
-                f"Dès que le marqueur officiel lancera la compétition, l'arborescence et les résultats en direct apparaîtront automatiquement ici (actualisation automatique toutes les 20 secondes)."
+                f"Dès que l'administrateur lancera la compétition, l'arborescence et les résultats en direct apparaîtront automatiquement ici (actualisation automatique toutes les 20 secondes)."
 
             )
 
@@ -28329,11 +28259,11 @@ def afficher_bandeau_verrou_tournoi():
 
         col_lk1, col_lk2 = st.columns([3.2, 1.2] if not tournoi_actif else [1, 0.01])
 
-        texte_spec = "👁️ **Mode spectateur (Lecture seule) :** Consultation en direct du tournoi actif." if tournoi_actif else "👁️ **Mode spectateur (Lecture seule) :** Consultation des tournois. La saisie des scores est réservée au marqueur."
+        texte_spec = "👁️ **Mode spectateur (Lecture seule) :** Consultation en direct du tournoi actif." if tournoi_actif else "👁️ **Mode spectateur (Lecture seule) :** Consultation des tournois. La saisie des scores est réservée à l'administrateur."
 
         col_lk1.info(texte_spec)
 
-        col_lk1.caption("🔄 *Veille automatique active : dès que le marqueur met à jour le tournoi, les résultats sont actualisés systématiquement.*")
+        col_lk1.caption("🔄 *Veille automatique active : dès que l'administrateur met à jour le tournoi, les résultats sont actualisés systématiquement.*")
 
         if not tournoi_actif:
 
@@ -28353,9 +28283,9 @@ def afficher_bandeau_verrou_tournoi():
 
             secs = temps_restant % 60
 
-            col_lk1.warning(f"🔒 **Mode consultation (Lecture seule) :** Un autre marqueur a actuellement la main sur la saisie. Vos modifications sont verrouillées.{mention_sauv} *(Inactivité restante : {mins}m {secs:02d}s)*")
+            col_lk1.warning(f"🔒 **Mode consultation (Lecture seule) :** Un autre administrateur a actuellement la main sur la saisie. Vos modifications sont verrouillées.{mention_sauv} *(Inactivité restante : {mins}m {secs:02d}s)*")
 
-            col_lk1.caption("🔄 *Veille automatique active : dès que le marqueur met à jour le tournoi, les résultats sont actualisés systématiquement.*")
+            col_lk1.caption("🔄 *Veille automatique active : dès que l'administrateur met à jour le tournoi, les résultats sont actualisés systématiquement.*")
 
         else:
 
@@ -28405,7 +28335,7 @@ def afficher_bandeau_verrou_tournoi():
 
                     time.sleep(0.2)
 
-                    actualiser_resultats_tournoi("🔔 Le marqueur a mis à jour le tournoi ! Actualisation systématique des résultats effectuée.")
+                    actualiser_resultats_tournoi("🔔 L'administrateur a mis à jour le tournoi ! Actualisation systématique des résultats effectuée.")
 
 
 
@@ -29645,7 +29575,7 @@ def afficher_onglet_nouveau_tournoi():
 
         with st.container(border=True):
 
-            st.warning("🔒 **La création et la configuration des tournois officiels sont réservées au marqueur officiel avec la main active.**")
+            st.warning("🔒 **La création et la configuration des tournois officiels sont réservées à l'administrateur avec la main active.**")
 
             col_lck1, col_lck2 = st.columns([2, 1])
 
@@ -29667,7 +29597,7 @@ def afficher_onglet_nouveau_tournoi():
 
                 else:
 
-                    if st.button("🔑 Connexion éditeur / Marqueur", key="btn_login_ed_new_t", type="primary", use_container_width=True):
+                    if st.button("🛡️ Connexion Administrateur", key="btn_login_ed_new_t", type="primary", use_container_width=True):
 
                         st.session_state["est_spectateur"] = False
 
@@ -29741,7 +29671,7 @@ def afficher_onglet_nouveau_tournoi():
 
 
 def _sauvegarder_tournoi_sur_demande(tournoi, mode="simple", key_prefix=""):
-    """Sauvegarde immédiatement l'état du tournoi sur disque et dans le cloud sur demande du marqueur."""
+    """Sauvegarde immédiatement l'état du tournoi sur disque, PostgreSQL local et GitHub sur demande de l'administrateur."""
     if not tournoi.get("statut") and not tournoi.get("vainqueur_final"):
         tournoi["statut"] = "en_cours"
     td_fresh = charger_tournois_data()
@@ -30134,7 +30064,7 @@ div[data-testid="stSelectbox"] div[data-baseweb="select"] * {
 
                         else:
 
-                            st.caption("⏳ *Rencontre en attente de score (saisie réservée au marqueur)*")
+                            st.caption("⏳ *Rencontre en attente de score (saisie réservée à l'administrateur)*")
                     else:
                         if est_editeur:
                             with st.popover("✏️ Reprendre / Corriger", use_container_width=True, help="Corriger le score ou reprendre la validation de ce match"):
@@ -30766,7 +30696,7 @@ div[data-testid="stSelectbox"] div[data-baseweb="select"] * {
 
                         else:
 
-                            st.caption("⏳ *Rencontre en attente de score (saisie réservée au marqueur)*")
+                            st.caption("⏳ *Rencontre en attente de score (saisie réservée à l'administrateur)*")
                     else:
                         if est_editeur:
                             with st.popover("✏️ Reprendre / Corriger", use_container_width=True, help="Corriger le score ou reprendre la validation de ce match"):
@@ -30883,7 +30813,7 @@ def afficher_section_tournoi(mode="simple"):
 
 
 
-    # Actualisation systématique si mise à jour du marqueur détectée
+    # Actualisation systématique si mise à jour de l'administrateur détectée
 
     if not (st.session_state.get("est_spectateur", False) or not st.session_state.get("authentifie", False)):
 
@@ -30911,7 +30841,7 @@ def afficher_section_tournoi(mode="simple"):
 
                 st.session_state[cle_t] = mtime_t
 
-                actualiser_resultats_tournoi("🔔 Le marqueur a mis à jour le tournoi ! Actualisation systématique des résultats.")
+                actualiser_resultats_tournoi("🔔 L'administrateur a mis à jour le tournoi ! Actualisation systématique des résultats.")
 
         except Exception:
 
@@ -30959,11 +30889,11 @@ def afficher_section_tournoi(mode="simple"):
 
                 st.info(
 
-                    "🔒 **La création et la configuration des tournois sont réservées au marqueur officiel.**\n\n"
+                    "🔒 **La création et la configuration des tournois sont réservées à l'administrateur.**\n\n"
 
                     "Aucun tournoi n'est actuellement en cours. "
 
-                    "Dès que le marqueur officiel lancera la compétition, "
+                    "Dès que l'administrateur lancera la compétition, "
 
                     "vous pourrez consulter ici en direct l'arborescence des rencontres, les résultats des matchs et le classement."
 
@@ -30987,7 +30917,7 @@ def afficher_section_tournoi(mode="simple"):
 
                         st.rerun()
 
-                if st.button("🔄 Vérifier si un tournoi a été lancé", key=f"btn_check_launch_{mode}", use_container_width=True, help="Vérifie si le marqueur a débuté un nouveau tournoi"):
+                if st.button("🔄 Vérifier si un tournoi a été lancé", key=f"btn_check_launch_{mode}", use_container_width=True, help="Vérifie si l'administrateur a débuté un nouveau tournoi"):
 
                     st.rerun()
 
@@ -32138,7 +32068,7 @@ def afficher_section_historique_tournois():
 
         elif tournoi_choisi.get("statut") == "annule":
 
-            st.info("ℹ️ Ce tournoi a été annulé par le marqueur officiel.")
+            st.info("ℹ️ Ce tournoi a été annulé par l'administrateur.")
 
 
 
@@ -35014,59 +34944,9 @@ if not est_connecte and not est_spectateur:
 
         with st.container(border=True):
 
-            st.markdown("### 🔒 Accès Marqueur / Éditeur")
-
-            st.caption("Permet la saisie des manches, la validation officielle des matchs et la gestion des tournois.")
-
-            with st.form("form_login_marqueur", clear_on_submit=True):
-
-                mdp_saisi = st.text_input("Mot de passe Marqueur", type="password", key="login_pass_input", placeholder="Entrez le mot de passe marqueur...")
-
-                bouton_login = st.form_submit_button("🔓 Se connecter comme Marqueur", type="primary", use_container_width=True)
-
-                if bouton_login:
-
-                    if verifier_mot_de_passe_admin(mdp_saisi):
-
-                        st.session_state["authentifie"] = True
-
-                        st.session_state["est_admin"] = False
-
-                        st.session_state["est_spectateur"] = False
-
-                        st.session_state["mode_consultation"] = False
-
-                        st.rerun()
-
-                    else:
-
-                        st.error("❌ Mot de passe marqueur incorrect.")
-
-            try:
-
-                diag_l = obtenir_diagnostic_secrets_streamlit()
-
-                m_mq = diag_l.get("elements", {}).get("mot_de_passe_marqueur", {})
-
-                if not m_mq.get("est_defaut", True):
-
-                    st.caption(f"💡 *Mot de passe Marqueur configuré depuis `{m_mq.get('source', '')}`*")
-
-            except Exception:
-
-                pass
-
-
-
-        st.markdown("<div style='text-align:center; font-weight:bold; margin: 16px 0;'>OU</div>", unsafe_allow_html=True)
-
-
-
-        with st.container(border=True):
-
             st.markdown("### 🛡️ Accès Administrateur")
 
-            st.caption("Donne accès à la saisie ainsi qu'en exclusivité au volet **⚙️ Administration** (gestion des équipes, saisons, rectifications, sauvegardes JSON, SMTP et sécurité).")
+            st.caption("Donne accès à la saisie des matchs, à la gestion des tournois et au volet **⚙️ Administration** (équipes, saisons, rectifications, sauvegardes JSON, SMTP et sécurité).")
 
             with st.form("form_login_administrateur", clear_on_submit=True):
 
@@ -36677,7 +36557,7 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
         st.button("🔍 Extraire les données du site", key="btn_sb_extract_saphir", on_click=cb_consulter_saphir, use_container_width=True)
 
-    role_badge_sb = "🛡️ Administrateur" if st.session_state.get("est_admin", False) else ("👁️ Spectateur" if est_spectateur else "🔒 Marqueur / Éditeur")
+    role_badge_sb = "🛡️ Administrateur" if st.session_state.get("est_admin", False) else "👁️ Spectateur"
 
     st.sidebar.caption(f"Profil connecté : **{role_badge_sb}**")
 
@@ -38125,7 +38005,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
             st.button("⚡ Prendre la main", use_container_width=True, disabled=True, help="Le bouton Prendre la main est désactivé en mode spectateur (mot de passe requis)")
 
-            if st.button("🔑 Connexion éditeur", use_container_width=True, help="Se connecter avec mot de passe pour éditer ou administrer"):
+            if st.button("🛡️ Connexion Administrateur", use_container_width=True, help="Se connecter avec le mot de passe administrateur pour saisir ou administrer"):
 
                 st.session_state["est_spectateur"] = False
 
@@ -38421,7 +38301,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
         if date_sauv_str:
 
-            st.caption(f"💾 *Dernière mise à jour du marqueur : {date_sauv_str}*")
+            st.caption(f"💾 *Dernière mise à jour de l'administrateur : {date_sauv_str}*")
 
         st.divider()
 
@@ -38533,7 +38413,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
             if not est_editeur:
 
-                if st.button("🔄 Actualiser les résultats", use_container_width=True, help="Recharge les derniers scores saisis par le marqueur"):
+                if st.button("🔄 Actualiser les résultats", use_container_width=True, help="Recharge les derniers scores saisis par l'administrateur"):
 
                     st.session_state["forcer_rechargement"] = True
 
@@ -39010,7 +38890,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     st.session_state["dernier_mtime_vu"] = mtime_actuel
 
-                    st.toast("🔔 Le marqueur a mis à jour les résultats du match !", icon="🎱")
+                    st.toast("🔔 L'administrateur a mis à jour les résultats du match !", icon="🎱")
 
 
 
@@ -39018,7 +38898,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
 
 
-                # Extraction directe depuis le fichier sauvegardé par le marqueur (garantit la mise à jour immédiate)
+                # Extraction directe depuis le fichier sauvegardé par l'administrateur (garantit la mise à jour immédiate)
 
                 if sauv and isinstance(sauv.get("matchs"), dict) and sauv.get("matchs"):
 
@@ -42183,82 +42063,42 @@ def _afficher_admin_smtp():
 
 
 def _afficher_admin_securite():
-    """Affiche l'onglet avancé Sécurité (mots de passe et synchronisation Cloud)."""
-    st.markdown("#### 🔑 Gestion des mots de passe d'accès")
+    """Affiche l'onglet avancé Sécurité (mot de passe administrateur et persistance des données)."""
+    st.markdown("#### 🔑 Gestion du mot de passe d'accès")
 
-    col_pwd_m, col_pwd_a = st.columns(2)
+    with st.container(border=True):
 
-    with col_pwd_m:
+        st.markdown("##### 🛡️ Mot de passe Administrateur")
 
-        with st.container(border=True):
+        st.caption("Donne accès à la saisie des matchs, aux tournois et au volet **⚙️ Administration** (défaut : `admin2026`).")
 
-            st.markdown("##### 🔒 Mot de passe Marqueur / Éditeur")
+        modifier_a_pwd = st.checkbox("Modifier le mot de passe Administrateur", key="chk_mod_a_pwd")
 
-            st.caption("Permet la saisie des matchs et la gestion des tournois (défaut : `saphir2026`).")
+        if modifier_a_pwd:
 
-            modifier_m_pwd = st.checkbox("Modifier le mot de passe Marqueur", key="chk_mod_m_pwd")
+            nouveau_mdp_sup = st.text_input("Nouveau mot de passe Administrateur", type="password", key="new_super_admin_pwd")
 
-            if modifier_m_pwd:
+            confirm_mdp_sup = st.text_input("Confirmer le mot de passe Administrateur", type="password", key="confirm_super_admin_pwd")
 
-                nouveau_mdp = st.text_input("Nouveau mot de passe Marqueur", type="password", key="new_admin_pwd")
+            if st.button("💾 Mettre à jour le mot de passe Administrateur", type="primary", use_container_width=True, key="btn_save_pwd_super_admin"):
 
-                confirm_mdp = st.text_input("Confirmer le mot de passe Marqueur", type="password", key="confirm_admin_pwd")
+                if not nouveau_mdp_sup:
 
-                if st.button("💾 Mettre à jour le mot de passe Marqueur", use_container_width=True, key="btn_save_pwd_marqueur"):
+                    st.error("Le mot de passe administrateur ne peut pas être vide.")
 
-                    if not nouveau_mdp:
+                elif nouveau_mdp_sup != confirm_mdp_sup:
 
-                        st.error("Le mot de passe ne peut pas être vide.")
+                    st.error("Les deux mots de passe ne correspondent pas.")
 
-                    elif nouveau_mdp != confirm_mdp:
+                else:
 
-                        st.error("Les deux mots de passe ne correspondent pas.")
+                    if sauvegarder_mot_de_passe_super_admin(nouveau_mdp_sup):
 
-                    else:
-
-                        if sauvegarder_mot_de_passe_admin(nouveau_mdp):
-
-                            st.success("✅ Mot de passe Marqueur mis à jour avec succès !")
-
-                        else:
-
-                            st.error("Erreur lors de la sauvegarde.")
-
-    with col_pwd_a:
-
-        with st.container(border=True):
-
-            st.markdown("##### 🛡️ Mot de passe Administrateur")
-
-            st.caption("Donne seul accès au volet **⚙️ Administration** (défaut : `admin2026`).")
-
-            modifier_a_pwd = st.checkbox("Modifier le mot de passe Administrateur", key="chk_mod_a_pwd")
-
-            if modifier_a_pwd:
-
-                nouveau_mdp_sup = st.text_input("Nouveau mot de passe Administrateur", type="password", key="new_super_admin_pwd")
-
-                confirm_mdp_sup = st.text_input("Confirmer le mot de passe Administrateur", type="password", key="confirm_super_admin_pwd")
-
-                if st.button("💾 Mettre à jour le mot de passe Administrateur", type="primary", use_container_width=True, key="btn_save_pwd_super_admin"):
-
-                    if not nouveau_mdp_sup:
-
-                        st.error("Le mot de passe administrateur ne peut pas être vide.")
-
-                    elif nouveau_mdp_sup != confirm_mdp_sup:
-
-                        st.error("Les deux mots de passe ne correspondent pas.")
+                        st.success("✅ Mot de passe Administrateur mis à jour avec succès !")
 
                     else:
 
-                        if sauvegarder_mot_de_passe_super_admin(nouveau_mdp_sup):
-
-                            st.success("✅ Mot de passe Administrateur mis à jour avec succès !")
-
-                        else:
-
-                            st.error("Erreur lors de la sauvegarde.")
+                        st.error("Erreur lors de la sauvegarde.")
 
 
 

@@ -80,7 +80,7 @@ Vérifiez notamment :
 - `[postgres]` : identifiants déjà renseignés par `install_ubuntu.sh`.
 - `[github]` : un **Fine-Grained PAT** GitHub avec droit `Contents: Read and write` sur `vezir649-droid/ligue-billard-saphir` et `backup_branch = "data-backup"`.
 - `[email]` : identifiants SMTP (utilisez d'abord votre propre adresse dans `destinataires` pendant la validation).
-- `[admin]` : mots de passe Marqueur et Administrateur.
+- `[admin]` : mot de passe Administrateur.
 
 Puis redémarrez le service :
 
