@@ -32,17 +32,41 @@ Cette version de **LigueBillardSaphir** (`migration-ubuntu-pg`) fonctionne de ma
 
 ---
 
-## 1. Préparer la VM Ubuntu dans VirtualBox
+## 1. Déployer la VM n'importe où avec le minimum d'effort (mode portable)
 
-- **OS recommandé** : Ubuntu Server 24.04 LTS (64-bit).
-- **Ressources** : 2 vCPU, 4 Go RAM, disque dynamique 30–40 Go.
-- **Réseau** : mode **Accès par pont (Bridged Adapter)** pour obtenir une IP locale fixe accessible depuis les tablettes/téléphones de la salle (recommandé : réservation DHCP sur le routeur, ex. `192.168.1.50`).
-  - *Alternative NAT* : redirection de ports VirtualBox `Hôte 8501 → Invité 8501` et `Hôte 2222 → Invité 22`.
-- **Snapshot initial** : prendre un snapshot VirtualBox « Ubuntu propre + SSH » avant l'installation.
+L'architecture **VirtualBox en mode NAT + Cloudflare Tunnel** rend la VM totalement indépendante du lieu, du routeur et de l'adresse IP :
+- **Aucune configuration routeur**, **aucune IP fixe**, **aucune ouverture de port** : seul un accès Internet sortant suffit.
+- **URL HTTPS permanente identique partout** (ex. `https://billard.votredomaine.com`) : dès que la VM démarre, `cloudflared` reconnecte automatiquement le tunnel.
+- **Résilience hors-ligne** : si le Wi-Fi coupe pendant une soirée, PostgreSQL et Streamlit continuent de tourner localement dans la VM ; dès le retour d'Internet, l'accès externe et les sauvegardes GitHub (`data-backup`) reprennent automatiquement.
+
+### Configuration VirtualBox recommandée
+- **OS** : Ubuntu Server 24.04 LTS (64-bit)
+- **Ressources** : 2 vCPU, 4 Go RAM, disque dynamique 30–40 Go
+- **Réseau** : **NAT** (par défaut — fonctionne partout : maison, salle, partage 4G/5G). *Optionnel : ajoutez une redirection de ports `Hôte 8501 → Invité 8501` pour accès local sur le PC hôte même sans Internet.*
+
+### Option 1 — Clé-en-main absolu : export `.ova` (recommandé)
+1. Installez et configurez la VM **une seule fois** (section 2 + Cloudflare Tunnel section 3 bis).
+2. Éteignez la VM proprement (`sudo poweroff`).
+3. Dans VirtualBox : **Fichier → Exporter un appareil virtuel → `LigueBillardSaphir.ova`**.
+4. Sur n'importe quel autre PC équipé de VirtualBox : **Fichier → Importer un appareil virtuel**, puis cliquez **Démarrer** — l'application, PostgreSQL et le tunnel HTTPS sont immédiatement en ligne sur votre URL fixe !
+
+### Option 2 — Déploiement 1-commande sur une VM Ubuntu vierge
+Sur n'importe quelle VM Ubuntu fraîchement installée (même sans `git`) :
+```bash
+curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir/migration-ubuntu-pg/scripts/bootstrap_ubuntu.sh | bash
+```
+Pour une installation **100 % automatique** (restauration des données depuis `data-backup` + Cloudflare Tunnel inclus) :
+```bash
+curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir/migration-ubuntu-pg/scripts/bootstrap_ubuntu.sh | \
+  RESTORE_FROM_GITHUB=1 \
+  CLOUDFLARE_TUNNEL_TOKEN="COLLER_VOTRE_JETON" \
+  APP_PUBLIC_URL="https://billard.votredomaine.com" \
+  bash
+```
 
 ---
 
-## 2. Installation complète (one-shot)
+## 2. Installation manuelle (alternative)
 
 Sur la VM Ubuntu :
 

@@ -14,6 +14,9 @@ DB_USER="${DB_USER:-saphir_user}"
 PORT="${PORT:-8501}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/saphir}"
 TIMEZONE="${TIMEZONE:-America/Toronto}"
+CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
+APP_PUBLIC_URL="${APP_PUBLIC_URL:-}"
+RESTORE_FROM_GITHUB="${RESTORE_FROM_GITHUB:-0}"
 
 echo "=== Installation LigueBillardSaphir sur Ubuntu VM ==="
 echo "Dossier projet : $PROJECT_DIR"
@@ -46,8 +49,10 @@ sudo systemctl enable --now cron || true
 sudo systemctl enable --now postgresql
 
 if [[ -z "${DB_PASSWORD:-}" ]]; then
-    read -r -s -p "Mot de passe PostgreSQL pour '$DB_USER' (laisser vide pour générer) : " DB_PASSWORD
-    echo
+    if [[ -t 0 ]]; then
+        read -r -s -p "Mot de passe PostgreSQL pour '$DB_USER' (laisser vide pour générer) : " DB_PASSWORD
+        echo
+    fi
 fi
 if [[ -z "$DB_PASSWORD" ]]; then
     DB_PASSWORD="$(python3 -c 'import secrets; print(secrets.token_urlsafe(24))')"
@@ -88,8 +93,12 @@ mkdir -p "$PROJECT_DIR/.streamlit"
 if [[ ! -f "$SECRETS_FILE" ]]; then
     cp "$PROJECT_DIR/.streamlit/secrets.toml.example" "$SECRETS_FILE"
     chmod 600 "$SECRETS_FILE"
-    VM_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
-    PUBLIC_URL="http://${VM_IP:-<IP-DE-LA-VM>}:${PORT}"
+    if [[ -n "$APP_PUBLIC_URL" ]]; then
+        PUBLIC_URL="${APP_PUBLIC_URL%/}"
+    else
+        VM_IP="$(hostname -I 2>/dev/null | awk '{print $1}' || true)"
+        PUBLIC_URL="http://${VM_IP:-<IP-DE-LA-VM>}:${PORT}"
+    fi
     python3 - "$SECRETS_FILE" "$DB_NAME" "$DB_USER" "$DB_PASSWORD" "$PUBLIC_URL" <<'PY'
 import sys
 path, dbname, user, password, public_url = sys.argv[1:6]
@@ -110,9 +119,24 @@ fi
 # 6. Permissions sur les scripts
 chmod +x "$PROJECT_DIR/start_saphir_ubuntu.sh" "$PROJECT_DIR/scripts/"*.sh
 
-# 7. Import initial des données JSON/CSV dans PostgreSQL
-echo "Import initial des données vers PostgreSQL..."
-"$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/migrate_to_postgres.py"
+# 7. Import initial des données JSON/CSV dans PostgreSQL (ou restauration GitHub data-backup)
+if [[ "$RESTORE_FROM_GITHUB" == "1" ]]; then
+    echo "Restauration des données depuis GitHub (data-backup, repli main)..."
+    TMP_RESTORE="$(mktemp -d)"
+    trap 'rm -rf "$TMP_RESTORE"' EXIT
+    REPO_URL_RST="$(git -C "$PROJECT_DIR" remote get-url origin)"
+    if ! git clone --depth 1 --branch "data-backup" "$REPO_URL_RST" "$TMP_RESTORE/repo" 2>/dev/null; then
+        echo "Branche data-backup introuvable, repli sur l'import local..."
+        "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/migrate_to_postgres.py"
+    else
+        "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/migrate_to_postgres.py" --source-dir "$TMP_RESTORE/repo"
+    fi
+    rm -rf "$TMP_RESTORE"
+    trap - EXIT
+else
+    echo "Import initial des données vers PostgreSQL..."
+    "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/migrate_to_postgres.py"
+fi
 
 # 8. Dossier de sauvegardes
 sudo mkdir -p "$BACKUP_DIR/pre-deploy" "$BACKUP_DIR/monthly"
@@ -143,9 +167,23 @@ if ! echo "$EXISTING_CRON" | grep -q "backup_saphir.sh"; then
     echo "Tâche cron quotidienne ajoutée (03h30)."
 fi
 
+# 12. Cloudflare Tunnel optionnel (accès HTTPS portable sans ouvrir de port)
+if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
+    echo "Configuration automatique de Cloudflare Tunnel..."
+    "$PROJECT_DIR/scripts/install_cloudflare_tunnel.sh" \
+        --token "$CLOUDFLARE_TUNNEL_TOKEN" \
+        --public-url "$APP_PUBLIC_URL" \
+        --port "$PORT"
+elif [[ -t 0 ]]; then
+    read -r -p "Souhaitez-vous configurer Cloudflare Tunnel (accès HTTPS portable) maintenant ? [o/N] " REP_CF
+    if [[ "$REP_CF" =~ ^[oOyY]$ ]]; then
+        "$PROJECT_DIR/scripts/install_cloudflare_tunnel.sh" --port "$PORT"
+    fi
+fi
+
 echo
 echo "=== Installation terminée ! ==="
 echo "Service : sudo systemctl status saphir-app.service"
-echo "URL     : http://$(hostname -I | awk '{print $1}'):${PORT}"
+echo "URL     : ${APP_PUBLIC_URL:-http://$(hostname -I | awk '{print $1}'):${PORT}}"
 echo "Logs    : journalctl -u saphir-app.service -f"
 echo "Action  : éditez $SECRETS_FILE pour configurer [github], [email], [admin] et [app].public_url."
