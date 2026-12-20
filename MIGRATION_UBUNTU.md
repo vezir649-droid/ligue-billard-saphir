@@ -1,90 +1,159 @@
-# Guide de migration vers la VM Ubuntu (PostgreSQL + Streamlit + Courriel uniquement)
+# Guide de migration vers une VM Ubuntu (VirtualBox) — PostgreSQL + Streamlit + GitHub
 
-Ce fork (`migration-ubuntu-pg`) est isolé de `main` :
-- Stockage autonome dans le **PostgreSQL local** de la VM (`mode = "postgres_local"`).
-- **SMS désactivés** (plus de dépendance Supabase ni application Android `android-saphir-sms`).
-- **Notifications par courriel uniquement** via SMTP (`smtplib`).
+Cette version de **LigueBillardSaphir** (`migration-ubuntu-pg`) fonctionne de manière 100 % autonome sur une **VM Ubuntu Server 24.04 LTS (VirtualBox)** :
+
+- **Base de données** : PostgreSQL local (`public.saphir_files`, transactionnel, sans cloud externe).
+- **Interface Web** : Streamlit auto-hébergé via `systemd` (port `8501`, plus de Streamlit Cloud).
+- **Sauvegarde distante & déploiement** : GitHub conservé (code sur `main` / `migration-ubuntu-pg`, données `.json`/`.csv` sur la branche dédiée **`data-backup`** pour éviter tout conflit lors des déploiements).
+- **Notifications** : courriel uniquement via SMTP (`smtplib`).
+- **Supprimé** : Supabase, Streamlit Cloud (`streamlit.io` / `streamlit.app`), envoi de SMS / Termux / application Android `SaphirSMS`.
 
 ---
 
-## 1. Préparer PostgreSQL sur la VM Ubuntu
+## Architecture cible
 
-```bash
-sudo -u postgres psql -c "CREATE USER saphir_user WITH PASSWORD 'MOT_DE_PASSE_SOLIDE';"
-sudo -u postgres psql -c "CREATE DATABASE saphir OWNER saphir_user;"
+```text
+[Poste Dev Windows] ──git push──▶ [GitHub : code (main / migration-ubuntu-pg)]
+                                          │             ▲
+                             deploy_ubuntu.sh     backup_saphir.sh (cron 03h30)
+                             (pull + rollback)    (branche dédiée data-backup)
+                                          ▼             │
+                ┌───────────────────────────────────────────────────────┐
+                │          VM Ubuntu 24.04 LTS (VirtualBox)             │
+                │  ┌─────────────────────┐    ┌──────────────────────┐  │
+                │  │ Streamlit (app.py)  │───▶│ PostgreSQL local     │  │
+                │  │ systemd :8501       │    │ (localhost:5432)     │  │
+                │  │ + SMTP (courriels)  │    │ public.saphir_files  │  │
+                │  └─────────────────────┘    └──────────┬───────────┘  │
+                │                                        ▼              │
+                │                          /var/backups/saphir/*.sql.gz │
+                └───────────────────────────────────────────────────────┘
 ```
 
-## 2. Cloner la branche de migration sur la VM
+---
+
+## 1. Préparer la VM Ubuntu dans VirtualBox
+
+- **OS recommandé** : Ubuntu Server 24.04 LTS (64-bit).
+- **Ressources** : 2 vCPU, 4 Go RAM, disque dynamique 30–40 Go.
+- **Réseau** : mode **Accès par pont (Bridged Adapter)** pour obtenir une IP locale fixe accessible depuis les tablettes/téléphones de la salle (recommandé : réservation DHCP sur le routeur, ex. `192.168.1.50`).
+  - *Alternative NAT* : redirection de ports VirtualBox `Hôte 8501 → Invité 8501` et `Hôte 2222 → Invité 22`.
+- **Snapshot initial** : prendre un snapshot VirtualBox « Ubuntu propre + SSH » avant l'installation.
+
+---
+
+## 2. Installation complète (one-shot)
+
+Sur la VM Ubuntu :
 
 ```bash
-git clone -b migration-ubuntu-pg https://github.com/vezir649-droid/ligue-billard-saphir.git ~/LigueBillardSaphir-mig
-cd ~/LigueBillardSaphir-mig
-python3 -m venv .venv
-source .venv/bin/activate
-pip install --upgrade pip
-pip install -r requirements.txt
+git clone -b migration-ubuntu-pg https://github.com/vezir649-droid/ligue-billard-saphir.git ~/LigueBillardSaphir
+cd ~/LigueBillardSaphir
+chmod +x start_saphir_ubuntu.sh scripts/*.sh
+./scripts/install_ubuntu.sh
 ```
 
-## 3. Configurer les secrets locaux
+Ce script installe et configure automatiquement :
+1. `git`, `curl`, `python3-venv`, `postgresql`, `libpq-dev`, `ufw`
+2. Fuseau horaire `America/Toronto` + synchronisation NTP
+3. Utilisateur PostgreSQL `saphir_user`, base `saphir`, table `public.saphir_files`
+4. Environnement virtuel `.venv` et dépendances `requirements.txt`
+5. Fichier `.streamlit/secrets.toml` (`chmod 600`)
+6. Import initial des données JSON/CSV dans PostgreSQL (`migrate_to_postgres.py`)
+7. Dossier `/var/backups/saphir` + tâche `cron` quotidienne à `03h30`
+8. Service `systemd` `saphir-app.service` (redémarrage auto au boot)
+9. Règles pare-feu UFW (`22/tcp` et `8501/tcp`)
+
+---
+
+## 3. Configurer `.streamlit/secrets.toml`
+
+Éditez ensuite les secrets locaux :
 
 ```bash
-cp .streamlit/secrets.toml.example .streamlit/secrets.toml
-chmod 600 .streamlit/secrets.toml
-nano .streamlit/secrets.toml
+nano ~/LigueBillardSaphir/.streamlit/secrets.toml
 ```
 
-Vérifiez en particulier :
-- `cloud_mode = "postgres_local"`
-- `[postgres]` avec `dbname = "saphir"`, `user = "saphir_user"`, `password = ...`
-- `[email]` avec votre serveur SMTP et une adresse de test dans `destinataires` pendant la validation.
+Vérifiez notamment :
+- `storage_mode = "postgres_github"` (défaut recommandé : PostgreSQL local + sauvegarde distante GitHub ; alternatives : `"postgres_local"` ou `"github"`).
+- `[app].public_url` : l'URL réelle accessible aux joueurs (ex. `http://192.168.1.50:8501` ou votre domaine HTTPS).
+- `[postgres]` : identifiants déjà renseignés par `install_ubuntu.sh`.
+- `[github]` : un **Fine-Grained PAT** GitHub avec droit `Contents: Read and write` sur `vezir649-droid/ligue-billard-saphir` et `backup_branch = "data-backup"`.
+- `[email]` : identifiants SMTP (utilisez d'abord votre propre adresse dans `destinataires` pendant la validation).
+- `[admin]` : mots de passe Marqueur et Administrateur.
 
-## 4. Initialiser le schéma et importer les données
+Puis redémarrez le service :
 
 ```bash
-python migrate_to_postgres.py --dry-run
-python migrate_to_postgres.py
+sudo systemctl restart saphir-app.service
 ```
 
-## 5. Lancer en parallèle sur le port 8502 (sans toucher à `test.py` sur 8501)
+*(Optionnel)* : Pour exposer l'application sur le port 80/443 via Nginx (avec WebSockets Streamlit), utilisez [scripts/nginx-saphir.conf.example](scripts/nginx-saphir.conf.example).
+
+---
+
+## 4. Stratégie de déploiement & rollback
+
+Pour publier une nouvelle version depuis GitHub vers la VM :
 
 ```bash
-chmod +x start_saphir_ubuntu.sh
-PORT=8502 PROJECT_DIR="$HOME/LigueBillardSaphir-mig" ./start_saphir_ubuntu.sh
+cd ~/LigueBillardSaphir
+./scripts/deploy_ubuntu.sh migration-ubuntu-pg
+# (ou ./scripts/deploy_ubuntu.sh main après fusion)
 ```
 
-Pour un démarrage automatique via `systemd`, créez `/etc/systemd/system/saphir-app.service` en remplaçant `VOTRE_USER` :
+Ce script garantit un déploiement sûr :
+1. Vérifie qu'aucune modification locale non commitée ne bloque le code.
+2. Crée une sauvegarde PostgreSQL pré-déploiement dans `/var/backups/saphir/pre-deploy/`.
+3. Met à jour le code via `git pull --ff-only`.
+4. Met à jour `.venv` si `requirements.txt` a changé.
+5. Applique `schema_postgres.sql` de manière idempotente.
+6. Exécute `python -m py_compile app.py migrate_to_postgres.py`.
+7. Redémarre `saphir-app.service` et vérifie `http://127.0.0.1:8501/_stcore/health` pendant 30 s.
+8. **En cas d'échec**, effectue un **rollback automatique** vers le commit précédent et redémarre le service.
 
-```ini
-[Unit]
-Description=Ligue Billard Saphir (Streamlit + PostgreSQL local)
-After=network-online.target postgresql.service
-Wants=network-online.target
-Requires=postgresql.service
+---
 
-[Service]
-Type=simple
-User=VOTRE_USER
-Environment="HOME=/home/VOTRE_USER"
-Environment="PROJECT_DIR=/home/VOTRE_USER/LigueBillardSaphir-mig"
-Environment="PORT=8502"
-WorkingDirectory=/home/VOTRE_USER/LigueBillardSaphir-mig
-ExecStart=/home/VOTRE_USER/LigueBillardSaphir-mig/start_saphir_ubuntu.sh
-Restart=always
-RestartSec=5
+## 5. Stratégie de sauvegarde (3 niveaux)
 
-[Install]
-WantedBy=multi-user.target
+1. **Niveau 1 — Temps réel (dans `app.py`)** :
+   - Écriture atomique locale + enregistrement immédiat dans PostgreSQL (`public.saphir_files`).
+   - En mode `postgres_github`, sauvegarde asynchrone des fichiers `.json`/`.csv` (sans aucun secret) vers la branche GitHub dédiée **`data-backup`**.
+2. **Niveau 2 — Quotidien automatisé (`scripts/backup_saphir.sh` via `cron` à 03h30)** :
+   - `pg_dump` compressé dans `/var/backups/saphir/saphir_YYYY-MM-DD_HHMM.sql.gz` (rétention **30 jours**).
+   - Archive mensuelle conservée **12 mois** dans `/var/backups/saphir/monthly/`.
+   - Export propre depuis PostgreSQL (`migrate_to_postgres.py --export-dir`, mots de passe SMTP/GitHub/PG retirés) et `git push` vers la branche GitHub **`data-backup`**.
+   - Test manuel : `./scripts/backup_saphir.sh`
+3. **Niveau 3 — Hors-VM / Reprise après sinistre** :
+   - Les données sont répliquées hors de la VM sur GitHub (`data-backup`).
+   - Conserver une copie chiffrée de `.streamlit/secrets.toml` dans un gestionnaire de mots de passe.
+   - Effectuer un export VirtualBox `.ova` ou un snapshot avant toute mise à jour majeure d'Ubuntu.
+
+---
+
+## 6. Restauration (reprise après incident)
+
+### Depuis un dump SQL local
+```bash
+./scripts/restore_saphir.sh --from-sql /var/backups/saphir/saphir_2026-12-20_0330.sql.gz
 ```
+
+### Depuis GitHub (nouvelle VM ou sinistre)
+```bash
+./scripts/restore_saphir.sh --from-github data-backup
+```
+*(Si `data-backup` n'existe pas encore, le script se replie automatiquement sur `main`.)*
+
+---
+
+## 7. Fusion vers `main` après validation sur la VM
+
+Le tag d'archive `archive-supabase-streamlit-cloud` conserve intacte l'ancienne version (Supabase + Streamlit Cloud + SMS).
+
+Une fois vos tests sur la VM validés (connexion PostgreSQL, sauvegarde GitHub `data-backup`, courriels SMTP, redémarrage VM) :
 
 ```bash
-sudo systemctl daemon-reload
-sudo systemctl enable --now saphir-app.service
-sudo ufw allow 8502/tcp
-```
-
-## 6. Sauvegarde quotidienne PostgreSQL (cron)
-
-```bash
-mkdir -p ~/backups_saphir
-(crontab -l 2>/dev/null; echo "0 4 * * * pg_dump -U saphir_user -h localhost saphir | gzip > \$HOME/backups_saphir/saphir_\$(date +\%F).sql.gz && find \$HOME/backups_saphir -name '*.sql.gz' -mtime +30 -delete") | crontab -
+git checkout main
+git merge --no-ff migration-ubuntu-pg
+git push origin main
 ```

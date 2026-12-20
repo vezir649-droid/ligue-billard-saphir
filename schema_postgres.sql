@@ -1,5 +1,5 @@
--- Schéma PostgreSQL local pour LigueBillardSaphir (Ubuntu VM)
--- Remplace la table distante public.saphir_files de Supabase sans réécriture risquée.
+-- Schéma PostgreSQL local pour LigueBillardSaphir (VM Ubuntu VirtualBox)
+-- Stocke les fichiers de données officiels (.json / .csv) avec empreinte SHA-1 et horodatage UTC.
 
 CREATE TABLE IF NOT EXISTS public.saphir_files (
     filename TEXT PRIMARY KEY,

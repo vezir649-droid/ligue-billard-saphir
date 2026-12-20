@@ -6,7 +6,7 @@
     "github_token": "",
     "github_repo": "vezir649-droid/ligue-billard-saphir",
     "github_branch": "main",
-    "supabase_url": "https://ueikhwdfmtnavqqscdoe.supabase.co",
-    "supabase_key": "",
-    "cloud_mode": "supabase"
+    "github_backup_branch": "data-backup",
+    "storage_mode": "postgres_github",
+    "app_public_url": "http://localhost:8501"
 }

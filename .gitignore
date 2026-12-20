@@ -2,10 +2,12 @@
 sauvegarde_saisie_secours.json
 session_lock.json
 anciennes_sauvegardes/
+backups/
 *.log
 *.bak
-
-# Fichiers de données locales
+*.sql.gz
+.env
+.env.*
 
 # Cache Python
 __pycache__/
