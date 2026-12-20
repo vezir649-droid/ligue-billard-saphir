@@ -23,6 +23,6 @@ fi
 
 cd "$PROJECT_DIR"
 exec "$VENV_DIR/bin/streamlit" run "$APP_FILE" \
-    --server.address 0.0.0.0 \
+    --server.address "${BIND_ADDRESS:-0.0.0.0}" \
     --server.port "$PORT" \
     --server.headless true

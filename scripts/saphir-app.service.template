@@ -10,6 +10,7 @@ User=__USER__
 Environment="HOME=__HOME__"
 Environment="PROJECT_DIR=__PROJECT_DIR__"
 Environment="PORT=__PORT__"
+Environment="BIND_ADDRESS=__BIND_ADDRESS__"
 WorkingDirectory=__PROJECT_DIR__
 ExecStart=__PROJECT_DIR__/scripts/start_saphir_ubuntu.sh
 Restart=always

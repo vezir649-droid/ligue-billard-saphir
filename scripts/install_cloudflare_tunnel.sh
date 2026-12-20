@@ -15,6 +15,12 @@ SECRETS_FILE="$PROJECT_DIR/.streamlit/secrets.toml"
 TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
 PUBLIC_URL=""
 QUICK_MODE=0
+export DEBIAN_FRONTEND=noninteractive
+
+SUDO=""
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    SUDO="sudo"
+fi
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -50,10 +56,10 @@ echo "=== Installation de Cloudflare Tunnel (cloudflared) ==="
 
 # 1. Installer cloudflared via le dépôt officiel APT Cloudflare si absent
 if ! command -v cloudflared >/dev/null 2>&1; then
-    sudo apt-get update
-    sudo apt-get install -y curl ca-certificates lsb-release
-    sudo mkdir -p --mode=0755 /usr/share/keyrings
-    curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | sudo tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
+    $SUDO apt-get update
+    $SUDO apt-get install -y curl ca-certificates lsb-release
+    $SUDO mkdir -p --mode=0755 /usr/share/keyrings
+    curl -fsSL https://pkg.cloudflare.com/cloudflare-main.gpg | $SUDO tee /usr/share/keyrings/cloudflare-main.gpg >/dev/null
 
     UBUNTU_CODENAME="$(lsb_release -cs 2>/dev/null || echo "")"
     if [[ -z "$UBUNTU_CODENAME" ]]; then
@@ -61,10 +67,10 @@ if ! command -v cloudflared >/dev/null 2>&1; then
     fi
 
     echo "deb [signed-by=/usr/share/keyrings/cloudflare-main.gpg] https://pkg.cloudflare.com/cloudflared any main" \
-        | sudo tee /etc/apt/sources.list.d/cloudflared.list >/dev/null
+        | $SUDO tee /etc/apt/sources.list.d/cloudflared.list >/dev/null
 
-    sudo apt-get update
-    sudo apt-get install -y cloudflared
+    $SUDO apt-get update
+    $SUDO apt-get install -y cloudflared
 fi
 
 echo "Version installée : $(cloudflared --version)"
@@ -101,12 +107,12 @@ fi
 # Désinstaller un éventuel ancien service cloudflared avant réinstallation
 if systemctl list-unit-files | grep -q "^cloudflared\.service"; then
     echo "Ancien service cloudflared détecté : réinstallation propre..."
-    sudo systemctl stop cloudflared || true
-    sudo cloudflared service uninstall || true
+    $SUDO systemctl stop cloudflared || true
+    $SUDO cloudflared service uninstall || true
 fi
 
-sudo cloudflared service install "$TOKEN"
-sudo systemctl enable --now cloudflared
+$SUDO cloudflared service install "$TOKEN"
+$SUDO systemctl enable --now cloudflared
 
 # 4. Mettre à jour [app].public_url dans .streamlit/secrets.toml si une URL publique est fournie
 if [[ -n "$PUBLIC_URL" && -f "$SECRETS_FILE" ]]; then
@@ -128,7 +134,7 @@ PY
     echo "URL publique mise à jour dans $SECRETS_FILE : $PUBLIC_URL_CLEAN"
     if systemctl list-unit-files | grep -q "^saphir-app\.service"; then
         echo "Redémarrage de saphir-app.service pour prendre en compte la nouvelle URL..."
-        sudo systemctl restart saphir-app.service
+        $SUDO systemctl restart saphir-app.service
     fi
 fi
 

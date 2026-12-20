@@ -17,17 +17,32 @@ TIMEZONE="${TIMEZONE:-America/Toronto}"
 CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
 APP_PUBLIC_URL="${APP_PUBLIC_URL:-}"
 RESTORE_FROM_GITHUB="${RESTORE_FROM_GITHUB:-0}"
+export DEBIAN_FRONTEND=noninteractive
 
-echo "=== Installation LigueBillardSaphir sur Ubuntu VM ==="
+SUDO=""
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    SUDO="sudo"
+fi
+
+# Par défaut sur VPS/Cloudflare Tunnel, lier Streamlit à 127.0.0.1 pour ne pas exposer le port 8501 en clair
+if [[ -z "${BIND_ADDRESS:-}" ]]; then
+    if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
+        BIND_ADDRESS="127.0.0.1"
+    else
+        BIND_ADDRESS="0.0.0.0"
+    fi
+fi
+
+echo "=== Installation LigueBillardSaphir sur Ubuntu (VM / VPS) ==="
 echo "Dossier projet : $PROJECT_DIR"
 echo "Utilisateur    : $APP_USER"
 echo "Base PG        : $DB_NAME (utilisateur : $DB_USER)"
-echo "Port Streamlit : $PORT"
+echo "Écoute         : ${BIND_ADDRESS}:${PORT}"
 echo
 
 # 1. Paquets système
-sudo apt-get update
-sudo apt-get install -y \
+$SUDO apt-get update
+$SUDO apt-get install -y \
     git \
     curl \
     python3 \
@@ -41,12 +56,12 @@ sudo apt-get install -y \
     ufw
 
 # 2. Fuseau horaire, NTP & cron
-sudo timedatectl set-timezone "$TIMEZONE" || true
-sudo timedatectl set-ntp true || true
-sudo systemctl enable --now cron || true
+$SUDO timedatectl set-timezone "$TIMEZONE" || true
+$SUDO timedatectl set-ntp true || true
+$SUDO systemctl enable --now cron || true
 
 # 3. Démarrer PostgreSQL et créer l'utilisateur / base
-sudo systemctl enable --now postgresql
+$SUDO systemctl enable --now postgresql
 
 if [[ -z "${DB_PASSWORD:-}" ]]; then
     if [[ -t 0 ]]; then
@@ -139,8 +154,8 @@ else
 fi
 
 # 8. Dossier de sauvegardes
-sudo mkdir -p "$BACKUP_DIR/pre-deploy" "$BACKUP_DIR/monthly"
-sudo chown -R "$APP_USER:$APP_USER" "$BACKUP_DIR"
+$SUDO mkdir -p "$BACKUP_DIR/pre-deploy" "$BACKUP_DIR/monthly"
+$SUDO chown -R "$APP_USER:$APP_USER" "$BACKUP_DIR"
 
 # 9. Installation du service systemd
 SERVICE_FILE="/etc/systemd/system/saphir-app.service"
@@ -149,15 +164,20 @@ sed \
     -e "s|__HOME__|$APP_HOME|g" \
     -e "s|__PROJECT_DIR__|$PROJECT_DIR|g" \
     -e "s|__PORT__|$PORT|g" \
-    "$PROJECT_DIR/scripts/saphir-app.service.template" | sudo tee "$SERVICE_FILE" >/dev/null
+    -e "s|__BIND_ADDRESS__|$BIND_ADDRESS|g" \
+    "$PROJECT_DIR/scripts/saphir-app.service.template" | $SUDO tee "$SERVICE_FILE" >/dev/null
 
-sudo systemctl daemon-reload
-sudo systemctl enable --now saphir-app.service
+$SUDO systemctl daemon-reload
+$SUDO systemctl enable --now saphir-app.service
 
 # 10. Pare-feu UFW
-sudo ufw allow OpenSSH || sudo ufw allow 22/tcp
-sudo ufw allow "${PORT}/tcp"
-echo "Note : activez UFW si souhaité avec 'sudo ufw enable'."
+$SUDO ufw allow OpenSSH || $SUDO ufw allow 22/tcp
+if [[ "$BIND_ADDRESS" == "0.0.0.0" ]]; then
+    $SUDO ufw allow "${PORT}/tcp"
+else
+    echo "Mode sécurisé ($BIND_ADDRESS) : port ${PORT}/tcp NON exposé publiquement (trafic via Cloudflare Tunnel)."
+fi
+echo "Note : activez UFW après avoir vérifié votre accès SSH avec 'sudo ufw enable'."
 
 # 11. Planification cron quotidienne (03h30)
 CRON_JOB="30 3 * * * PROJECT_DIR=$PROJECT_DIR BACKUP_DIR=$BACKUP_DIR $PROJECT_DIR/scripts/backup_saphir.sh >> $BACKUP_DIR/backup.log 2>&1"

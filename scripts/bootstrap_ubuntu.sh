@@ -18,14 +18,20 @@ set -euo pipefail
 REPO_URL="${REPO_URL:-https://github.com/vezir649-droid/ligue-billard-saphir.git}"
 BRANCH="${BRANCH:-migration-ubuntu-pg}"
 PROJECT_DIR="${PROJECT_DIR:-$HOME/LigueBillardSaphir}"
+export DEBIAN_FRONTEND=noninteractive
+
+SUDO=""
+if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
+    SUDO="sudo"
+fi
 
 echo "=== Bootstrap LigueBillardSaphir (branche : $BRANCH) ==="
 
 # 1. Installer git si absent
 if ! command -v git >/dev/null 2>&1; then
     echo "Installation de git..."
-    sudo apt-get update
-    sudo apt-get install -y git
+    $SUDO apt-get update
+    $SUDO apt-get install -y git
 fi
 
 # 2. Cloner ou mettre à jour le dépôt
@@ -48,5 +54,6 @@ export DB_PASSWORD="${DB_PASSWORD:-}"
 export CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
 export APP_PUBLIC_URL="${APP_PUBLIC_URL:-}"
 export RESTORE_FROM_GITHUB="${RESTORE_FROM_GITHUB:-0}"
+export BIND_ADDRESS="${BIND_ADDRESS:-}"
 
 exec "$PROJECT_DIR/scripts/install_ubuntu.sh"

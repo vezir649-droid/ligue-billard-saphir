@@ -50,8 +50,8 @@ L'architecture **VirtualBox en mode NAT + Cloudflare Tunnel** rend la VM totalem
 3. Dans VirtualBox : **Fichier → Exporter un appareil virtuel → `LigueBillardSaphir.ova`**.
 4. Sur n'importe quel autre PC équipé de VirtualBox : **Fichier → Importer un appareil virtuel**, puis cliquez **Démarrer** — l'application, PostgreSQL et le tunnel HTTPS sont immédiatement en ligne sur votre URL fixe !
 
-### Option 2 — Déploiement 1-commande sur une VM Ubuntu vierge
-Sur n'importe quelle VM Ubuntu fraîchement installée (même sans `git`) :
+### Option 2 — Déploiement 1-commande sur une VM Ubuntu vierge (VirtualBox ou VPS Cloud)
+Sur n'importe quelle Ubuntu vierge (même sans `git`) :
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir/migration-ubuntu-pg/scripts/bootstrap_ubuntu.sh | bash
 ```
@@ -63,6 +63,12 @@ curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir
   APP_PUBLIC_URL="https://billard.votredomaine.com" \
   bash
 ```
+
+### Option 3 — Déploiement sur un VPS Cloud Ubuntu (OVH, Hetzner, DigitalOcean, Lightsail, Oracle…)
+La **même commande** ci-dessus fonctionne directement sur un VPS Cloud Ubuntu (même connecté en `root`) :
+- Lorsque `CLOUDFLARE_TUNNEL_TOKEN` est fourni, `install_ubuntu.sh` lie automatiquement Streamlit à **`127.0.0.1:8501`** et **ferme le port `8501`** dans le pare-feu `ufw` — seul SSH (`22`) reste ouvert et tout le trafic Web passe en **HTTPS via Cloudflare Tunnel**.
+- Après vérification de votre accès SSH, activez le pare-feu : `sudo ufw enable`.
+- Sur une VM VirtualBox sans Cloudflare Tunnel, `BIND_ADDRESS` reste `0.0.0.0` pour l'accès local.
 
 ---
 
