@@ -4,10 +4,18 @@ set -euo pipefail
 # Déploiement sécurisé depuis GitHub avec sauvegarde pré-déploiement,
 # contrôle syntaxique, healthcheck HTTP et rollback automatique en cas d'échec.
 # Usage :
-#   ./scripts/deploy_ubuntu.sh [branche]
+#   ./scripts/deploy_ubuntu.sh [branche] [--sync-data]
 
 PROJECT_DIR="${PROJECT_DIR:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
-BRANCH="${1:-${DEPLOY_BRANCH:-migration-ubuntu-pg}}"
+BRANCH="${DEPLOY_BRANCH:-migration-ubuntu-pg}"
+SYNC_DATA=0
+for arg in "$@"; do
+    if [[ "$arg" == "--sync-data" ]]; then
+        SYNC_DATA=1
+    else
+        BRANCH="$arg"
+    fi
+done
 SERVICE_NAME="${SERVICE_NAME:-saphir-app.service}"
 PORT="${PORT:-8501}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/saphir}"
@@ -72,12 +80,24 @@ rollback() {
 }
 
 # 5. Récupération de la nouvelle version depuis GitHub
+# Nettoyer les modifications locales des fichiers de données suivis (*.json, *.csv)
+# qui sont gérés dans PostgreSQL (déjà sauvegardé par pg_dump ci-dessus) afin d'éviter
+# que git pull --ff-only échoue et déclenche un rollback.
+git checkout -- '*.json' '*.csv' 2>/dev/null || true
+
 git fetch origin "$BRANCH"
 git checkout "$BRANCH"
 git pull --ff-only origin "$BRANCH" || rollback
+chmod +x "$PROJECT_DIR/start_saphir_ubuntu.sh" "$PROJECT_DIR/scripts/"*.sh
 
 NEW_COMMIT="$(git rev-parse HEAD)"
 echo "Nouveau commit : $NEW_COMMIT"
+
+# Optionnel : réimporter dans PostgreSQL les fichiers JSON/CSV présents dans le dépôt
+if [[ "$SYNC_DATA" -eq 1 ]]; then
+    echo "Synchronisation des fichiers JSON/CSV vers PostgreSQL (--sync-data)..."
+    "$PROJECT_DIR/.venv/bin/python" "$PROJECT_DIR/migrate_to_postgres.py" || rollback
+fi
 
 # 6. Mise à jour des dépendances si requirements.txt a changé
 NEW_REQ_HASH="$(sha1sum requirements.txt | awk '{print $1}')"

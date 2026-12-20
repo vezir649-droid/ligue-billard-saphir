@@ -30909,7 +30909,7 @@ def afficher_section_tournoi(mode="simple"):
 
                 else:
 
-                    if st.button("🔑 Connexion éditeur", key=f"btn_login_sec_{mode}", type="primary", use_container_width=True):
+                    if st.button("🛡️ Connexion Administrateur", key=f"btn_login_sec_{mode}", type="primary", use_container_width=True):
 
                         st.session_state["est_spectateur"] = False
 
