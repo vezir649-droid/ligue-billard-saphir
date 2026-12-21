@@ -19042,6 +19042,187 @@ def obtenir_info_classement_joueur(nom_joueur):
     return "Invité (0.625)"
 
 
+def evaluer_equilibre_duos(duos_paires, pool_classement=None):
+    """Évalue l'équité d'une liste de duos [(j1, j2), ...] par rapport à l'esprit du jumelage haut/bas.
+
+    Retourne les métriques d'équilibre : respect strict de la règle Haut/Bas (1 joueur de la moitié
+    supérieure avec 1 joueur de la moitié inférieure), écart des moyennes combinées (comparé au
+    jumelage théorique pur) et décalage de rangs maximal/total.
+    """
+    n_duos = len(duos_paires)
+    joueurs_vus = []
+    for j1, j2 in duos_paires:
+        if j1 not in joueurs_vus:
+            joueurs_vus.append(j1)
+        if j2 not in joueurs_vus:
+            joueurs_vus.append(j2)
+
+    set_actifs = set(joueurs_vus)
+    if pool_classement:
+        ordre_effectif = [j for j in pool_classement if j in set_actifs]
+        manquants = [j for j in joueurs_vus if j not in ordre_effectif]
+        if manquants:
+            ordre_effectif.extend(obtenir_joueurs_tries_classement(manquants, tirage_au_sort_egalites=False))
+    else:
+        ordre_effectif = obtenir_joueurs_tries_classement(joueurs_vus, tirage_au_sort_egalites=False)
+
+    rang_map = {nom: idx + 1 for idx, nom in enumerate(ordre_effectif)}
+    moy_map = {nom: obtenir_moyenne_joueur(nom) for nom in ordre_effectif}
+    moitie_haute = set(ordre_effectif[:n_duos])
+    moitie_basse = set(ordre_effectif[n_duos:])
+
+    moyennes = []
+    duos_hors_haut_bas = []
+    decalages_rangs = []
+    somme_ideale = (2 * n_duos) + 1
+
+    for idx, (j1, j2) in enumerate(duos_paires):
+        m1 = moy_map.get(j1, obtenir_moyenne_joueur(j1))
+        m2 = moy_map.get(j2, obtenir_moyenne_joueur(j2))
+        moyennes.append((m1 + m2) / 2.0)
+
+        est_haut_bas = (
+            (j1 in moitie_haute and j2 in moitie_basse)
+            or (j2 in moitie_haute and j1 in moitie_basse)
+        )
+        if not est_haut_bas:
+            duos_hors_haut_bas.append(idx)
+
+        r1 = rang_map.get(j1, 0)
+        r2 = rang_map.get(j2, 0)
+        decalages_rangs.append(abs((r1 + r2) - somme_ideale) if (r1 and r2) else 0)
+
+    moy_min = min(moyennes) if moyennes else 0.0
+    moy_max = max(moyennes) if moyennes else 0.0
+    ecart_moy = moy_max - moy_min
+
+    if len(ordre_effectif) == 2 * n_duos and n_duos >= 1:
+        moys_ideales = [
+            (moy_map[ordre_effectif[i]] + moy_map[ordre_effectif[(2 * n_duos) - 1 - i]]) / 2.0
+            for i in range(n_duos)
+        ]
+        moy_min_ideal = min(moys_ideales)
+        moy_max_ideal = max(moys_ideales)
+        ecart_ideal = moy_max_ideal - moy_min_ideal
+    else:
+        moy_min_ideal = moy_min
+        moy_max_ideal = moy_max
+        ecart_ideal = ecart_moy
+
+    decalage_rang_max = max(decalages_rangs) if decalages_rangs else 0
+    decalage_rang_total = sum(decalages_rangs)
+    respect_haut_bas = (len(duos_hors_haut_bas) == 0 and len(ordre_effectif) == 2 * n_duos)
+    est_jumelage_pur = (respect_haut_bas and decalage_rang_total == 0)
+
+    return {
+        "n_duos": n_duos,
+        "ordre_effectif": ordre_effectif,
+        "rang_map": rang_map,
+        "moy_map": moy_map,
+        "moitie_haute": moitie_haute,
+        "moitie_basse": moitie_basse,
+        "moyennes": moyennes,
+        "moy_min": moy_min,
+        "moy_max": moy_max,
+        "ecart_moy": ecart_moy,
+        "moy_min_ideal": moy_min_ideal,
+        "moy_max_ideal": moy_max_ideal,
+        "ecart_ideal": ecart_ideal,
+        "delta_ecart": ecart_moy - ecart_ideal,
+        "duos_hors_haut_bas": duos_hors_haut_bas,
+        "decalages_rangs": decalages_rangs,
+        "decalage_rang_max": decalage_rang_max,
+        "decalage_rang_total": decalage_rang_total,
+        "respect_haut_bas": respect_haut_bas,
+        "est_jumelage_pur": est_jumelage_pur,
+    }
+
+
+def proposer_permutations_equilibrees_duo(duos_paires, duo_idx, pool_classement=None, max_suggestions=4):
+    """Propose les meilleurs échanges de partenaires pour ajuster le duo `duo_idx` tout en restant
+    fidèle au jumelage haut/bas de classement (déplacement minimal de rang et écart de moyenne serré)."""
+    n_duos = len(duos_paires)
+    if n_duos < 2 or duo_idx < 0 or duo_idx >= n_duos:
+        return []
+
+    eval_base = evaluer_equilibre_duos(duos_paires, pool_classement=pool_classement)
+    rang_map = eval_base["rang_map"]
+    moy_map = eval_base["moy_map"]
+
+    a1, a2 = duos_paires[duo_idx]
+    duo_a_orig_set = frozenset((a1, a2))
+
+    candidats_par_paires = {}
+
+    for other_idx in range(n_duos):
+        if other_idx == duo_idx:
+            continue
+        b1, b2 = duos_paires[other_idx]
+
+        # Tester en priorité l'échange des joueurs en position 2 (bas de classement) puis autres combinaisons
+        for sa, sb in ((1, 1), (0, 0), (1, 0), (0, 1)):
+            pa = a1 if sa == 0 else a2
+            pb = b1 if sb == 0 else b2
+            reste_a = a2 if sa == 0 else a1
+            reste_b = b2 if sb == 0 else b1
+
+            if pa == pb or reste_a == pb or reste_b == pa:
+                continue
+
+            new_a = (reste_a, pb) if rang_map.get(reste_a, 9999) <= rang_map.get(pb, 9999) else (pb, reste_a)
+            new_b = (reste_b, pa) if rang_map.get(reste_b, 9999) <= rang_map.get(pa, 9999) else (pa, reste_b)
+
+            if frozenset(new_a) == duo_a_orig_set:
+                continue
+
+            cle_paires = frozenset((frozenset(new_a), frozenset(new_b)))
+            if cle_paires in candidats_par_paires:
+                continue
+
+            nouveaux_duos = list(duos_paires)
+            nouveaux_duos[duo_idx] = new_a
+            nouveaux_duos[other_idx] = new_b
+
+            eval_new = evaluer_equilibre_duos(nouveaux_duos, pool_classement=pool_classement)
+
+            # Si le jumelage courant respecte déjà Haut/Bas, ne proposer que des échanges qui le préservent
+            if eval_base["respect_haut_bas"] and not eval_new["respect_haut_bas"]:
+                continue
+
+            r_pa = rang_map.get(pa, 0)
+            r_pb = rang_map.get(pb, 0)
+            dist_rangs = abs(r_pa - r_pb) if (r_pa and r_pb) else 99
+
+            cle_tri = (
+                len(eval_new["duos_hors_haut_bas"]),
+                eval_new["decalage_rang_max"],
+                round(eval_new["ecart_moy"], 5),
+                dist_rangs,
+                eval_new["decalage_rang_total"],
+                abs(other_idx - duo_idx),
+            )
+
+            candidats_par_paires[cle_paires] = {
+                "duo_idx": duo_idx,
+                "other_idx": other_idx,
+                "joueur_sortant": pa,
+                "joueur_entrant": pb,
+                "rang_sortant": r_pa,
+                "rang_entrant": r_pb,
+                "dist_rangs": dist_rangs,
+                "nouveau_duo_a": new_a,
+                "nouveau_duo_b": new_b,
+                "moy_duo_a": (moy_map.get(new_a[0], 0.625) + moy_map.get(new_a[1], 0.625)) / 2.0,
+                "moy_duo_b": (moy_map.get(new_b[0], 0.625) + moy_map.get(new_b[1], 0.625)) / 2.0,
+                "nouveaux_duos": nouveaux_duos,
+                "eval_new": eval_new,
+                "cle_tri": cle_tri,
+            }
+
+    suggestions = sorted(candidats_par_paires.values(), key=lambda x: x["cle_tri"])
+    return suggestions[:max_suggestions]
+
+
 
 def obtenir_tous_les_joueurs_tournoi(equipes_dict=None):
 
@@ -28667,7 +28848,7 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                 "le **1ᵉʳ** est jumelé au **dernier** (Duo #1), le **2ᵉ** avec l'**avant-dernier** (Duo #2), et ainsi de suite. "
 
-                "Vous pouvez aussi utiliser le bouton de pige au hasard ou ajuster manuellement n'importe quel joueur ci-dessous."
+                "Une étape d'**ajustement équilibré** juste en dessous permet ensuite d'échanger proprement des partenaires tout en préservant l'équilibre Haut / Bas."
 
             )
 
@@ -28707,7 +28888,24 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                     st.session_state[f"nb_duos_select_{mode}{key_suffix}"] = options_nb_duos[0]
 
+                # Clés internes pour les ajustements équilibrés et l'historique d'annulation
+                key_pending_duos = f"_pending_duos_update_{mode}{key_suffix}"
+                key_hist_duos = f"hist_ajustements_duos_{mode}{key_suffix}"
+                key_pool_ref = f"pool_ref_duos_{mode}{key_suffix}"
+                key_adj_cnt = f"cnt_ajustement_duo_{mode}{key_suffix}"
 
+                if key_hist_duos not in st.session_state:
+                    st.session_state[key_hist_duos] = []
+                if key_adj_cnt not in st.session_state:
+                    st.session_state[key_adj_cnt] = 0
+
+                # Appliquer toute mise à jour en attente AVANT l'instanciation des selectboxes de duos
+                pending_duos_upd = st.session_state.pop(key_pending_duos, None)
+                if isinstance(pending_duos_upd, list) and pending_duos_upd:
+                    for d_idx, paire_upd in enumerate(pending_duos_upd):
+                        if isinstance(paire_upd, (list, tuple)) and len(paire_upd) == 2:
+                            st.session_state[f"duo_{d_idx}_j1_{mode}{key_suffix}"] = paire_upd[0]
+                            st.session_state[f"duo_{d_idx}_j2_{mode}{key_suffix}"] = paire_upd[1]
 
                 col_nb_d1, col_nb_d2 = st.columns([1.3, 3])
 
@@ -28738,6 +28936,10 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                         if st.button("⚖️ Jumeler par classement", key=f"btn_jumelage_class_{mode}{key_suffix}", type="primary", use_container_width=True, help="Jumelle équitablement le 1er avec le dernier, le 2e avec l'avant-dernier parmi les joueurs inscrits (avec tirage au sort aléatoire pour les joueurs à égalité de rang et de points)"):
 
                             pool_class = obtenir_joueurs_tries_classement(candidats_double, tirage_au_sort_egalites=True)
+
+                            st.session_state[key_pool_ref] = list(pool_class)
+                            st.session_state[key_hist_duos] = []
+                            st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
 
                             nb_requis = nb_duos_choisi * 2
 
@@ -28771,6 +28973,9 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                             random.shuffle(pool_pige)
 
+                            st.session_state[key_hist_duos] = []
+                            st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+
                             for d_idx in range(nb_duos_choisi):
 
                                 if len(pool_pige) >= 2:
@@ -28795,6 +29000,10 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                                 st.session_state.pop(f"duo_{d_idx}_j2_{mode}{key_suffix}", None)
 
+                            st.session_state.pop(key_pool_ref, None)
+                            st.session_state[key_hist_duos] = []
+                            st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+
                             st.rerun()
 
 
@@ -28809,9 +29018,17 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                     st.success(msg_jum)
 
+                # Maintenir un ordre de référence stable pour l'évaluation de l'équilibre
+                pool_ref_exist = st.session_state.get(key_pool_ref)
+                if (
+                    not isinstance(pool_ref_exist, list)
+                    or len(pool_ref_exist) != len(candidats_double)
+                    or set(pool_ref_exist) != set(candidats_double)
+                ):
+                    pool_ref_exist = obtenir_joueurs_tries_classement(candidats_double, tirage_au_sort_egalites=False)
+                    st.session_state[key_pool_ref] = list(pool_ref_exist)
 
-
-                pool_class_def = obtenir_joueurs_tries_classement(candidats_double)
+                pool_class_def = pool_ref_exist
 
                 nb_requis_def = nb_duos_choisi * 2
 
@@ -28819,9 +29036,22 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
 
                 len_pool_def = len(pool_j_def)
 
+                # Nettoyer les instantanés d'historique incompatibles si le nombre de duos ou la liste des inscrits a changé
+                set_cands_d = set(candidats_double)
+                st.session_state[key_hist_duos] = [
+                    snap for snap in st.session_state.get(key_hist_duos, [])
+                    if isinstance(snap, list)
+                    and len(snap) == nb_duos_choisi
+                    and all(
+                        isinstance(p, (list, tuple)) and len(p) == 2 and p[0] in set_cands_d and p[1] in set_cands_d
+                        for p in snap
+                    )
+                ]
+
 
 
                 duos_selectionnes = []
+                duos_paires = []
 
                 joueurs_dans_duos = []
 
@@ -28958,6 +29188,7 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                             st.markdown(f"🤝 **Duo #{i+1} :** `{duo_nom}` &nbsp;•&nbsp; 📊 *Moyenne combinée :* **{moy_comb:.3f}**")
 
                             duos_selectionnes.append(duo_nom)
+                            duos_paires.append((j1, j2))
 
 
 
@@ -28974,6 +29205,246 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                 else:
 
                     st.success(f"🟢 **{len(participants_finaux)} duos constitués** avec succès ({len(set(joueurs_dans_duos))} joueurs distincts prêts pour le tournoi en double).")
+
+                    # Étape post-jumelage : Tableau de bord d'équilibre (Option C) & Permutations équilibrées (Option A)
+                    if len(duos_paires) >= 2:
+                        eval_eq = evaluer_equilibre_duos(duos_paires, pool_classement=pool_class_def)
+                        hist_ajust = st.session_state.get(key_hist_duos, [])
+                        nb_ajust = len(hist_ajust)
+
+                        st.markdown("###### ⚖️ Révision, équilibre et ajustements des duos")
+
+                        # Tableau de bord d'équilibre (Option C)
+                        if eval_eq["respect_haut_bas"]:
+                            badge_hb_html = "<span style='color:#0f5132; background:#d1e7dd; padding:2px 8px; border-radius:12px; font-weight:700;'>✅ Respectée</span>"
+                            detail_hb = "1 joueur Haut + 1 joueur Bas par duo"
+                        else:
+                            duos_hr_str = ", ".join([f"Duo #{idx_h + 1}" for idx_h in eval_eq["duos_hors_haut_bas"]])
+                            badge_hb_html = f"<span style='color:#842029; background:#f8d7da; padding:2px 8px; border-radius:12px; font-weight:700;'>⚠️ {len(eval_eq['duos_hors_haut_bas'])} duo(s) hors règle</span>"
+                            detail_hb = f"À rééquilibrer : {duos_hr_str}"
+
+                        delta_ec = eval_eq["delta_ecart"]
+                        if abs(delta_ec) < 0.0005:
+                            txt_delta_ec = "Identique au jumelage pur"
+                        elif delta_ec > 0:
+                            txt_delta_ec = f"+{delta_ec:.3f} vs jumelage pur"
+                        else:
+                            txt_delta_ec = f"{delta_ec:.3f} vs jumelage pur"
+
+                        if nb_ajust > 0:
+                            txt_ajust = f"{nb_ajust} échange{'s' if nb_ajust > 1 else ''}"
+                        elif eval_eq["est_jumelage_pur"]:
+                            txt_ajust = "Jumelage pur"
+                        else:
+                            txt_ajust = "Personnalisé"
+
+                        dec_max = eval_eq["decalage_rang_max"]
+                        txt_dec = f"Décalage max : ±{dec_max} rang{'s' if dec_max > 1 else ''}"
+
+                        st.markdown(
+                            f"<div class='saphir-light-card' style='background:#f4f9ff; border:1px solid #b6d4fe; border-radius:10px; padding:12px 16px; margin:6px 0 10px 0; color:#0f172a !important;'>"
+                            f"<div style='display:flex; flex-wrap:wrap; gap:14px; justify-content:space-between; align-items:center;'>"
+                            f"<div><div style='font-size:12px; color:#475569;'>Règle Haut / Bas</div><div style='margin-top:3px;'>{badge_hb_html}</div><div style='font-size:11px; color:#475569; margin-top:3px;'>{detail_hb}</div></div>"
+                            f"<div><div style='font-size:12px; color:#475569;'>Moyennes combinées</div><div style='font-size:16px; font-weight:700; color:#0b3c5d;'>{eval_eq['moy_min']:.3f} – {eval_eq['moy_max']:.3f}</div><div style='font-size:11px; color:#475569;'>Jumelage pur : {eval_eq['moy_min_ideal']:.3f} – {eval_eq['moy_max_ideal']:.3f}</div></div>"
+                            f"<div><div style='font-size:12px; color:#475569;'>Écart global (Max − Min)</div><div style='font-size:16px; font-weight:700; color:#0b3c5d;'>{eval_eq['ecart_moy']:.3f}</div><div style='font-size:11px; color:#475569;'>{txt_delta_ec}</div></div>"
+                            f"<div><div style='font-size:12px; color:#475569;'>Ajustements</div><div style='font-size:16px; font-weight:700; color:#0b3c5d;'>{txt_ajust}</div><div style='font-size:11px; color:#475569;'>{txt_dec}</div></div>"
+                            f"</div></div>",
+                            unsafe_allow_html=True,
+                        )
+
+                        if not eval_eq["respect_haut_bas"]:
+                            duos_hr_str = ", ".join([f"**Duo #{idx_h + 1}**" for idx_h in eval_eq["duos_hors_haut_bas"]])
+                            st.warning(
+                                f"⚠️ {duos_hr_str} regroupe actuellement deux joueurs de la même moitié de classement. "
+                                f"Utilisez l'outil d'ajustement ci-dessous pour rééquilibrer en 1 clic."
+                            )
+
+                        if nb_ajust > 0:
+                            col_undo1, col_undo2, _ = st.columns([1.4, 1.6, 1.5])
+                            with col_undo1:
+                                if st.button(
+                                    "↩️ Annuler le dernier ajustement",
+                                    key=f"btn_undo_last_duo_{mode}{key_suffix}",
+                                    use_container_width=True,
+                                ):
+                                    dernier_snap = st.session_state[key_hist_duos].pop()
+                                    st.session_state[key_pending_duos] = dernier_snap
+                                    st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+                                    st.session_state[f"msg_jumelage_{mode}{key_suffix}"] = "↩️ Dernier ajustement annulé."
+                                    st.rerun()
+                            with col_undo2:
+                                if st.button(
+                                    "⚖️ Revenir au jumelage initial",
+                                    key=f"btn_undo_all_duo_{mode}{key_suffix}",
+                                    use_container_width=True,
+                                ):
+                                    premier_snap = st.session_state[key_hist_duos][0]
+                                    st.session_state[key_hist_duos] = []
+                                    st.session_state[key_pending_duos] = premier_snap
+                                    st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+                                    st.session_state[f"msg_jumelage_{mode}{key_suffix}"] = "⚖️ Retour au jumelage initial effectué."
+                                    st.rerun()
+
+                        # Ajustement ciblé par permutations équilibrées (Option A)
+                        with st.container(border=True):
+                            st.markdown("**🔄 Ajuster un duo (Permutations équilibrées)**")
+                            st.caption(
+                                "Besoin de modifier un jumelage ? Sélectionnez le duo concerné pour voir les échanges "
+                                "les plus équitables avec les duos voisins, tout en préservant l'esprit Haut / Bas."
+                            )
+
+                            placeholder_adj = "— Sélectionner un duo à ajuster —"
+                            options_adj = [placeholder_adj] + [
+                                f"Duo #{idx_d + 1} : {p_a} & {p_b} (Moy {eval_eq['moyennes'][idx_d]:.3f})"
+                                for idx_d, (p_a, p_b) in enumerate(duos_paires)
+                            ]
+                            key_sel_adj = f"sel_duo_ajuster_{mode}{key_suffix}_{st.session_state.get(key_adj_cnt, 0)}"
+                            choix_adj = st.selectbox(
+                                "Duo à ajuster :",
+                                options=options_adj,
+                                index=0,
+                                key=key_sel_adj,
+                                label_visibility="collapsed",
+                            )
+
+                            if choix_adj != placeholder_adj:
+                                duo_sel_idx = options_adj.index(choix_adj) - 1
+                                suggestions = proposer_permutations_equilibrees_duo(
+                                    duos_paires,
+                                    duo_sel_idx,
+                                    pool_classement=pool_class_def,
+                                    max_suggestions=4,
+                                )
+
+                                if not suggestions:
+                                    st.info("ℹ️ Aucune permutation équilibrée supplémentaire disponible pour ce duo.")
+                                else:
+                                    for s_idx, sug in enumerate(suggestions):
+                                        eval_s = sug["eval_new"]
+                                        delta_act = eval_s["ecart_moy"] - eval_eq["ecart_moy"]
+                                        delta_act_str = (
+                                            "identique" if abs(delta_act) < 0.0005 else f"{delta_act:+.3f}"
+                                        )
+                                        badge_top = "⭐ **Recommandé** • " if s_idx == 0 else ""
+                                        badge_hb_s = "✅ Haut/Bas" if eval_s["respect_haut_bas"] else "⚠️ Hors Haut/Bas"
+                                        dist_r = sug["dist_rangs"]
+                                        txt_dist = f"±{dist_r} rang{'s' if dist_r > 1 else ''}"
+                                        na1, na2 = sug["nouveau_duo_a"]
+                                        nb1, nb2 = sug["nouveau_duo_b"]
+
+                                        col_s_info, col_s_btn = st.columns([3.5, 1.1])
+                                        with col_s_info:
+                                            st.markdown(
+                                                f"{badge_top}Échanger **{sug['joueur_sortant']}** (#{sug['rang_sortant']}) ↔ "
+                                                f"**{sug['joueur_entrant']}** (#{sug['rang_entrant']} — Duo #{sug['other_idx'] + 1}) "
+                                                f"&nbsp;•&nbsp; `{txt_dist}` &nbsp;•&nbsp; {badge_hb_s}"
+                                            )
+                                            st.caption(
+                                                f"→ Duo #{duo_sel_idx + 1} : {na1} & {na2} (Moy {sug['moy_duo_a']:.3f})  |  "
+                                                f"Duo #{sug['other_idx'] + 1} : {nb1} & {nb2} (Moy {sug['moy_duo_b']:.3f})  |  "
+                                                f"Écart global : {eval_s['ecart_moy']:.3f} ({delta_act_str})"
+                                            )
+                                        with col_s_btn:
+                                            if st.button(
+                                                "✅ Appliquer",
+                                                key=f"btn_apply_sug_{duo_sel_idx}_{sug['other_idx']}_{s_idx}_{mode}{key_suffix}",
+                                                type="primary" if s_idx == 0 else "secondary",
+                                                use_container_width=True,
+                                            ):
+                                                st.session_state[key_hist_duos].append(list(duos_paires))
+                                                st.session_state[key_pending_duos] = sug["nouveaux_duos"]
+                                                st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+                                                st.session_state[f"msg_jumelage_{mode}{key_suffix}"] = (
+                                                    f"🔄 Échange appliqué : {sug['joueur_sortant']} ↔ {sug['joueur_entrant']} "
+                                                    f"(Duo #{duo_sel_idx + 1} & Duo #{sug['other_idx'] + 1})."
+                                                )
+                                                st.rerun()
+
+                            with st.expander("🔧 Échange manuel ciblé entre deux duos (sans doublon)", expanded=False):
+                                labels_duos_man = [
+                                    f"Duo #{idx_m + 1} : {p_a} & {p_b}"
+                                    for idx_m, (p_a, p_b) in enumerate(duos_paires)
+                                ]
+                                col_m1, col_m2 = st.columns(2)
+                                key_man_a = f"sel_man_duo_a_{mode}{key_suffix}"
+                                if key_man_a in st.session_state and st.session_state[key_man_a] not in range(len(duos_paires)):
+                                    st.session_state[key_man_a] = 0
+                                with col_m1:
+                                    idx_man_a = st.selectbox(
+                                        "Premier duo :",
+                                        options=list(range(len(duos_paires))),
+                                        format_func=lambda idx_x: labels_duos_man[idx_x],
+                                        index=0,
+                                        key=key_man_a,
+                                    )
+                                    pa_1, pa_2 = duos_paires[idx_man_a]
+                                    slot_man_a = st.radio(
+                                        "Joueur à échanger (1er duo) :",
+                                        options=[0, 1],
+                                        format_func=lambda s_x: f"{pa_1 if s_x == 0 else pa_2} (#{eval_eq['rang_map'].get(pa_1 if s_x == 0 else pa_2, '?')})",
+                                        index=1,
+                                        horizontal=True,
+                                        key=f"rad_man_slot_a_{mode}{key_suffix}",
+                                    )
+                                with col_m2:
+                                    options_man_b = [idx_x for idx_x in range(len(duos_paires)) if idx_x != idx_man_a]
+                                    key_man_b = f"sel_man_duo_b_{mode}{key_suffix}"
+                                    if key_man_b in st.session_state and st.session_state[key_man_b] not in options_man_b:
+                                        st.session_state[key_man_b] = options_man_b[0]
+                                    idx_man_b = st.selectbox(
+                                        "Second duo :",
+                                        options=options_man_b,
+                                        format_func=lambda idx_x: labels_duos_man[idx_x],
+                                        index=0,
+                                        key=key_man_b,
+                                    )
+                                    pb_1, pb_2 = duos_paires[idx_man_b]
+                                    slot_man_b = st.radio(
+                                        "Joueur à échanger (2e duo) :",
+                                        options=[0, 1],
+                                        format_func=lambda s_x: f"{pb_1 if s_x == 0 else pb_2} (#{eval_eq['rang_map'].get(pb_1 if s_x == 0 else pb_2, '?')})",
+                                        index=1,
+                                        horizontal=True,
+                                        key=f"rad_man_slot_b_{mode}{key_suffix}",
+                                    )
+
+                                j_a_out = duos_paires[idx_man_a][slot_man_a]
+                                j_b_out = duos_paires[idx_man_b][slot_man_b]
+                                reste_man_a = duos_paires[idx_man_a][1 - slot_man_a]
+                                reste_man_b = duos_paires[idx_man_b][1 - slot_man_b]
+                                rang_m = eval_eq["rang_map"]
+                                new_man_a = (reste_man_a, j_b_out) if rang_m.get(reste_man_a, 9999) <= rang_m.get(j_b_out, 9999) else (j_b_out, reste_man_a)
+                                new_man_b = (reste_man_b, j_a_out) if rang_m.get(reste_man_b, 9999) <= rang_m.get(j_a_out, 9999) else (j_a_out, reste_man_b)
+                                duos_man_preview = list(duos_paires)
+                                duos_man_preview[idx_man_a] = new_man_a
+                                duos_man_preview[idx_man_b] = new_man_b
+                                eval_man = evaluer_equilibre_duos(duos_man_preview, pool_classement=pool_class_def)
+
+                                moy_man_a = (eval_eq["moy_map"].get(new_man_a[0], 0.625) + eval_eq["moy_map"].get(new_man_a[1], 0.625)) / 2.0
+                                moy_man_b = (eval_eq["moy_map"].get(new_man_b[0], 0.625) + eval_eq["moy_map"].get(new_man_b[1], 0.625)) / 2.0
+                                st.caption(
+                                    f"Aperçu : **Duo #{idx_man_a + 1}** → {new_man_a[0]} & {new_man_a[1]} (Moy {moy_man_a:.3f})  |  "
+                                    f"**Duo #{idx_man_b + 1}** → {new_man_b[0]} & {new_man_b[1]} (Moy {moy_man_b:.3f})  |  "
+                                    f"Écart global : **{eval_man['ecart_moy']:.3f}**"
+                                )
+                                if eval_man["respect_haut_bas"]:
+                                    st.success(f"✅ Règle Haut / Bas respectée (décalage max : ±{eval_man['decalage_rang_max']} rang{'s' if eval_man['decalage_rang_max'] > 1 else ''}).")
+                                else:
+                                    st.warning("⚠️ Attention : cet échange regrouperait deux joueurs de la même moitié de classement (Haut/Haut ou Bas/Bas).")
+
+                                if st.button(
+                                    "🔄 Effectuer cet échange manuel",
+                                    key=f"btn_apply_man_swap_{mode}{key_suffix}",
+                                    use_container_width=True,
+                                ):
+                                    st.session_state[key_hist_duos].append(list(duos_paires))
+                                    st.session_state[key_pending_duos] = duos_man_preview
+                                    st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+                                    st.session_state[f"msg_jumelage_{mode}{key_suffix}"] = (
+                                        f"🔄 Échange manuel appliqué : {j_a_out} ↔ {j_b_out} "
+                                        f"(Duo #{idx_man_a + 1} & Duo #{idx_man_b + 1})."
+                                    )
+                                    st.rerun()
 
 
 
