@@ -42273,6 +42273,57 @@ def _afficher_admin_securite():
             else:
                 st.info(f"ℹ️ {msg_pull}")
 
+    st.divider()
+
+    st.markdown("#### 🔄 Redémarrage & mise à jour de l'application (`app.py`)")
+
+    with st.container(border=True):
+        st.caption(
+            "Quitte proprement le serveur Streamlit actuel. Sur Ubuntu avec le service `saphir-app.service` "
+            "(`Restart=always`), l'application redémarre automatiquement après ~5 secondes en récupérant "
+            "la dernière version d'`app.py` depuis GitHub."
+        )
+        try:
+            _mtime_app = datetime.fromtimestamp(os.path.getmtime(__file__)).strftime("%Y-%m-%d %H:%M:%S")
+        except Exception:
+            _mtime_app = "inconnue"
+        _branche_git_loc = ""
+        try:
+            import subprocess as _sp_git_br
+            _res_br = _sp_git_br.run(
+                ["git", "rev-parse", "--abbrev-ref", "HEAD"],
+                cwd=BASE_DIR,
+                capture_output=True,
+                text=True,
+                timeout=2,
+            )
+            if _res_br.returncode == 0 and _res_br.stdout.strip():
+                _branche_git_loc = _res_br.stdout.strip()
+        except Exception:
+            pass
+        _info_ver = f"📄 Dernière modification locale d'`app.py` : `{_mtime_app}`"
+        if _branche_git_loc:
+            _info_ver += f" | 🌿 Branche Git : `{_branche_git_loc}`"
+        st.caption(_info_ver)
+
+        confirmer_redemarrage = st.checkbox(
+            "Je confirme vouloir quitter et redémarrer l'application maintenant",
+            key="chk_confirm_restart_app",
+        )
+        if st.button(
+            "🔄 Quitter et redémarrer app.py (Mise à jour GitHub)",
+            type="primary",
+            use_container_width=True,
+            disabled=not confirmer_redemarrage,
+            key="btn_restart_app_github",
+        ):
+            st.warning(
+                "🔄 Arrêt de l'application en cours... Le service Ubuntu va récupérer la dernière version "
+                "d'`app.py` sur GitHub et redémarrer automatiquement dans environ 5 à 10 secondes. "
+                "Actualisez cette page ensuite."
+            )
+            threading.Timer(1.5, lambda: os._exit(0)).start()
+
 
 def _afficher_admin_avance():
     """Regroupe les onglets avancés d'administration à partir de 🗓️ Saison."""
