@@ -29293,12 +29293,18 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                                 "les plus équitables avec les duos voisins, tout en préservant l'esprit Haut / Bas."
                             )
 
+                            import hashlib
+                            sig_duos = hashlib.md5(
+                                "|".join(f"{p_a}&{p_b}" for p_a, p_b in duos_paires).encode("utf-8")
+                            ).hexdigest()[:8]
+                            adj_cnt_cur = st.session_state.get(key_adj_cnt, 0)
+
                             placeholder_adj = "— Sélectionner un duo à ajuster —"
                             options_adj = [placeholder_adj] + [
                                 f"Duo #{idx_d + 1} : {p_a} & {p_b} (Moy {eval_eq['moyennes'][idx_d]:.3f})"
                                 for idx_d, (p_a, p_b) in enumerate(duos_paires)
                             ]
-                            key_sel_adj = f"sel_duo_ajuster_{mode}{key_suffix}_{st.session_state.get(key_adj_cnt, 0)}"
+                            key_sel_adj = f"sel_duo_ajuster_{mode}{key_suffix}_{adj_cnt_cur}_{sig_duos}"
                             choix_adj = st.selectbox(
                                 "Duo à ajuster :",
                                 options=options_adj,
@@ -29307,7 +29313,7 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                                 label_visibility="collapsed",
                             )
 
-                            if choix_adj != placeholder_adj:
+                            if choix_adj != placeholder_adj and choix_adj in options_adj:
                                 duo_sel_idx = options_adj.index(choix_adj) - 1
                                 suggestions = proposer_permutations_equilibrees_duo(
                                     duos_paires,
@@ -29347,13 +29353,13 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                                         with col_s_btn:
                                             if st.button(
                                                 "✅ Appliquer",
-                                                key=f"btn_apply_sug_{duo_sel_idx}_{sug['other_idx']}_{s_idx}_{mode}{key_suffix}",
+                                                key=f"btn_apply_sug_{duo_sel_idx}_{sug['other_idx']}_{s_idx}_{mode}{key_suffix}_{adj_cnt_cur}_{sig_duos}",
                                                 type="primary" if s_idx == 0 else "secondary",
                                                 use_container_width=True,
                                             ):
                                                 st.session_state[key_hist_duos].append(list(duos_paires))
                                                 st.session_state[key_pending_duos] = sug["nouveaux_duos"]
-                                                st.session_state[key_adj_cnt] = st.session_state.get(key_adj_cnt, 0) + 1
+                                                st.session_state[key_adj_cnt] = adj_cnt_cur + 1
                                                 st.session_state[f"msg_jumelage_{mode}{key_suffix}"] = (
                                                     f"🔄 Échange appliqué : {sug['joueur_sortant']} ↔ {sug['joueur_entrant']} "
                                                     f"(Duo #{duo_sel_idx + 1} & Duo #{sug['other_idx'] + 1})."
@@ -29366,47 +29372,51 @@ def afficher_formulaire_creation_tournoi(mode="simple", key_suffix="", est_edite
                                     for idx_m, (p_a, p_b) in enumerate(duos_paires)
                                 ]
                                 col_m1, col_m2 = st.columns(2)
-                                key_man_a = f"sel_man_duo_a_{mode}{key_suffix}"
-                                if key_man_a in st.session_state and st.session_state[key_man_a] not in range(len(duos_paires)):
-                                    st.session_state[key_man_a] = 0
+                                key_man_a = f"sel_man_duo_a_{mode}{key_suffix}_{adj_cnt_cur}_{sig_duos}"
                                 with col_m1:
                                     idx_man_a = st.selectbox(
                                         "Premier duo :",
                                         options=list(range(len(duos_paires))),
-                                        format_func=lambda idx_x: labels_duos_man[idx_x],
+                                        format_func=lambda idx_x: labels_duos_man[idx_x] if isinstance(idx_x, int) and 0 <= idx_x < len(labels_duos_man) else str(idx_x),
                                         index=0,
                                         key=key_man_a,
                                     )
+                                    if not isinstance(idx_man_a, int) or idx_man_a < 0 or idx_man_a >= len(duos_paires):
+                                        idx_man_a = 0
                                     pa_1, pa_2 = duos_paires[idx_man_a]
                                     slot_man_a = st.radio(
                                         "Joueur à échanger (1er duo) :",
                                         options=[0, 1],
-                                        format_func=lambda s_x: f"{pa_1 if s_x == 0 else pa_2} (#{eval_eq['rang_map'].get(pa_1 if s_x == 0 else pa_2, '?')})",
+                                        format_func=lambda s_x: f"{pa_1 if s_x == 0 else pa_2} (#{eval_eq['rang_map'].get(pa_1 if s_x == 0 else pa_2, '?')})" if s_x in (0, 1) else str(s_x),
                                         index=1,
                                         horizontal=True,
-                                        key=f"rad_man_slot_a_{mode}{key_suffix}",
+                                        key=f"rad_man_slot_a_{mode}{key_suffix}_{adj_cnt_cur}_{sig_duos}_{idx_man_a}",
                                     )
+                                    if not isinstance(slot_man_a, int) or slot_man_a not in (0, 1):
+                                        slot_man_a = 1
                                 with col_m2:
                                     options_man_b = [idx_x for idx_x in range(len(duos_paires)) if idx_x != idx_man_a]
-                                    key_man_b = f"sel_man_duo_b_{mode}{key_suffix}"
-                                    if key_man_b in st.session_state and st.session_state[key_man_b] not in options_man_b:
-                                        st.session_state[key_man_b] = options_man_b[0]
+                                    key_man_b = f"sel_man_duo_b_{mode}{key_suffix}_{adj_cnt_cur}_{sig_duos}_{idx_man_a}"
                                     idx_man_b = st.selectbox(
                                         "Second duo :",
                                         options=options_man_b,
-                                        format_func=lambda idx_x: labels_duos_man[idx_x],
+                                        format_func=lambda idx_x: labels_duos_man[idx_x] if isinstance(idx_x, int) and 0 <= idx_x < len(labels_duos_man) else str(idx_x),
                                         index=0,
                                         key=key_man_b,
                                     )
+                                    if not isinstance(idx_man_b, int) or idx_man_b not in options_man_b:
+                                        idx_man_b = options_man_b[0]
                                     pb_1, pb_2 = duos_paires[idx_man_b]
                                     slot_man_b = st.radio(
                                         "Joueur à échanger (2e duo) :",
                                         options=[0, 1],
-                                        format_func=lambda s_x: f"{pb_1 if s_x == 0 else pb_2} (#{eval_eq['rang_map'].get(pb_1 if s_x == 0 else pb_2, '?')})",
+                                        format_func=lambda s_x: f"{pb_1 if s_x == 0 else pb_2} (#{eval_eq['rang_map'].get(pb_1 if s_x == 0 else pb_2, '?')})" if s_x in (0, 1) else str(s_x),
                                         index=1,
                                         horizontal=True,
-                                        key=f"rad_man_slot_b_{mode}{key_suffix}",
+                                        key=f"rad_man_slot_b_{mode}{key_suffix}_{adj_cnt_cur}_{sig_duos}_{idx_man_b}",
                                     )
+                                    if not isinstance(slot_man_b, int) or slot_man_b not in (0, 1):
+                                        slot_man_b = 1
 
                                 j_a_out = duos_paires[idx_man_a][slot_man_a]
                                 j_b_out = duos_paires[idx_man_b][slot_man_b]
