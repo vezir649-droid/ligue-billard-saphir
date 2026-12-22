@@ -26,9 +26,25 @@ cd "$PROJECT_DIR"
 echo "=== Déploiement LigueBillardSaphir (branche : $BRANCH) ==="
 
 # 1. Vérifier qu'il n'y a pas de modifications locales sur les fichiers de code suivis
-if ! git diff --quiet -- app.py migrate_to_postgres.py requirements.txt schema_postgres.sql scripts/; then
-    echo "Erreur : des modifications locales non commitées existent sur le code. Déploiement annulé." >&2
+if ! git diff --quiet -- migrate_to_postgres.py requirements.txt schema_postgres.sql scripts/; then
+    echo "Erreur : des modifications locales non commitées existent sur le code :" >&2
+    git status --short -- migrate_to_postgres.py requirements.txt schema_postgres.sql scripts/ >&2
+    echo "Déploiement annulé." >&2
     exit 1
+fi
+
+if ! git diff --quiet -- app.py; then
+    git fetch --quiet origin "$BRANCH" || true
+    APP_BLOB="$(git hash-object app.py 2>/dev/null || echo "")"
+    if [[ -n "$APP_BLOB" ]] && git rev-list --objects "HEAD..origin/$BRANCH" 2>/dev/null | awk '{print $1}' | grep -qx "$APP_BLOB"; then
+        echo "Info : app.py a déjà été pré-actualisé au démarrage depuis GitHub ; réalignement Git automatique."
+        git checkout -- app.py
+    else
+        echo "Erreur : des modifications locales non commitées existent sur app.py :" >&2
+        git status --short -- app.py >&2
+        echo "Déploiement annulé." >&2
+        exit 1
+    fi
 fi
 
 # 2. Charger les identifiants PostgreSQL depuis .streamlit/secrets.toml (si non fournis par env)
