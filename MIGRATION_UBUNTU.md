@@ -48,7 +48,12 @@ L'architecture **VirtualBox en mode NAT + Cloudflare Tunnel** rend la VM totalem
 1. Installez et configurez la VM **une seule fois** (section 2 + Cloudflare Tunnel section 3 bis).
 2. Éteignez la VM proprement (`sudo poweroff`).
 3. Dans VirtualBox : **Fichier → Exporter un appareil virtuel → `LigueBillardSaphir.ova`**.
-4. Sur n'importe quel autre PC équipé de VirtualBox : **Fichier → Importer un appareil virtuel**, puis cliquez **Démarrer** — l'application, PostgreSQL et le tunnel HTTPS sont immédiatement en ligne sur votre URL fixe !
+4. Sur n'importe quel autre PC Windows équipé de VirtualBox : **Fichier → Importer un appareil virtuel**, puis exécutez [scripts/setup_windows_host.ps1](scripts/setup_windows_host.ps1) en PowerShell **Administrateur** pour reconfigurer automatiquement le démarrage headless, l'arrêt propre ACPI lors de l'extinction/redémarrage de Windows, la redirection locale `8501` et le maintien éveillé sur secteur :
+   ```powershell
+   Set-ExecutionPolicy -Scope Process Bypass -Force
+   .\scripts\setup_windows_host.ps1 -VmName "LigueBillardSaphir" -EnableLocalPortForward -KeepAwakeOnAC
+   ```
+   *(Vous pouvez aussi passer `-OvaPath "C:\chemin\LigueBillardSaphir.ova"` pour que le script importe l'`.ova` automatiquement.)*
 
 ### Option 2 — Déploiement 1-commande sur une VM Ubuntu vierge (VirtualBox ou VPS Cloud)
 Sur n'importe quelle Ubuntu vierge (même sans `git`) :
