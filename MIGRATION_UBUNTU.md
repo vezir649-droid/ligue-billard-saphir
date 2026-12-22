@@ -90,7 +90,7 @@ Ce script installe et configure automatiquement :
 4. Environnement virtuel `.venv` et dépendances `requirements.txt`
 5. Fichier `.streamlit/secrets.toml` (`chmod 600`)
 6. Import initial des données JSON/CSV dans PostgreSQL (`migrate_to_postgres.py`)
-7. Dossier `/var/backups/saphir` + tâche `cron` quotidienne à `03h30`
+7. Dossier `/var/backups/saphir` + planification `systemd` (`saphir-backup.timer` à `03h30` avec `Persistent=true` + rattrapage au démarrage) et hook d'arrêt (`saphir-shutdown-backup.service`)
 8. Service `systemd` `saphir-app.service` (redémarrage auto au boot)
 9. Règles pare-feu UFW (`22/tcp` et `8501/tcp`)
 
@@ -180,12 +180,15 @@ Ce script garantit un déploiement sûr :
 
 ---
 
-## 5. Stratégie de sauvegarde (3 niveaux)
+## 5. Stratégie de sauvegarde (3 niveaux + arrêt/démarrage Windows)
 
 1. **Niveau 1 — Temps réel (dans `app.py`)** :
-   - Écriture atomique locale + enregistrement immédiat dans PostgreSQL (`public.saphir_files`).
+   - Écriture atomique locale (`os.fsync` + `os.replace`) et enregistrement dans PostgreSQL (`public.saphir_files`).
    - En mode `postgres_github`, sauvegarde asynchrone des fichiers `.json`/`.csv` (sans aucun secret) vers la branche GitHub dédiée **`data-backup`**.
-2. **Niveau 2 — Quotidien automatisé (`scripts/backup_saphir.sh` via `cron` à 03h30)** :
+   - **Flush automatique à l'arrêt** (`atexit` + redémarrage Admin) : toute modification encore en file d'attente est immédiatement poussée vers PostgreSQL local avant la fermeture d'`app.py`.
+2. **Niveau 2 — Quotidien persistant (`saphir-backup.timer`) & arrêt propre de la VM (`saphir-shutdown-backup.service`)** :
+   - **À l'arrêt / redémarrage de la VM** (ex. arrêt de Windows via ACPI `acpipowerbutton`) : `saphir-app.service` s'arrête d'abord (flush `app.py`), puis `saphir-shutdown-backup.service` lance `backup_saphir.sh --shutdown` (dump PostgreSQL local rapide + tentative d'export GitHub `data-backup` bornée à 10 s + `sync` disque) avant l'arrêt de PostgreSQL.
+   - **Quotidien à 03h30 avec rattrapage (`Persistent=true`)** : si le PC Windows était éteint la nuit, `saphir-backup.timer` exécute automatiquement `backup_saphir.sh` peu après le démarrage suivant de la VM.
    - `pg_dump` compressé dans `/var/backups/saphir/saphir_YYYY-MM-DD_HHMM.sql.gz` (rétention **30 jours**).
    - Archive mensuelle conservée **12 mois** dans `/var/backups/saphir/monthly/`.
    - Export propre depuis PostgreSQL (`migrate_to_postgres.py --export-dir`, mots de passe SMTP/GitHub/PG retirés) et `git push` vers la branche GitHub **`data-backup`**.
@@ -194,6 +197,23 @@ Ce script garantit un déploiement sûr :
    - Les données sont répliquées hors de la VM sur GitHub (`data-backup`).
    - Conserver une copie chiffrée de `.streamlit/secrets.toml` dans un gestionnaire de mots de passe.
    - Effectuer un export VirtualBox `.ova` ou un snapshot avant toute mise à jour majeure d'Ubuntu.
+
+### Activer les sauvegardes arrêt/démarrage sur une VM déjà installée
+
+```bash
+cd ~/LigueBillardSaphir
+./scripts/deploy_ubuntu.sh migration-ubuntu-pg
+./scripts/install_systemd_backups.sh
+```
+
+Vérification :
+```bash
+sudo systemctl status saphir-shutdown-backup.service --no-pager
+sudo systemctl status saphir-backup.timer --no-pager
+systemctl list-timers saphir-backup.timer --no-pager
+```
+
+> **Conseil Windows / VirtualBox :** utilisez l'extinction ACPI propre (`VBoxManage controlvm <NomVM> acpipowerbutton`) et laissez un délai d'attente d'au moins **30 à 45 secondes** avant la fermeture de Windows afin qu'Ubuntu termine le dump PostgreSQL et le `sync` disque.
 
 ---
 

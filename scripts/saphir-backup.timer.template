@@ -1,0 +1,11 @@
+[Unit]
+Description=Planification quotidienne Ligue Billard Saphir (avec rattrapage au démarrage si VM éteinte)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00
+RandomizedDelaySec=2min
+Persistent=true
+Unit=saphir-backup.service
+
+[Install]
+WantedBy=timers.target

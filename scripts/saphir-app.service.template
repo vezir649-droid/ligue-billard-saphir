@@ -15,6 +15,7 @@ WorkingDirectory=__PROJECT_DIR__
 ExecStart=__PROJECT_DIR__/scripts/start_saphir_ubuntu.sh
 Restart=always
 RestartSec=5
+TimeoutStopSec=15
 
 [Install]
 WantedBy=multi-user.target

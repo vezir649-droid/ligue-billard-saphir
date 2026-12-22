@@ -1459,6 +1459,11 @@ def _ecrire_texte_atomique(filepath, contenu_texte, creer_bak=True):
     try:
         with open(tmp_path, "w", encoding="utf-8", newline="\n") as f_tmp:
             f_tmp.write(contenu_texte)
+            f_tmp.flush()
+            try:
+                os.fsync(f_tmp.fileno())
+            except OSError:
+                pass
         os.replace(tmp_path, filepath)
     except Exception:
         with open(filepath, "w", encoding="utf-8", newline="\n") as f_direct:
@@ -4269,7 +4274,11 @@ def restaurer_depuis_cloud_au_reveil(forcer=False):
 
 
 
+import atexit
+
 import copy
+
+import sys
 
 import threading
 
@@ -4277,11 +4286,21 @@ import threading
 
 _FILE_MEM_CACHE = {}
 
-_SYNC_GITHUB_LOCK = threading.Lock()
+_SYNC_RUNTIME = sys.modules.get("_saphir_sync_runtime")
+if not isinstance(_SYNC_RUNTIME, dict):
+    _SYNC_RUNTIME = {
+        "lock": threading.Lock(),
+        "timer": None,
+        "pending": {},  # {filepath_ou_ALL: (commit_prefix, nb_tentatives)}
+        "atexit_registered": False,
+    }
+    sys.modules["_saphir_sync_runtime"] = _SYNC_RUNTIME
 
-_SYNC_GITHUB_TIMER = None
+_SYNC_GITHUB_LOCK = _SYNC_RUNTIME["lock"]
 
-_PENDING_SYNC_FILES = {}  # {filepath_ou_ALL: (commit_prefix, nb_tentatives)}
+_SYNC_GITHUB_TIMER = _SYNC_RUNTIME["timer"]
+
+_PENDING_SYNC_FILES = _SYNC_RUNTIME["pending"]
 
 
 
@@ -4345,14 +4364,17 @@ def declencher_sync_github_arriere_plan(delai=1.5, commit_prefix=None, filepath=
 
     def _planifier_timer(secondes):
         global _SYNC_GITHUB_TIMER
-        if _SYNC_GITHUB_TIMER is not None:
+        t_prev = _SYNC_RUNTIME.get("timer")
+        if t_prev is not None:
             try:
-                _SYNC_GITHUB_TIMER.cancel()
+                t_prev.cancel()
             except Exception:
                 pass
-        _SYNC_GITHUB_TIMER = threading.Timer(secondes, _worker)
-        _SYNC_GITHUB_TIMER.daemon = True
-        _SYNC_GITHUB_TIMER.start()
+        t_new = threading.Timer(secondes, _worker)
+        t_new.daemon = True
+        _SYNC_RUNTIME["timer"] = t_new
+        _SYNC_GITHUB_TIMER = t_new
+        t_new.start()
 
     def _worker():
         with _SYNC_GITHUB_LOCK:
@@ -4402,6 +4424,63 @@ def declencher_sync_github_arriere_plan(delai=1.5, commit_prefix=None, filepath=
             _PENDING_SYNC_FILES["__ALL__"] = (commit_prefix, 0)
 
         _planifier_timer(delai_effectif)
+
+
+def flusher_sync_en_attente(includer_github=False):
+    """Force l'enregistrement immédiat vers PostgreSQL local (et optionnellement GitHub)
+    de tous les fichiers en file d'attente avant l'arrêt ou le redémarrage du processus.
+    """
+    global _SYNC_GITHUB_TIMER
+    with _SYNC_GITHUB_LOCK:
+        t_prev = _SYNC_RUNTIME.get("timer")
+        if t_prev is not None:
+            try:
+                t_prev.cancel()
+            except Exception:
+                pass
+            _SYNC_RUNTIME["timer"] = None
+            _SYNC_GITHUB_TIMER = None
+        if not _PENDING_SYNC_FILES:
+            return 0
+        lot_courant = dict(_PENDING_SYNC_FILES)
+        _PENDING_SYNC_FILES.clear()
+
+    mode = obtenir_mode_stockage()
+    nb_flushed = 0
+    if "__ALL__" in lot_courant:
+        pref_all, _ = lot_courant["__ALL__"]
+        if mode in ("postgres_local", "postgres_github"):
+            try:
+                nb_pg, _, _ = synchroniser_tous_les_fichiers_postgres_local(commit_prefix=pref_all)
+                nb_flushed += int(nb_pg or 0)
+            except Exception:
+                pass
+        if includer_github and mode in ("postgres_github", "github"):
+            try:
+                synchroniser_tous_les_fichiers_github_brut(commit_prefix=pref_all)
+            except Exception:
+                pass
+        return nb_flushed
+
+    for fp_item, (pref_item, _) in lot_courant.items():
+        if mode in ("postgres_local", "postgres_github"):
+            try:
+                ok_pg, _ = synchroniser_fichier_postgres_local(fp_item, pref_item, forcer=False)
+                if ok_pg:
+                    nb_flushed += 1
+            except Exception:
+                pass
+        if includer_github and mode in ("postgres_github", "github"):
+            try:
+                synchroniser_fichier_github(fp_item, pref_item, forcer=False)
+            except Exception:
+                pass
+    return nb_flushed
+
+
+if not _SYNC_RUNTIME.get("atexit_registered"):
+    _SYNC_RUNTIME["atexit_registered"] = True
+    atexit.register(lambda: flusher_sync_en_attente(includer_github=False))
 
 
 
@@ -16348,6 +16427,16 @@ def _ecrire_json_atomique(filepath, payload):
     with open(tmp_path, "w", encoding="utf-8") as f_tmp:
 
         json.dump(payload, f_tmp, ensure_ascii=False, indent=4)
+
+        f_tmp.flush()
+
+        try:
+
+            os.fsync(f_tmp.fileno())
+
+        except OSError:
+
+            pass
 
     try:
 
@@ -42803,7 +42892,14 @@ def _afficher_admin_securite():
                 "d'`app.py` sur GitHub et redémarrer automatiquement dans environ 5 à 10 secondes. "
                 "Actualisez cette page ensuite."
             )
-            threading.Timer(1.5, lambda: os._exit(0)).start()
+            def _flush_et_quitter():
+                try:
+                    flusher_sync_en_attente(includer_github=True)
+                except Exception:
+                    pass
+                os._exit(0)
+
+            threading.Timer(1.5, _flush_et_quitter).start()
 
 
 def _afficher_admin_avance():

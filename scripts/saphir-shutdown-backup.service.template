@@ -1,0 +1,21 @@
+[Unit]
+Description=Sauvegarde automatique Ligue Billard Saphir avant arrêt/redémarrage de la VM
+After=postgresql.service network-online.target
+Before=saphir-app.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=__USER__
+Environment="HOME=__HOME__"
+Environment="PROJECT_DIR=__PROJECT_DIR__"
+Environment="BACKUP_DIR=__BACKUP_DIR__"
+WorkingDirectory=__PROJECT_DIR__
+ExecStart=/bin/true
+ExecStop=/bin/bash -lc '__PROJECT_DIR__/scripts/backup_saphir.sh --shutdown >> __BACKUP_DIR__/backup.log 2>&1 || true'
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

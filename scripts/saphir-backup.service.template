@@ -1,0 +1,14 @@
+[Unit]
+Description=Sauvegarde Ligue Billard Saphir (PostgreSQL local + GitHub data-backup)
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+Type=oneshot
+User=__USER__
+Environment="HOME=__HOME__"
+Environment="PROJECT_DIR=__PROJECT_DIR__"
+Environment="BACKUP_DIR=__BACKUP_DIR__"
+WorkingDirectory=__PROJECT_DIR__
+ExecStart=/bin/bash -lc '__PROJECT_DIR__/scripts/backup_saphir.sh >> __BACKUP_DIR__/backup.log 2>&1'

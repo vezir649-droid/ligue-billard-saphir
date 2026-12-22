@@ -179,13 +179,8 @@ else
 fi
 echo "Note : activez UFW après avoir vérifié votre accès SSH avec 'sudo ufw enable'."
 
-# 11. Planification cron quotidienne (03h30)
-CRON_JOB="30 3 * * * PROJECT_DIR=$PROJECT_DIR BACKUP_DIR=$BACKUP_DIR $PROJECT_DIR/scripts/backup_saphir.sh >> $BACKUP_DIR/backup.log 2>&1"
-EXISTING_CRON="$(crontab -l 2>/dev/null || true)"
-if ! echo "$EXISTING_CRON" | grep -q "backup_saphir.sh"; then
-    (echo "$EXISTING_CRON"; echo "$CRON_JOB") | sed '/^[[:space:]]*$/d' | crontab -
-    echo "Tâche cron quotidienne ajoutée (03h30)."
-fi
+# 11. Planification systemd persistante (03h30 + rattrapage au boot) & sauvegarde avant arrêt VM
+SKIP_APP_RESTART=1 "$PROJECT_DIR/scripts/install_systemd_backups.sh"
 
 # 12. Cloudflare Tunnel optionnel (accès HTTPS portable sans ouvrir de port)
 if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
