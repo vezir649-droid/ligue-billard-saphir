@@ -1,7 +1,7 @@
 {
     "date": "10/12/2026",
     "date_match": "10/12/2026",
-    "date_enregistrement": "22/12/2026 à 20:03",
+    "date_enregistrement": "22/12/2026 à 20:19",
     "receveur": "Foxtrot",
     "visiteur": "Delta",
     "choix_rec": "Foxtrot",
@@ -14,37 +14,37 @@
         "j1_rec": {
             "nom": "Sylvain Derasp",
             "present": true,
-            "moyenne": 0.95,
+            "moyenne": 0.961,
             "pts_absent": 7
         },
         "j2_rec": {
             "nom": "Valérie Turcotte",
             "present": true,
-            "moyenne": 0.75,
+            "moyenne": 0.732,
             "pts_absent": 6
         },
         "j3_rec": {
             "nom": "Gabriel Labrecque",
             "present": true,
-            "moyenne": 0.658,
+            "moyenne": 0.667,
             "pts_absent": 5
         },
         "j1_vis": {
             "nom": "Serge Nollet",
             "present": true,
-            "moyenne": 0.875,
+            "moyenne": 0.872,
             "pts_absent": 7
         },
         "j2_vis": {
             "nom": "Marc Savard",
             "present": true,
-            "moyenne": 0.792,
-            "pts_absent": 6
+            "moyenne": 0.836,
+            "pts_absent": 7
         },
         "j3_vis": {
             "nom": "Alain Bellemare",
             "present": true,
-            "moyenne": 0.731,
+            "moyenne": 0.759,
             "pts_absent": 6
         }
     },
@@ -122,6 +122,6 @@
             "joueur_b_absent": false
         }
     },
-    "derniere_mise_a_jour": "20:03:22",
-    "ts_modif": 1797987802.98825
+    "derniere_mise_a_jour": "20:19:17",
+    "ts_modif": 1797988757.7614837
 }
