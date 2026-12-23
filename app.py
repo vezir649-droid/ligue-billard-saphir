@@ -7024,7 +7024,7 @@ def charger_joueurs_stats_csv(filepath=JOUEURS_CSV_FILE):
 
 def obtenir_moyenne_joueur(nom_joueur):
 
-    """Retourne la moyenne officielle du joueur (extraite de saphirbillard.com / joueurs_stats.csv), ou 0.625 par défaut."""
+    """Retourne la moyenne officielle du joueur (joueurs_stats.csv), sinon sa moyenne initiale évaluée (joueurs.json), ou 0.625 par défaut."""
 
     if not nom_joueur:
 
@@ -7037,6 +7037,22 @@ def obtenir_moyenne_joueur(nom_joueur):
     if cle in stats:
 
         return float(stats[cle].get("moyenne", 0.625))
+
+    try:
+        nom_low = str(nom_joueur).strip().lower()
+        for j_r in (charger_registre_joueurs() or []):
+            if not isinstance(j_r, dict):
+                continue
+            nom_r = str(j_r.get("nom") or j_r.get("joueur") or "").strip()
+            if nom_r.lower() == nom_low or normaliser_nom_joueur(nom_r) == cle:
+                m_init = j_r.get("moyenne_initiale")
+                if m_init is not None and str(m_init).strip() != "":
+                    val_m = float(m_init)
+                    if 0.0 <= val_m <= 1.0:
+                        return round(val_m, 3)
+                break
+    except Exception:
+        pass
 
     return 0.625
 
@@ -7396,7 +7412,16 @@ def _normaliser_registre_joueurs(items):
             return "" if s.lower() in ("nan", "none", "null", "undefined") else s
 
         tel_val = re.sub(r"[^0-9+]", "", _clean_str(item.get("telephone", "")))
-        liste_propre.append({
+        moy_init_val = None
+        raw_mi = item.get("moyenne_initiale")
+        if raw_mi is not None and str(raw_mi).strip().lower() not in ("", "nan", "none", "null"):
+            try:
+                f_mi = float(raw_mi)
+                if not math.isnan(f_mi) and 0.0 <= f_mi <= 1.0:
+                    moy_init_val = round(f_mi, 3)
+            except Exception:
+                moy_init_val = None
+        rec_propre = {
             "nom": nom_val,
             "telephone": tel_val,
             "courriel": _clean_str(item.get("courriel", "")),
@@ -7408,7 +7433,10 @@ def _normaliser_registre_joueurs(items):
             "jeudi": bool(item.get("jeudi", True)),
             "contraintes": _clean_str(item.get("contraintes", "")),
             "equipe": _clean_str(item.get("equipe", ""))
-        })
+        }
+        if moy_init_val is not None:
+            rec_propre["moyenne_initiale"] = moy_init_val
+        liste_propre.append(rec_propre)
     return liste_propre
 
 
@@ -7608,7 +7636,11 @@ def sauvegarder_registre_joueurs(liste_joueurs):
                 "mardi": bool(j.get("mardi", True)),
                 "mercredi": bool(j.get("mercredi", True)),
                 "jeudi": bool(j.get("jeudi", True)),
-                "contraintes": j.get("contraintes", "")
+                "contraintes": j.get("contraintes", ""),
+                **(
+                    {"moyenne_initiale": float(j["moyenne_initiale"])}
+                    if j.get("moyenne_initiale") is not None else {}
+                ),
             }
             for j in liste_propre
         ]
@@ -7692,6 +7724,10 @@ def charger_config_saison():
             "mercredi": bool(j_reg.get("mercredi", True)),
             "jeudi": bool(j_reg.get("jeudi", True)),
             "contraintes": str(j_reg.get("contraintes", "") or "").strip(),
+            **(
+                {"moyenne_initiale": float(j_reg["moyenne_initiale"])}
+                if j_reg.get("moyenne_initiale") is not None else {}
+            ),
         })
 
     # Synchroniser également avec equipes_csv au cas où un nouveau joueur y aurait été ajouté manuellement
@@ -8963,6 +8999,20 @@ def verifier_prerequis_repechage(
             rang_val = "Estimé"
             stat_connue = True
             source_stat = "manuel"
+        elif j_reg.get("moyenne_initiale") is not None and str(j_reg.get("moyenne_initiale")).strip() != "":
+            try:
+                moy_val = round(float(j_reg["moyenne_initiale"]), 3)
+                pts_val = 0
+                sem_val = 0
+                rang_val = "Évalué"
+                stat_connue = True
+                source_stat = "evaluation"
+            except Exception:
+                moy_val = 0.750
+                pts_val = 0
+                sem_val = 0
+                rang_val = "Inconnu"
+                joueurs_sans_stats.append(nom_j)
         else:
             moy_val = 0.750
             pts_val = 0
@@ -38344,6 +38394,33 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                 with col_a_st2:
                     n_capitaine = st.checkbox("Capitaine d'équipe 👑", value=False, key=f"{key_prefix}_n_capitaine")
 
+                st.markdown("**📊 Évaluation de la moyenne initiale (nouveau joueur) :**")
+                presets_eval_ajout = {
+                    "⭐ Inconnu standard — 0.750 (Dernier tour • 6 pts/manche)": 0.750,
+                    "🟢 Débutant / Prudent — 0.650 (Dernier tour • 5 pts/manche)": 0.650,
+                    "🔥 Expérimenté reconnu — 0.850 (1ᵉʳ tour • 7 pts/manche)": 0.850,
+                    "✏️ Utiliser la moyenne personnalisée ci-contre": None,
+                }
+                col_ev1, col_ev2 = st.columns([1.8, 1.0])
+                with col_ev1:
+                    n_eval_preset = st.selectbox(
+                        "Calibre évalué :",
+                        options=list(presets_eval_ajout.keys()),
+                        index=0,
+                        key=f"{key_prefix}_n_eval_preset",
+                    )
+                with col_ev2:
+                    n_eval_perso = st.number_input(
+                        "Moy. personnalisée :",
+                        min_value=0.000,
+                        max_value=1.000,
+                        value=0.750,
+                        step=0.005,
+                        format="%.3f",
+                        key=f"{key_prefix}_n_eval_perso",
+                        help="Utilisée si « Moyenne personnalisée » est sélectionné ci-contre. Remplacée automatiquement par la moyenne réelle dès les premiers matchs.",
+                    )
+
                 nd_lun = nd_mar = nd_mer = nd_jeu = True
                 n_contr = ""
                 if not est_mode_inscrits:
@@ -38368,6 +38445,9 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                         st.error(f"❌ Le joueur '{nom_p}' existe déjà dans le registre.")
                     else:
                         eq_fin = autre_eq_txt.strip() if choix_eq_add == "➕ Autre équipe..." else ("" if choix_eq_add.startswith("(Sans") else choix_eq_add)
+                        moy_eval_fin = presets_eval_ajout[n_eval_preset]
+                        if moy_eval_fin is None:
+                            moy_eval_fin = round(float(n_eval_perso), 3)
                         nouveau_rec = {
                             "nom": nom_p,
                             "telephone": n_tel.strip(),
@@ -38379,12 +38459,13 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                             "mercredi": bool(nd_mer),
                             "jeudi": bool(nd_jeu),
                             "contraintes": n_contr.strip(),
-                            "equipe": eq_fin
+                            "equipe": eq_fin,
+                            "moyenne_initiale": moy_eval_fin,
                         }
                         registre_actuel.append(nouveau_rec)
                         sauvegarder_registre_joueurs(registre_actuel)
                         _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
-                        st.success(f"✅ Le joueur '{nom_p}' a été ajouté avec succès au registre officiel !")
+                        st.success(f"✅ Le joueur '{nom_p}' a été ajouté avec une moyenne initiale évaluée de `{moy_eval_fin:.3f}` !")
                         time.sleep(0.8)
                         st.rerun()
 
@@ -38480,6 +38561,7 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
             "Actif": est_a,
             "Capitaine": bool(j_it.get("capitaine", False)),
             "Équipe": str(j_it.get("equipe", "")).strip(),
+            "Moy. évaluée": float(j_it["moyenne_initiale"]) if j_it.get("moyenne_initiale") is not None else None,
             "Téléphone": str(j_it.get("telephone", "")).strip(),
             "Courriel": str(j_it.get("courriel", "")).strip(),
         }
@@ -38499,6 +38581,7 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
             "Actif": True,
             "Capitaine": False,
             "Équipe": "Alpha",
+            "Moy. évaluée": 0.750,
             "Téléphone": "",
             "Courriel": "",
         }
@@ -38517,6 +38600,15 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
         "Actif": st.column_config.CheckboxColumn("Actif", default=True, width="small"),
         "Capitaine": st.column_config.CheckboxColumn("Capitaine 👑", default=False, width="small"),
         "Équipe": st.column_config.TextColumn("Équipe", required=False, width="small"),
+        "Moy. évaluée": st.column_config.NumberColumn(
+            "Moy. évaluée",
+            min_value=0.000,
+            max_value=1.000,
+            step=0.005,
+            format="%.3f",
+            width="small",
+            help="Moyenne initiale évaluée pour un nouveau joueur sans stats (0.650 / 0.750 / 0.850). Laisser vide si le joueur a déjà ses stats officielles.",
+        ),
         "Téléphone": st.column_config.TextColumn("Téléphone", width="small"),
         "Courriel": st.column_config.TextColumn("Courriel", width="medium"),
     }
@@ -38576,7 +38668,17 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                 if contr_j.lower() in ("nan", "none", "null", "undefined"):
                     contr_j = ""
 
-            nouv_joueurs_dict[cle_j] = {
+            raw_moy_ev = r_j.get("Moy. évaluée")
+            moy_ev_val = None
+            if raw_moy_ev is not None and pd.notna(raw_moy_ev) and str(raw_moy_ev).strip() != "":
+                try:
+                    f_ev = float(raw_moy_ev)
+                    if 0.0 <= f_ev <= 1.0:
+                        moy_ev_val = round(f_ev, 3)
+                except Exception:
+                    moy_ev_val = None
+
+            rec_save_j = {
                 "nom": nom_j,
                 "telephone": tel_j,
                 "courriel": courriel_j,
@@ -38589,6 +38691,9 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                 "contraintes": contr_j,
                 "equipe": eq_j,
             }
+            if moy_ev_val is not None:
+                rec_save_j["moyenne_initiale"] = moy_ev_val
+            nouv_joueurs_dict[cle_j] = rec_save_j
 
         liste_finale_sauvegardee = list(nouv_joueurs_dict.values())
         sauvegarder_registre_joueurs(liste_finale_sauvegardee)
