@@ -8875,14 +8875,17 @@ def verifier_prerequis_repechage(
     participants_noms=None,
     moyennes_manuelles=None,
     noms_equipes_capitaines=None,
+    capitaines_forces=None,
 ):
     """Vérifie que TOUS les joueurs participants sont connus, inscrits, actifs et dotés de stats/moyennes validées.
+    Si capitaines_forces (liste/set de noms) est fourni, ces joueurs sont désignés comme capitaines pour ce tirage.
     Retourne un dict complet {pret, erreurs, avertissements, nb_capitaines, nb_requis, participants, capitaines, joueurs_sans_stats, actifs_tous}.
     """
     stats_csv = stats_joueurs if isinstance(stats_joueurs, dict) else {}
     stats_hist = _extraire_stats_connues_historique(historique_matchs) if historique_matchs else {}
     moy_man = {str(k).strip().lower(): float(v) for k, v in (moyennes_manuelles or {}).items() if v is not None}
     noms_eq_cap = {str(k).strip().lower(): str(v).strip() for k, v in (noms_equipes_capitaines or {}).items() if str(v or "").strip()}
+    caps_forces_set = {str(n).strip().lower() for n in (capitaines_forces or []) if str(n or "").strip()} if capitaines_forces is not None else None
 
     erreurs = []
     avertissements = []
@@ -8971,10 +8974,11 @@ def verifier_prerequis_repechage(
         jours_ok = sorted(list({0, 1, 2, 3} - c_parsed["jours_indispo"]))
         dispo_txt = ", ".join(noms_jours_courts[d] for d in jours_ok) if jours_ok else "Aucun"
 
+        est_cap_p = (nom_j.lower() in caps_forces_set) if caps_forces_set is not None else bool(j_reg.get("capitaine", False))
         participants.append({
             "nom": nom_j,
             "equipe_actuelle": str(j_reg.get("equipe", "") or "").strip(),
-            "capitaine": bool(j_reg.get("capitaine", False)),
+            "capitaine": est_cap_p,
             "telephone": str(j_reg.get("telephone", "") or "").strip(),
             "courriel": str(j_reg.get("courriel", "") or "").strip(),
             "moyenne": round(moy_val, 3),
@@ -9097,6 +9101,47 @@ def preparer_tiers_repechage(participants, nb_equipes, surcharges_tiers=None):
             )
 
     return groupes, None
+
+
+def tirer_capitaines_aleatoires(participants_noms, nb_equipes, noms_equipes=None, seed=None):
+    """Tire aléatoirement nb_equipes capitaines distincts parmi les joueurs participants connus
+    et les associe aux noms d'équipes (Alpha, Bravo, ...).
+    Retourne un dict ordonné {nom_equipe: nom_capitaine}.
+    """
+    import random
+    n_eq = int(nb_equipes or 0)
+    pool = [str(n).strip() for n in (participants_noms or []) if str(n or "").strip()]
+    if n_eq < 2 or len(pool) < n_eq:
+        return {}
+    rng = random.Random(seed) if seed is not None else random.SystemRandom()
+    caps_choisis = rng.sample(pool, n_eq)
+    if noms_equipes and len(noms_equipes) >= n_eq:
+        eq_list = list(noms_equipes[:n_eq])
+    else:
+        eq_list = [
+            _NOMS_EQUIPES_DEFAUT_DRAFT[i] if i < len(_NOMS_EQUIPES_DEFAUT_DRAFT) else f"Equipe_{i+1}"
+            for i in range(n_eq)
+        ]
+    return {eq_list[i]: caps_choisis[i] for i in range(n_eq)}
+
+
+def reassigner_un_capitaine_aleatoire(capitaines_par_equipe, participants_noms, equipe_cible, seed=None):
+    """Réassigne aléatoirement le capitaine d'une équipe précise parmi les autres participants non-capitaines."""
+    import random
+    if not isinstance(capitaines_par_equipe, dict) or equipe_cible not in capitaines_par_equipe:
+        return dict(capitaines_par_equipe or {}), None
+    actuels_low = {str(v).strip().lower() for v in capitaines_par_equipe.values() if v}
+    candidats = [
+        str(n).strip() for n in (participants_noms or [])
+        if str(n or "").strip() and str(n).strip().lower() not in actuels_low
+    ]
+    if not candidats:
+        return dict(capitaines_par_equipe), None
+    rng = random.Random(seed) if seed is not None else random.SystemRandom()
+    nouveau_cap = rng.choice(candidats)
+    nouv_map = dict(capitaines_par_equipe)
+    nouv_map[equipe_cible] = nouveau_cap
+    return nouv_map, nouveau_cap
 
 
 def generer_ordre_aleatoire_capitaines(equipes_liste, seed=None):
@@ -38796,22 +38841,113 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             return
 
         # Permettre de sélectionner exactement les participants si le registre contient des remplaçants en surplus
+        nb_eq_def = max(2, len(actifs_noms) // 3)
+        nb_cap_reg = len(caps_actifs_noms)
+
+        mode_caps_sel = st.radio(
+            "Désignation des capitaines pour cette nouvelle saison :",
+            options=[
+                "🎲 Tirage aléatoire des capitaines (début de saison)",
+                "👑 Conserver les capitaines déjà inscrits dans joueurs.json",
+            ],
+            index=0,
+            horizontal=True,
+            key=f"{key_prefix}_mode_selection_capitaines",
+        )
+        est_caps_aleatoires = mode_caps_sel.startswith("🎲")
+
         participants_choisis = list(actifs_noms)
-        nb_cap_init = len(caps_actifs_noms)
-        if nb_cap_init >= 2 and len(actifs_noms) != nb_cap_init * 3:
+        nb_eq_cible = nb_eq_def if est_caps_aleatoires else (nb_cap_reg if nb_cap_reg >= 2 else nb_eq_def)
+        if nb_eq_cible >= 2 and len(actifs_noms) != nb_eq_cible * 3:
             st.markdown("##### 1️⃣ Confirmer la liste exacte des joueurs participants connus")
-            if len(actifs_noms) > nb_cap_init * 3:
+            if len(actifs_noms) > nb_eq_cible * 3:
                 st.caption(
-                    f"Il y a **{len(actifs_noms)} joueurs actifs** pour **{nb_cap_init} capitaines** "
-                    f"({nb_cap_init * 3} places titulaires). Sélectionnez exactement les **{nb_cap_init * 3} participants** "
+                    f"Il y a **{len(actifs_noms)} joueurs actifs** pour **{nb_eq_cible} équipes** "
+                    f"({nb_eq_cible * 3} places titulaires). Sélectionnez exactement les **{nb_eq_cible * 3} participants** "
                     "(les joueurs non sélectionnés resteront actifs comme remplaçants)."
                 )
             participants_choisis = st.multiselect(
-                f"Joueurs participants au repêchage ({nb_cap_init * 3} requis pour {nb_cap_init} équipes) :",
+                f"Joueurs participants au repêchage ({nb_eq_cible * 3} requis pour {nb_eq_cible} équipes) :",
                 options=actifs_noms,
-                default=actifs_noms,
+                default=actifs_noms[: nb_eq_cible * 3] if len(actifs_noms) > nb_eq_cible * 3 else actifs_noms,
                 key=f"{key_prefix}_multiselect_participants",
             )
+
+        # Tirage aléatoire des capitaines (avec réassignation au dé 🎲 globale ou par équipe)
+        caps_forces_noms = None
+        noms_eq_cap_auto = {}
+        if est_caps_aleatoires:
+            nb_eq_alea = len(participants_choisis) // 3
+            k_caps_alea = f"{key_prefix}_caps_aleatoires_map"
+            k_caps_tirages = f"{key_prefix}_caps_aleatoires_nb_tirages"
+            k_caps_ts = f"{key_prefix}_caps_aleatoires_ts"
+            caps_map_cur = st.session_state.get(k_caps_alea)
+
+            # Vérifier si un premier tirage aléatoire doit être effectué (ou si les participants ont changé)
+            p_set_low = {p.lower() for p in participants_choisis}
+            tirage_invalide = (
+                not isinstance(caps_map_cur, dict)
+                or len(caps_map_cur) != nb_eq_alea
+                or any(str(v).strip().lower() not in p_set_low for v in caps_map_cur.values())
+            )
+            if nb_eq_alea >= 2 and tirage_invalide:
+                caps_map_cur = tirer_capitaines_aleatoires(participants_choisis, nb_eq_alea)
+                st.session_state[k_caps_alea] = caps_map_cur
+                st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
+                st.session_state[k_caps_ts] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+
+            if isinstance(caps_map_cur, dict) and len(caps_map_cur) >= 2:
+                with st.container(border=True):
+                    c_dc1, c_dc2 = st.columns([2.2, 1.5])
+                    with c_dc1:
+                        st.markdown(
+                            f"##### 🎲 Sélection aléatoire des {len(caps_map_cur)} capitaines "
+                            f"*(tirage #{st.session_state.get(k_caps_tirages, 1)} • {st.session_state.get(k_caps_ts, '')})*"
+                        )
+                        st.caption("Cliquez sur le dé **🎲** pour réassigner tous les capitaines ou cliquez sur **🎲** à côté d'une équipe pour réassigner uniquement ce capitaine.")
+                    with c_dc2:
+                        st.write("")
+                        if st.button(
+                            "🎲 Réassigner tous les capitaines",
+                            type="primary",
+                            use_container_width=True,
+                            key=f"{key_prefix}_btn_reroll_all_caps",
+                        ):
+                            nouv_map = tirer_capitaines_aleatoires(
+                                participants_choisis,
+                                nb_eq_alea,
+                                noms_equipes=list(caps_map_cur.keys()),
+                            )
+                            st.session_state[k_caps_alea] = nouv_map
+                            st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
+                            st.session_state[k_caps_ts] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+                            st.session_state.pop(f"{key_prefix}_noms_eq_surch", None)
+                            st.rerun()
+
+                    # Grille des capitaines tirés avec bouton dé 🎲 individuel par équipe
+                    cols_cap_d = st.columns(min(4, len(caps_map_cur)))
+                    for idx_ce, (eq_ce, cap_ce) in enumerate(caps_map_cur.items()):
+                        with cols_cap_d[idx_ce % len(cols_cap_d)]:
+                            c_lbl_ce, c_die_ce = st.columns([3.2, 1.0])
+                            with c_lbl_ce:
+                                st.markdown(f"**{eq_ce}** : 👑 {cap_ce}")
+                            with c_die_ce:
+                                if st.button(
+                                    "🎲",
+                                    key=f"{key_prefix}_reroll_cap_{eq_ce}",
+                                    help=f"Lancer le dé pour réassigner le capitaine de {eq_ce}",
+                                    use_container_width=True,
+                                ):
+                                    nouv_m_u, _ = reassigner_un_capitaine_aleatoire(
+                                        caps_map_cur, participants_choisis, eq_ce
+                                    )
+                                    st.session_state[k_caps_alea] = nouv_m_u
+                                    st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
+                                    st.session_state[k_caps_ts] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+                                    st.rerun()
+
+                caps_forces_noms = list(caps_map_cur.values())
+                noms_eq_cap_auto = {str(cap_v).strip().lower(): eq_k for eq_k, cap_v in caps_map_cur.items()}
 
         # Vérification des joueurs sans statistiques connues -> saisie/confirmation obligatoire avant démarrage
         verif_sans_man = verifier_prerequis_repechage(
@@ -38819,6 +38955,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             stats_joueurs=stats_csv,
             historique_matchs=hist_matchs,
             participants_noms=participants_choisis,
+            capitaines_forces=caps_forces_noms,
         )
         moyennes_manuelles = {}
         if verif_sans_man["joueurs_sans_stats"]:
@@ -38866,7 +39003,8 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                     moyennes_manuelles = valeurs_saisies_man
 
         # Noms d'équipes personnalisables dans les options avancées
-        noms_eq_surch = st.session_state.get(f"{key_prefix}_noms_eq_surch", {})
+        noms_eq_surch = dict(noms_eq_cap_auto)
+        noms_eq_surch.update(st.session_state.get(f"{key_prefix}_noms_eq_surch", {}))
         verif = verifier_prerequis_repechage(
             registre_actuel,
             stats_joueurs=stats_csv,
@@ -38874,6 +39012,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             participants_noms=participants_choisis,
             moyennes_manuelles=moyennes_manuelles,
             noms_equipes_capitaines=noms_eq_surch,
+            capitaines_forces=caps_forces_noms,
         )
 
         # Indicateurs de prérequis
@@ -38944,13 +39083,16 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 surcharges_tours[str(r_adj["Joueur"])] = 1 if str(r_adj["Tour de sélection"]).startswith("1") else 2
 
         # Re-valider avec les éventuels noms d'équipes modifiés
+        noms_eq_fin = dict(noms_eq_cap_auto)
+        noms_eq_fin.update(st.session_state.get(f"{key_prefix}_noms_eq_surch", {}))
         verif_fin = verifier_prerequis_repechage(
             registre_actuel,
             stats_joueurs=stats_csv,
             historique_matchs=hist_matchs,
             participants_noms=participants_choisis,
             moyennes_manuelles=moyennes_manuelles,
-            noms_equipes_capitaines=st.session_state.get(f"{key_prefix}_noms_eq_surch", {}),
+            noms_equipes_capitaines=noms_eq_fin,
+            capitaines_forces=caps_forces_noms,
         )
         groupes_dict, err_groupes = preparer_tiers_repechage(
             verif_fin["participants"],
@@ -39128,7 +39270,21 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
         )
 
         # Grille des joueurs disponibles (non-capitaines uniquement) avec stats & compatibilité contraintes L-M-M-J
-        st.markdown(f"##### Joueurs disponibles — {titres_tours_map[t_actif]} ({len(dispos_t)} restant(s))")
+        c_hd_d1, c_hd_d2 = st.columns([2.4, 1.2])
+        with c_hd_d1:
+            st.markdown(f"##### Joueurs disponibles — {titres_tours_map[t_actif]} ({len(dispos_t)} restant(s))")
+        with c_hd_d2:
+            if dispos_t and st.button(
+                "🎲 Choisir au hasard (dé)",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_random_pick_{t_actif}_{eq_active}",
+                help="Tire au sort un joueur disponible dans ce tour pour le capitaine courant.",
+            ):
+                import random as _rnd_pick
+                cand_alea = _rnd_pick.SystemRandom().choice(dispos_t)
+                ok_ch, msg_ch = appliquer_choix_repechage(etat_draft, cand_alea)
+                if ok_ch:
+                    _sauver_et_recharger(etat_draft)
         cols_disp = st.columns(2)
         eq_obj_actif = eq_map[eq_active]
         for idx_d, nom_cand in enumerate(dispos_t):
@@ -39186,12 +39342,16 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 key=f"{key_prefix}_btn_valider_equipes_officielles",
             ):
                 eq_finales = bilan_cur["equipes_dict"]
+                caps_finaux_low = {str(obj.get("capitaine", "")).strip().lower() for obj in eq_map.values() if obj.get("capitaine")}
+                for j_r in registre_actuel:
+                    if isinstance(j_r, dict):
+                        j_r["capitaine"] = (str(j_r.get("nom", "")).strip().lower() in caps_finaux_low)
                 ok_sv, msg_sv = sauvegarder_equipes_csv(eq_finales)
                 if ok_sv:
                     _synchroniser_equipes_vers_registre(eq_finales, cfg_s=charger_config_saison(), registre_actuel=registre_actuel)
                     _bump_editeur_joueurs("adm_equipes", "editor_equipes_saison", "editor_joueurs_registre")
                     st.success(
-                        f"✅ {len(eq_finales)} équipes enregistrées officiellement dans `equipes-saphir.csv`, `joueurs.json` et `config_saison.json` ! "
+                        f"✅ {len(eq_finales)} équipes et leurs capitaines enregistrés officiellement dans `equipes-saphir.csv`, `joueurs.json` et `config_saison.json` ! "
                         "Étape suivante : saisissez les disponibilités dans **3️⃣ Contraintes joueurs**, puis générez l'horaire dans **4️⃣ Début de saison & Horaire**."
                     )
                     time.sleep(1.0)
