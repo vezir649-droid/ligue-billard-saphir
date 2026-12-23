@@ -8913,7 +8913,7 @@ def verifier_prerequis_repechage(
             stat_connue = True
             source_stat = "manuel"
         else:
-            moy_val = 0.625
+            moy_val = 0.750
             pts_val = 0
             sem_val = 0
             rang_val = "Inconnu"
@@ -38744,7 +38744,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
         caps_actifs_noms = [str(j.get("nom") or "").strip() for j in verif_init["actifs_tous"] if bool(j.get("capitaine", False))]
 
         if not actifs_noms:
-            st.error("❌ Aucun joueur actif n'est inscrit dans `👥 Joueurs & Contraintes`.")
+            st.error("❌ Aucun joueur actif n'est inscrit dans `1️⃣ Joueurs inscrits`.")
             return
 
         # Permettre de sélectionner exactement les participants si le registre contient des remplaçants en surplus
@@ -38778,21 +38778,37 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 st.warning(
                     f"⚠️ **{len(verif_sans_man['joueurs_sans_stats'])} joueur(s) participant(s) sans statistiques connues** "
                     "(absents de `joueurs_stats.csv` et de l'historique). Pour garantir que tous les participants sont connus et "
-                    "correctement classés, saisissez leur moyenne estimée puis cochez la confirmation :"
+                    "correctement classés, choisissez leur calibre initial *(recommandé : **0.750** — Dernier tour)* puis cochez la confirmation :"
                 )
+                presets_moy = {
+                    "⭐ Inconnu standard — 0.750 (Dernier tour • 6 pts/manche)": 0.750,
+                    "🟢 Débutant / Prudent — 0.650 (Dernier tour • 5 pts/manche)": 0.650,
+                    "🔥 Expérimenté reconnu — 0.850 (1ᵉʳ tour • 7 pts/manche)": 0.850,
+                    "✏️ Moyenne personnalisée...": None,
+                }
                 cols_m = st.columns(min(3, len(verif_sans_man["joueurs_sans_stats"])))
                 valeurs_saisies_man = {}
                 for i_ns, nom_ns in enumerate(verif_sans_man["joueurs_sans_stats"]):
                     with cols_m[i_ns % len(cols_m)]:
-                        valeurs_saisies_man[nom_ns] = st.number_input(
-                            f"Moyenne estimée — {nom_ns} :",
-                            min_value=0.000,
-                            max_value=1.000,
-                            value=0.625,
-                            step=0.005,
-                            format="%.3f",
-                            key=f"{key_prefix}_moy_man_{nom_ns}",
+                        choix_preset = st.selectbox(
+                            f"Calibre initial — {nom_ns} :",
+                            options=list(presets_moy.keys()),
+                            index=0,
+                            key=f"{key_prefix}_preset_moy_{nom_ns}",
                         )
+                        val_preset = presets_moy[choix_preset]
+                        if val_preset is None:
+                            valeurs_saisies_man[nom_ns] = st.number_input(
+                                f"Moyenne personnalisée — {nom_ns} :",
+                                min_value=0.000,
+                                max_value=1.000,
+                                value=0.750,
+                                step=0.005,
+                                format="%.3f",
+                                key=f"{key_prefix}_moy_man_{nom_ns}",
+                            )
+                        else:
+                            valeurs_saisies_man[nom_ns] = val_preset
                 confirmer_man = st.checkbox(
                     "✅ Je confirme que ces joueurs sont connus et que leurs moyennes estimées sont validées pour le classement",
                     value=False,
