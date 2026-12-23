@@ -39646,8 +39646,8 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
 
     st.markdown("##### 📅 Choisir le type de saison et la date de début de l'horaire")
     st.caption(
-        "Sélectionnez **🍂 Horaire d'Automne** ou **❄️ Horaire d'Hiver**, puis indiquez la **date exacte de début** "
-        "de cette saison au format `JJ/MM/AAAA`."
+        "Les saisons débutent chaque année en **❄️ Hiver** (janvier), suivies de la saison d'**🍂 Automne** (septembre). "
+        "Sélectionnez la saison à préparer puis indiquez sa **date exacte de début** au format `JJ/MM/AAAA`."
     )
 
     # Appliquer toute date en attente AVANT l'instanciation du widget st.date_input
@@ -39655,34 +39655,29 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     if _pending_dk in st.session_state:
         st.session_state[f"{key_prefix}_date_debut_input"] = st.session_state.pop(_pending_dk)
 
-    # Sélecteur de type de saison (Automne / Hiver)
-    _typ_init_def = "🍂 Automne" if (isinstance(date_deb_init, date) and date_deb_init.month >= 7) else "❄️ Hiver"
+    # Sélecteur de type de saison : Hiver d'abord (début d'année), puis Automne
+    _opt_hiv = "❄️ Hiver (début d'année)"
+    _opt_aut = "🍂 Automne"
+    _typ_init_def = _opt_aut if (isinstance(date_deb_init, date) and date_deb_init.month >= 7) else _opt_hiv
     _radio_k = f"{key_prefix}_type_saison_radio"
     _prev_typ_k = f"{key_prefix}_type_saison_prev"
     _date_k = f"{key_prefix}_date_debut_input"
 
     type_saison_choisi = st.radio(
         "Type d'horaire à préparer :",
-        options=["🍂 Automne", "❄️ Hiver"],
-        index=0 if _typ_init_def == "🍂 Automne" else 1,
+        options=[_opt_hiv, _opt_aut],
+        index=0 if _typ_init_def == _opt_hiv else 1,
         horizontal=True,
         key=_radio_k,
     )
-    est_mode_automne = (type_saison_choisi == "🍂 Automne")
+    est_mode_automne = (type_saison_choisi == _opt_aut)
 
-    # Si l'utilisateur vient de basculer vers Automne (ou Hiver), demander explicitement la date de début
-    # si la date actuelle ne correspond pas à la période choisie
+    # Lors d'un changement de type de saison (Hiver <-> Automne), demander explicitement la date de début
     if st.session_state.get(_prev_typ_k) is not None and st.session_state.get(_prev_typ_k) != type_saison_choisi:
-        d_cur_w = st.session_state.get(_date_k)
-        if est_mode_automne:
-            # Pour un horaire d'Automne : toujours demander explicitement la date de début
-            st.session_state[_date_k] = None
-        else:
-            if isinstance(d_cur_w, date) and d_cur_w.month >= 7:
-                st.session_state[_date_k] = None
+        st.session_state[_date_k] = None
     st.session_state[_prev_typ_k] = type_saison_choisi
 
-    # Valeur initiale du date_input : pour Automne, vide (demande explicite) si la date enregistrée n'est pas en Automne
+    # Valeur initiale du date_input : vide (demande explicite) si la date enregistrée ne correspond pas à la saison sélectionnée
     if _date_k not in st.session_state:
         if est_mode_automne:
             val_def_widget = date_deb_init if (isinstance(date_deb_init, date) and date_deb_init.month >= 7) else None
