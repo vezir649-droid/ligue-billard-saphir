@@ -1,15 +1,20 @@
 {
-    "date": "10/12/2026",
-    "date_match": "10/12/2026",
-    "date_enregistrement": "22/12/2026 à 20:19",
+    "date": "22/12/2026",
+    "date_match": "22/12/2026",
+    "date_enregistrement": "22/12/2026 à 20:20",
+    "derniere_mise_a_jour": "20:20:09",
     "receveur": "Foxtrot",
     "visiteur": "Delta",
     "choix_rec": "Foxtrot",
     "choix_vis": "Delta",
+    "input_custom_rec": "",
+    "input_custom_vis": "",
     "sel_j1_rec": "Sylvain Derasp",
     "sel_j2_rec": "Valérie Turcotte",
+    "sel_j3_rec": "Gabriel Labrecque",
     "sel_j1_vis": "Serge Nollet",
     "sel_j2_vis": "Marc Savard",
+    "sel_j3_vis": "Alain Bellemare",
     "joueurs": {
         "j1_rec": {
             "nom": "Sylvain Derasp",
@@ -52,76 +57,77 @@
         "1": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Sylvain Derasp",
+            "joueur_b": "Serge Nollet",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "2": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Valérie Turcotte",
+            "joueur_b": "Marc Savard",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "3": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Gabriel Labrecque",
+            "joueur_b": "Alain Bellemare",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "4": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Sylvain Derasp",
+            "joueur_b": "Marc Savard",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "5": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Valérie Turcotte",
+            "joueur_b": "Alain Bellemare",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "6": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Gabriel Labrecque",
+            "joueur_b": "Serge Nollet",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "7": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Sylvain Derasp",
+            "joueur_b": "Alain Bellemare",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "8": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Valérie Turcotte",
+            "joueur_b": "Serge Nollet",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         },
         "9": {
             "score_a": 0,
             "score_b": 0,
-            "joueur_a": "",
-            "joueur_b": "",
+            "joueur_a": "Gabriel Labrecque",
+            "joueur_b": "Marc Savard",
             "joueur_a_absent": false,
             "joueur_b_absent": false
         }
     },
-    "derniere_mise_a_jour": "20:19:17",
-    "ts_modif": 1797988757.7614837
+    "total_receveur": 0,
+    "total_visiteur": 0,
+    "ts_modif": 1797988809.7671702
 }
