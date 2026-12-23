@@ -375,47 +375,182 @@ def charger_image_saphir_base64(rel_path, max_taille=(1280, 640), fmt="JPEG", qu
 
 
 _SLUGS_EQUIPES_SAPHIR = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel")
+_EXTENSIONS_LOGOS_EQUIPES = (".png", ".webp", ".jpg", ".jpeg")
 
 
-def _slug_equipe_saphir(nom_equipe):
-    """Retourne le nom de fichier d'écusson d'équipe correspondant (alpha..hotel) ou ''."""
+def _normaliser_cle_logo_equipe(texte):
+    """Normalise un nom d'équipe ou de fichier en clé ASCII alphanumérique."""
     import unicodedata
-    txt = str(nom_equipe or "").strip()
+    txt = str(texte or "").strip()
     if not txt:
         return ""
     txt_norm = unicodedata.normalize("NFKD", txt)
-    txt_ascii = "".join(c for c in txt_norm if not unicodedata.combining(c)).lower()
+    return "".join(c for c in txt_norm if not unicodedata.combining(c)).lower()
+
+
+def _decouvrir_logos_equipes_saphir():
+    """Découvre dynamiquement les fichiers de logos présents dans static/saphir/equipes/."""
+    logos_map = {}
+    dossiers = [
+        os.path.join(BASE_DIR, "static", "saphir", "equipes"),
+        os.path.join(os.getcwd(), "static", "saphir", "equipes"),
+        os.path.join(BASE_DIR, "static", "equipes"),
+        os.path.join(os.getcwd(), "static", "equipes"),
+    ]
+    for dossier in dossiers:
+        if not os.path.isdir(dossier):
+            continue
+        try:
+            noms_fichiers = sorted(os.listdir(dossier))
+        except Exception:
+            continue
+        for fname in noms_fichiers:
+            stem, ext = os.path.splitext(fname)
+            ext_low = ext.lower()
+            if ext_low not in _EXTENSIONS_LOGOS_EQUIPES:
+                continue
+            chemin_complet = os.path.join(dossier, fname)
+            if not os.path.isfile(chemin_complet):
+                continue
+            cle = re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(stem))
+            if not cle:
+                continue
+            # Prioriser .png et le premier dossier valide
+            if cle not in logos_map:
+                logos_map[cle] = (chemin_complet, ext_low)
+            else:
+                _, ext_exist = logos_map[cle]
+                if ext_exist != ".png" and ext_low == ".png":
+                    logos_map[cle] = (chemin_complet, ext_low)
+    return logos_map
+
+
+def _resoudre_chemin_logo_equipe(nom_equipe):
+    """Retourne le chemin du fichier logo d'une équipe si présent sur disque, sinon ''."""
+    txt_ascii = _normaliser_cle_logo_equipe(nom_equipe)
+    if not txt_ascii:
+        return ""
+    logos_map = _decouvrir_logos_equipes_saphir()
+    if not logos_map:
+        return ""
+
+    cle_exacte = re.sub(r"[^a-z0-9]+", "", txt_ascii)
+    if cle_exacte in logos_map:
+        return logos_map[cle_exacte][0]
+
     mots = re.findall(r"[a-z0-9]+", txt_ascii)
     for m in mots:
-        if m in _SLUGS_EQUIPES_SAPHIR:
-            return m
-    for slug in _SLUGS_EQUIPES_SAPHIR:
-        if slug in txt_ascii:
-            return slug
+        if m in logos_map:
+            return logos_map[m][0]
+
+    for cle in sorted(logos_map.keys(), key=len, reverse=True):
+        if len(cle) >= 3 and cle in cle_exacte:
+            return logos_map[cle][0]
     return ""
+
+
+def _slug_equipe_saphir(nom_equipe):
+    """Retourne le slug du logo d'équipe correspondant (alpha..hotel ou fichier découvert) ou ''."""
+    chemin = _resoudre_chemin_logo_equipe(nom_equipe)
+    if not chemin:
+        return ""
+    stem = os.path.splitext(os.path.basename(chemin))[0]
+    return re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(stem))
+
+
+@st.cache_data
+def charger_logo_equipe_meta(nom_equipe, max_taille=(160, 160)):
+    """Retourne (data_uri, width, height) du logo d'une équipe si présent, sinon ('', 0, 0)."""
+    img_path = _resoudre_chemin_logo_equipe(nom_equipe)
+    if not img_path or not os.path.isfile(img_path):
+        return ("", 0, 0)
+    ext_lower = os.path.splitext(img_path)[1].lower()
+    fmt_use = "PNG" if ext_lower in (".png", ".webp") else "JPEG"
+    mime_use = "image/png" if fmt_use == "PNG" else "image/jpeg"
+    try:
+        from PIL import Image
+        import io
+        import base64
+
+        im = Image.open(img_path)
+        resample_filter = getattr(getattr(Image, "Resampling", Image), "LANCZOS", getattr(Image, "ANTIALIAS", 1))
+        im.thumbnail(max_taille, resample_filter)
+        w_out, h_out = im.size
+        if fmt_use == "JPEG" and im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        if fmt_use == "PNG":
+            im.save(buf, format="PNG", optimize=True)
+        else:
+            im.save(buf, format="JPEG", quality=90, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+        return (f"data:{mime_use};base64,{b64}", int(w_out), int(h_out))
+    except Exception:
+        try:
+            import base64
+            with open(img_path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("utf-8")
+            mime_fb = "image/png" if ext_lower == ".png" else ("image/webp" if ext_lower == ".webp" else "image/jpeg")
+            return (f"data:{mime_fb};base64,{b64}", 192, 256)
+        except Exception:
+            return ("", 0, 0)
 
 
 @st.cache_data
 def charger_logo_equipe_base64(nom_equipe, max_taille=(96, 96)):
-    """Retourne le data URI base64 de l'écusson officiel d'une équipe (Alpha..Hotel)."""
-    slug = _slug_equipe_saphir(nom_equipe)
-    if not slug:
-        return ""
-    return charger_image_saphir_base64(f"equipes/{slug}.png", max_taille=max_taille, fmt="PNG")
+    """Retourne le data URI base64 de l'écusson officiel d'une équipe (si présent)."""
+    b64_uri, _, _ = charger_logo_equipe_meta(nom_equipe, max_taille=max_taille)
+    return b64_uri
 
 
-def html_ecusson_equipe(nom_equipe, taille=28, alt_class=""):
-    """Retourne la balise <img> HTML de l'écusson d'équipe si disponible, sinon ''."""
+def html_ecusson_equipe(nom_equipe, taille=28, alt_class="", ratio_max=1.4):
+    """Retourne la balise <img> HTML de l'écusson d'équipe en respectant ses proportions naturelles et l'échelle d'affichage, ou '' si absent."""
     import html as _html
-    b64 = charger_logo_equipe_base64(nom_equipe, max_taille=(max(64, taille * 2), max(64, taille * 2)))
-    if not b64:
+    h_target = max(12, int(round(taille)))
+    cache_dim = max(96, h_target * 3)
+    b64, orig_w, orig_h = charger_logo_equipe_meta(nom_equipe, max_taille=(cache_dim, cache_dim))
+    if not b64 or orig_w <= 0 or orig_h <= 0:
         return ""
-    cls_attr = f' class="{_html.escape(alt_class)}"' if alt_class else ""
+
+    ratio_nat = float(orig_w) / float(orig_h)
+    w_px = max(1, int(round(h_target * ratio_nat)))
+    h_px = h_target
+    w_cap = max(1, int(round(h_target * float(ratio_max))))
+    if w_px > w_cap:
+        w_px = w_cap
+        h_px = max(1, int(round(w_px / ratio_nat)))
+
+    if h_target > 28:
+        w_min = max(16, int(round(w_px * 0.72)))
+        vw_val = round(w_px / 5.0, 1)
+        width_css = f"clamp({w_min}px, {vw_val}vw, {w_px}px)"
+    else:
+        width_css = f"{w_px}px"
+
+    cls_list = ["saphir-team-logo"]
+    if alt_class:
+        cls_list.append(alt_class)
+    cls_attr = f' class="{_html.escape(" ".join(cls_list))}"'
     return (
         f'<img src="{b64}" alt="{_html.escape(str(nom_equipe))}"{cls_attr} '
-        f'style="width:{int(taille)}px; height:{int(taille)}px; object-fit:contain; '
-        f'vertical-align:middle; filter:drop-shadow(0 2px 4px rgba(0,0,0,0.28)); flex-shrink:0;" />'
+        f'width="{w_px}" height="{h_px}" '
+        f'style="width:{width_css}; max-width:100%; height:auto; aspect-ratio:{orig_w}/{orig_h}; '
+        f'object-fit:contain; vertical-align:middle; filter:drop-shadow(0 2px 4px rgba(0,0,0,0.28)); flex-shrink:0;" />'
     )
+
+
+def html_nom_equipe_avec_logo(nom_equipe, taille=24, prefixe="", suffixe="", tag="span", font_style="", gap=7, alt_class=""):
+    """Retourne un bloc HTML affichant le logo de l'équipe (lorsque présent, proportionné à l'affichage) suivi du texte."""
+    import html as _html
+    logo_html = html_ecusson_equipe(nom_equipe, taille=taille, alt_class=alt_class)
+    texte_complet = f"{_html.escape(str(prefixe or ''))}{_html.escape(str(nom_equipe or ''))}{_html.escape(str(suffixe or ''))}"
+    style_base = f"{font_style}".strip()
+    if logo_html:
+        flex_disp = "flex" if tag in ("div", "p") else "inline-flex"
+        style_full = f"display:{flex_disp}; align-items:center; gap:{int(gap)}px; {style_base}".strip()
+        return f'<{tag} style="{style_full}">{logo_html}<span>{texte_complet}</span></{tag}>'
+    style_attr = f' style="{style_base}"' if style_base else ""
+    return f'<{tag}{style_attr}>{texte_complet}</{tag}>'
 
 
 def rendre_banniere_saphir(
@@ -503,8 +638,8 @@ def rendre_banniere_saphir(
 def rendre_face_a_face_equipes_saphir(rec_nom, vis_nom, tot_rec=None, tot_vis=None, label_rec="🏠 Receveur", label_vis="🚗 Visiteur"):
     """Affiche une carte Face-à-Face aux couleurs Saphir avec les écussons officiels des deux équipes."""
     import html as _html
-    logo_r = html_ecusson_equipe(rec_nom, taille=54)
-    logo_v = html_ecusson_equipe(vis_nom, taille=54)
+    logo_r = html_ecusson_equipe(rec_nom, taille=56)
+    logo_v = html_ecusson_equipe(vis_nom, taille=56)
     pts_r_html = f'<span class="saphir-white-pill" style="background:#0097A7; color:#ffffff !important; padding:3px 10px; border-radius:999px; font-size:13.5px; font-weight:800;">{int(tot_rec)} pts</span>' if tot_rec is not None else ""
     pts_v_html = f'<span class="saphir-white-pill" style="background:#0097A7; color:#ffffff !important; padding:3px 10px; border-radius:999px; font-size:13.5px; font-weight:800;">{int(tot_vis)} pts</span>' if tot_vis is not None else ""
     html_vs = (
@@ -546,15 +681,18 @@ def rendre_bandeau_equipes_saphir(equipes_dict=None, titre="🛡️ Équipes off
 
     cards = []
     for nom_eq in sorted(equipes_dict.keys()):
-        logo_eq = html_ecusson_equipe(nom_eq, taille=52)
-        if not logo_eq:
-            continue
+        logo_eq = html_ecusson_equipe(nom_eq, taille=56)
+        logo_bloc = (
+            logo_eq
+            if logo_eq
+            else '<span style="display:inline-flex; align-items:center; justify-content:center; width:42px; height:56px; font-size:28px; opacity:0.85;">🛡️</span>'
+        )
         joueurs_eq = equipes_dict.get(nom_eq) or []
         joueurs_txt = " • ".join(str(j) for j in joueurs_eq[:3]) if joueurs_eq else ""
         sub_j = f'<div style="font-size:11px; color:#475569; font-weight:600; margin-top:2px; line-height:1.2;">{_html.escape(joueurs_txt)}</div>' if joueurs_txt else ""
         cards.append(
             '<div class="saphir-team-chip">'
-            f'<div style="display:flex; justify-content:center; margin-bottom:4px;">{logo_eq}</div>'
+            f'<div style="display:flex; justify-content:center; align-items:center; min-height:56px; margin-bottom:4px;">{logo_bloc}</div>'
             f'<div style="font-size:14px; font-weight:800; color:#006064;">{_html.escape(str(nom_eq))}</div>'
             f'{sub_j}'
             '</div>'
@@ -926,6 +1064,14 @@ button[data-testid="stBaseButton-primaryFormSubmit"]:disabled {
     color: #ffffff !important;
 }
 /* Galerie d'écussons des équipes */
+.saphir-team-logo {
+    display: inline-block;
+    max-width: 100%;
+    height: auto;
+    object-fit: contain !important;
+    vertical-align: middle;
+    flex-shrink: 0;
+}
 .saphir-teams-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
@@ -1409,7 +1555,7 @@ def afficher_tableau_html_compatible(data):
 
 
     cols_gauche = {"Équipe", "Joueur", "Joueurs", "Nom des joueurs", "Nom du joueur", "Adversaire", "Nom", "Capitaine", "Statut", "Perf.", "Performance", "Forme", "Semaine"}
-    cols_equipe_logo = {"Équipe", "Receveur", "Visiteur", "Gagnant"}
+    cols_equipe_logo = {"Équipe", "Receveur", "Visiteur", "Gagnant", "Vainqueur", "Équipe receveuse", "Équipe visiteuse"}
 
     ths = []
     for col in colonnes:
@@ -1441,7 +1587,7 @@ def afficher_tableau_html_compatible(data):
                 main_raw = parts_lines[0].strip()
                 main_line = html_lib.escape(main_raw)
                 sub_line = html_lib.escape(parts_lines[1].strip())
-                logo_img = html_ecusson_equipe(main_raw, taille=36) if col in cols_equipe_logo else ""
+                logo_img = html_ecusson_equipe(main_raw, taille=38) if col in cols_equipe_logo else ""
                 txt_block = (
                     f"<div style='line-height:1.25 !important;'>"
                     f"<span class='{cls_span}' style='color:{col_td} !important; font-weight:800 !important; font-size:14px !important;'>{main_line}</span>"
@@ -1454,7 +1600,7 @@ def afficher_tableau_html_compatible(data):
                     cell_inner = txt_block
                 ws_td = "normal"
             else:
-                logo_img = html_ecusson_equipe(val_str.strip(), taille=24) if col in cols_equipe_logo else ""
+                logo_img = html_ecusson_equipe(val_str.strip(), taille=22) if col in cols_equipe_logo else ""
                 span_html = f"<span class='{cls_span}' style='color:{col_td} !important; font-weight:{fw_td} !important; font-size:13px !important;'>{html_lib.escape(val_str)}</span>"
                 if logo_img:
                     cell_inner = f"<div style='display:inline-flex; align-items:center; gap:7px;'>{logo_img}{span_html}</div>"
@@ -12776,7 +12922,7 @@ def afficher_vue_scanner_feuille_match(label_direct):
                     nouveaux_j_rec = []
                     nouveaux_j_vis = []
                     with c_ed_jr:
-                        st.markdown(f"**🔴 {ed_rec_nom} (Receveur)**")
+                        st.markdown(html_nom_equipe_avec_logo(ed_rec_nom, taille=24, prefixe="🔴 ", suffixe=" (Receveur)", tag="div", font_style="font-weight:700; margin-bottom:6px;"), unsafe_allow_html=True)
                         for idx_j in range(3):
                             val_def_jr = j_rec_actuels[idx_j]
                             opts_jr = [val_def_jr] + [p for p in equipes_dict_scan.get(ed_rec_nom, []) if p != val_def_jr] + [p for p in tous_joueurs_scan if p != val_def_jr and p not in equipes_dict_scan.get(ed_rec_nom, [])]
@@ -12784,7 +12930,7 @@ def afficher_vue_scanner_feuille_match(label_direct):
                             choix_jr = st.selectbox(f"Receveur J{idx_j+1} (M{idx_j+1})", options=opts_jr if opts_jr else [f"Joueur {idx_j+1}"], index=0, key=f"scan_ed_jr_{idx_j}")
                             nouveaux_j_rec.append(choix_jr)
                     with c_ed_jv:
-                        st.markdown(f"**🔵 {ed_vis_nom} (Visiteur)**")
+                        st.markdown(html_nom_equipe_avec_logo(ed_vis_nom, taille=24, prefixe="🔵 ", suffixe=" (Visiteur)", tag="div", font_style="font-weight:700; margin-bottom:6px;"), unsafe_allow_html=True)
                         for idx_j in range(3):
                             val_def_jv = j_vis_actuels[idx_j]
                             opts_jv = [val_def_jv] + [p for p in equipes_dict_scan.get(ed_vis_nom, []) if p != val_def_jv] + [p for p in tous_joueurs_scan if p != val_def_jv and p not in equipes_dict_scan.get(ed_vis_nom, [])]
@@ -13307,17 +13453,25 @@ def generer_page_html_saphir(donnees):
 
         j_pills = "".join(f'<span class="pill-player">👤 {p}</span>' for p in j_list)
 
+        logo_eq_card = html_ecusson_equipe(nom_eq, taille=36)
+
         cartes_e += f"""
 
         <div class="card-team">
 
             <div class="team-header">
 
-                <div>
+                <div style="display:flex; align-items:center; gap:8px;">
 
-                    <span class="team-rank">{r_eq}</span>
+                    {logo_eq_card}
 
-                    <span class="team-name">{nom_eq}</span>
+                    <div>
+
+                        <span class="team-rank">{r_eq}</span>
+
+                        <span class="team-name">{nom_eq}</span>
+
+                    </div>
 
                 </div>
 
@@ -34987,12 +35141,13 @@ def afficher_tableau_de_bord_progression(historique):
         if top3_eq and any(e.get("semaines_jouees", 0) > 0 for e in top3_eq):
             podium_cards = []
             for p_idx, eq_p in enumerate(top3_eq, start=1):
-                logo_p = html_ecusson_equipe(eq_p["nom"], taille=54)
+                taille_pod = {1: 64, 2: 56, 3: 50}.get(p_idx, 52)
+                logo_p = html_ecusson_equipe(eq_p["nom"], taille=taille_pod)
                 med_p = {1: "🥇 1re place", 2: "🥈 2e place", 3: "🥉 3e place"}.get(p_idx, f"#{p_idx}")
                 podium_cards.append(
                     f"<div class='saphir-podium-card saphir-podium-{p_idx}'>"
                     f"<div style='font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:0.4px; margin-bottom:6px;'>{med_p}</div>"
-                    f"<div style='display:flex; justify-content:center; margin:4px 0 6px 0;'>{logo_p}</div>"
+                    f"<div style='display:flex; justify-content:center; align-items:center; min-height:{taille_pod}px; margin:4px 0 6px 0;'>{logo_p}</div>"
                     f"<div class='podium-title' style='font-size:18px; font-weight:800;'>{_html_pod.escape(str(eq_p['nom']))}</div>"
                     f"<div class='podium-sub' style='font-size:12.5px; font-weight:600; margin-top:3px;'>{eq_p['pour']} pts • {eq_p['v']}V - {eq_p['d']}D</div>"
                     f"</div>"
@@ -36874,6 +37029,9 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
                     else:
                         st.error(f"❌ {msg_add}")
 
+    if equipes_actuelles:
+        rendre_bandeau_equipes_saphir(equipes_actuelles, titre="🛡️ Aperçu visuel des équipes de la saison & écussons")
+
 
 def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_historique=False):
     """Affiche et édite la date de début, la simulation et la génération/réinitialisation de saison."""
@@ -37152,9 +37310,14 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
         statut_lbl = "🟢 Match programmé aujourd'hui" if rencontre_jour.get("est_aujourdhui") else "🔜 Prochain match au calendrier"
         rec_j = str(rencontre_jour.get("receveur", "") or "")
         vis_j = str(rencontre_jour.get("visiteur", "") or "")
-        logo_rec_j = html_ecusson_equipe(rec_j, taille=42)
-        logo_vis_j = html_ecusson_equipe(vis_j, taille=42)
-        vac_badge_j = f"<div style='margin-top:6px; font-size:12px; color:#b45309; font-weight:700;'>⏸️ Équipe vacante (exemptée) : {_html.escape(equipe_vacante_semaine)}</div>" if equipe_vacante_semaine else ""
+        logo_rec_j = html_ecusson_equipe(rec_j, taille=38)
+        logo_vis_j = html_ecusson_equipe(vis_j, taille=38)
+        logo_vac_j = html_ecusson_equipe(equipe_vacante_semaine, taille=18) if equipe_vacante_semaine else ""
+        vac_badge_j = (
+            f"<div style='margin-top:6px; font-size:12px; color:#b45309; font-weight:700; display:flex; align-items:center; gap:5px; flex-wrap:wrap;'>"
+            f"<span>⏸️ Équipe vacante (exemptée) :</span> {logo_vac_j}<span>{_html.escape(equipe_vacante_semaine)}</span></div>"
+            if equipe_vacante_semaine else ""
+        )
         st.markdown(
             f"<div class='saphir-light-card' style='background:linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%); border:1.5px solid #0097A7; border-left:5px solid #0097A7; border-radius:12px; padding:12px 16px; margin:6px 0 12px 0; box-shadow:0 3px 10px rgba(0,96,100,0.10); color-scheme:light;'>"
             f"<div style='font-size:12.5px; font-weight:800; color:#006064; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:6px;'>{_html.escape(statut_lbl)} • {_html.escape(semaine_courante)} ({_html.escape(str(rencontre_jour.get('date_texte', '')))})</div>"
@@ -37238,8 +37401,8 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                     rec_nom = parsed_cell["receveur"]
                     vis_nom = parsed_cell["visiteur"]
 
-                    logo_rec_cell = html_ecusson_equipe(rec_nom, taille=20)
-                    logo_vis_cell = html_ecusson_equipe(vis_nom, taille=20)
+                    logo_rec_cell = html_ecusson_equipe(rec_nom, taille=22)
+                    logo_vis_cell = html_ecusson_equipe(vis_nom, taille=22)
                     rec_disp = f"<span style='display:inline-flex; align-items:center; gap:4px;'>{logo_rec_cell}{_html.escape(rec_nom)}</span>"
                     vis_disp = f"<span style='display:inline-flex; align-items:center; gap:4px;'>{logo_vis_cell}{_html.escape(vis_nom)}</span>"
 
@@ -37265,15 +37428,20 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                     # Semaine vacante / équipe exemptée
                     m_eq_val = re.search(r'(?:vacante|exempt|bye)\s*:\s*([a-zA-ZÀ-ſ0-9_\- ]+)', val_c, re.IGNORECASE)
                     nom_vac_cell = m_eq_val.group(1).strip() if m_eq_val else val_c.replace("Semaine vacante", "").replace(":", "").strip()
+                    logo_vac_cell = html_ecusson_equipe(nom_vac_cell, taille=20)
+                    vac_nom_disp = (
+                        f'<span style="display:inline-flex; align-items:center; justify-content:center; gap:5px;">'
+                        f'{logo_vac_cell}<span>{_html.escape(nom_vac_cell)}</span></span>'
+                    )
                     if est_sem_courante:
                         contenu_td = (
                             f'<div style="font-size:12px; font-weight:700; color:#92400e; background:rgba(245,158,11,0.22); border:1.5px solid #f59e0b; border-radius:6px; padding:4px 6px; text-align:center;">'
-                            f'⏸️ Semaine vacante en cours<br><span style="color:#0f172a; font-weight:800; font-size:13.5px;">{_html.escape(nom_vac_cell)}</span></div>'
+                            f'⏸️ Semaine vacante en cours<br><span style="color:#0f172a; font-weight:800; font-size:13.5px;">{vac_nom_disp}</span></div>'
                         )
                     else:
                         contenu_td = (
                             f'<div style="font-size:12px; font-weight:600; color:#b45309; background:rgba(245,158,11,0.12); border:1px dashed #d97706; border-radius:6px; padding:4px 6px; text-align:center;">'
-                            f'⏸️ Semaine vacante<br><span style="color:#0f172a; font-weight:700; font-size:13px;">{_html.escape(nom_vac_cell)}</span></div>'
+                            f'⏸️ Semaine vacante<br><span style="color:#0f172a; font-weight:700; font-size:13px;">{vac_nom_disp}</span></div>'
                         )
                 elif val_c in ("—", "-", ""):
                     contenu_td = '<div style="color:#64748b; font-size:13px; text-align:center;">—</div>'
@@ -38430,8 +38598,7 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
 
 
-        _logo_rec_side = html_ecusson_equipe(equipe_receveur, taille=26)
-        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin:4px 0;'>{_logo_rec_side}<span>👥 Alignement — {equipe_receveur}</span></div>", unsafe_allow_html=True)
+        st.markdown(html_nom_equipe_avec_logo(equipe_receveur, taille=26, prefixe="👥 Alignement — ", tag="div", font_style="font-weight:800; margin:4px 0;"), unsafe_allow_html=True)
 
         # Registre des joueurs actifs pour alimenter les listes déroulantes
         reg_match_live = charger_registre_joueurs()
@@ -38645,8 +38812,7 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
 
 
-        _logo_vis_side = html_ecusson_equipe(equipe_visiteur, taille=26)
-        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin:4px 0;'>{_logo_vis_side}<span>👥 Alignement — {equipe_visiteur}</span></div>", unsafe_allow_html=True)
+        st.markdown(html_nom_equipe_avec_logo(equipe_visiteur, taille=26, prefixe="👥 Alignement — ", tag="div", font_style="font-weight:800; margin:4px 0;"), unsafe_allow_html=True)
 
         # Filtrer le roster visiteur pour écarter les inactifs
         roster_vis_clean = [p for p in roster_vis if dict_actifs_ligue.get(p.strip().lower(), True) or (p.lower().startswith("joueur ") and len(p) <= 9 and p[7:].isdigit())]
@@ -39062,12 +39228,26 @@ _onglet_principal_precedent = st.session_state.get("_dernier_onglet_principal_vu
 st.session_state["_dernier_onglet_principal_vu"] = onglet_actif
 
 if onglet_actif == "🎱 Feuille de match & Consultation":
+    _logo_ban_r = html_ecusson_equipe(equipe_receveur, taille=42)
+    _logo_ban_v = html_ecusson_equipe(equipe_visiteur, taille=42)
+    _badge_ban_vs = ""
+    if _logo_ban_r or _logo_ban_v:
+        import html as _html_ban
+        _badge_ban_vs = (
+            "<div style='display:flex; align-items:center; gap:10px; background:rgba(15,23,42,0.55); "
+            "border:1px solid rgba(255,255,255,0.28); border-radius:12px; padding:6px 12px;'>"
+            f"<span style='display:inline-flex; align-items:center; gap:6px; color:#ffffff; font-weight:800; font-size:14px;'>{_logo_ban_r}{_html_ban.escape(str(equipe_receveur))}</span>"
+            "<span style='background:#0097A7; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:800;'>VS</span>"
+            f"<span style='display:inline-flex; align-items:center; gap:6px; color:#ffffff; font-weight:800; font-size:14px;'>{_logo_ban_v}{_html_ban.escape(str(equipe_visiteur))}</span>"
+            "</div>"
+        )
     rendre_banniere_saphir(
         titre="Feuille de match officielle & Consultation",
         sous_titre=f"{equipe_receveur} vs {equipe_visiteur} • Format 3 contre 3 — Jeu au 8",
         image_rel="billard2.jpg",
         avec_armoiries=False,
         avec_ball=True,
+        badge_droit_html=_badge_ban_vs,
         compact=True,
     )
     _restaurer_etat_widgets_feuille()
@@ -40090,7 +40270,14 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     with col_t_titre:
 
-                        st.markdown(f"#### 🎱 Résultats courants : **{eq_rec_aff}** ({tot_rec_c} pts) vs **{eq_vis_aff}** ({tot_vis_c} pts)")
+                        _hdr_rec = html_nom_equipe_avec_logo(eq_rec_aff, taille=24, suffixe=f" ({tot_rec_c} pts)")
+                        _hdr_vis = html_nom_equipe_avec_logo(eq_vis_aff, taille=24, suffixe=f" ({tot_vis_c} pts)")
+                        st.markdown(
+                            f"<div style='display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:1.15rem; font-weight:800; margin-bottom:4px;'>"
+                            f"<span>🎱 Résultats courants :</span> {_hdr_rec} <span style='font-size:0.95rem; font-weight:700;'>vs</span> {_hdr_vis}"
+                            f"</div>",
+                            unsafe_allow_html=True,
+                        )
 
                     with col_t_badge:
 
@@ -40131,8 +40318,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     with col_pj1:
 
-                        _lr_sp = html_ecusson_equipe(eq_rec_aff, taille=24)
-                        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin-bottom:6px;'>{_lr_sp}<span>🏠 {eq_rec_aff}</span></div>", unsafe_allow_html=True)
+                        st.markdown(html_nom_equipe_avec_logo(eq_rec_aff, taille=24, prefixe="🏠 ", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                         cr1, cr2, cr3 = st.columns(3)
 
@@ -40152,8 +40338,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     with col_pj2:
 
-                        _lv_sp = html_ecusson_equipe(eq_vis_aff, taille=24)
-                        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin-bottom:6px;'>{_lv_sp}<span>🚗 {eq_vis_aff}</span></div>", unsafe_allow_html=True)
+                        st.markdown(html_nom_equipe_avec_logo(eq_vis_aff, taille=24, prefixe="🚗 ", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                         cv1, cv2, cv3 = st.columns(3)
 
@@ -40316,13 +40501,25 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
         if rencontre_info:
 
+            import html as _html_mj
             txt_rencontre = rencontre_info.get("texte", "")
 
             est_ajd = rencontre_info.get("est_aujourdhui", False)
 
-            badge_date = "🟢 **Match officiel du jour selon l'horaire :**" if est_ajd else "ℹ️ **Prochain match officiel au calendrier :**"
+            badge_date = "🟢 Match officiel du jour selon l'horaire :" if est_ajd else "ℹ️ Prochain match officiel au calendrier :"
 
-            st.info(f"{badge_date} **{equipe_receveur}** (🏠 Receveur) vs **{equipe_visiteur}** (🚗 Visiteur) — *{txt_rencontre}* (🏆 **Saison {no_sais_sb} • {sem_sais_sb}**). Alignements et moyennes officielles des joueurs synchronisés.")
+            _mj_rec_html = html_nom_equipe_avec_logo(equipe_receveur, taille=26, suffixe=" (🏠 Receveur)")
+            _mj_vis_html = html_nom_equipe_avec_logo(equipe_visiteur, taille=26, suffixe=" (🚗 Visiteur)")
+            st.markdown(
+                f"<div class='saphir-light-card' style='background:linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%); border:1.5px solid #0097A7; border-left:5px solid #0097A7; border-radius:10px; padding:10px 14px; margin:6px 0 10px 0; color-scheme:light;'>"
+                f"<div style='font-size:13px; font-weight:800; color:#006064; margin-bottom:4px;'>{_html_mj.escape(badge_date)}</div>"
+                f"<div style='display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:14.5px; font-weight:700; color:#0f172a;'>"
+                f"{_mj_rec_html} <span style='font-size:12px; font-weight:800; color:#006064;'>vs</span> {_mj_vis_html}"
+                f"</div>"
+                f"<div style='font-size:12.5px; color:#334155; margin-top:4px;'><em>{_html_mj.escape(str(txt_rencontre))}</em> (🏆 <strong>Saison {_html_mj.escape(str(no_sais_sb))} • {_html_mj.escape(str(sem_sais_sb))}</strong>). Alignements et moyennes officielles des joueurs synchronisés.</div>"
+                f"</div>",
+                unsafe_allow_html=True,
+            )
 
 
 
@@ -40899,7 +41096,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
                         st.caption("🔵 ÉQUIPE RECEVEUSE (🏠)")
 
                         import html as _html_sb
-                        _logo_rec_sb = html_ecusson_equipe(equipe_receveur, taille=42)
+                        _logo_rec_sb = html_ecusson_equipe(equipe_receveur, taille=44)
                         if _logo_rec_sb:
                             st.markdown(f"<div style='display:flex; align-items:center; gap:9px; margin:2px 0 6px 0;'>{_logo_rec_sb}<span style='font-size:1.35rem; font-weight:800;'>{_html_sb.escape(str(equipe_receveur))}</span></div>", unsafe_allow_html=True)
                         else:
@@ -40919,7 +41116,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                         st.caption("🟠 ÉQUIPE VISITEUSE (🚗)")
 
-                        _logo_vis_sb = html_ecusson_equipe(equipe_visiteur, taille=42)
+                        _logo_vis_sb = html_ecusson_equipe(equipe_visiteur, taille=44)
                         if _logo_vis_sb:
                             st.markdown(f"<div style='display:flex; align-items:center; gap:9px; margin:2px 0 6px 0;'>{_logo_vis_sb}<span style='font-size:1.35rem; font-weight:800;'>{_html_sb.escape(str(equipe_visiteur))}</span></div>", unsafe_allow_html=True)
                         else:
@@ -40951,7 +41148,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                         with col_pj1:
 
-                            st.markdown(f"**🏠 {equipe_receveur}**")
+                            st.markdown(html_nom_equipe_avec_logo(equipe_receveur, taille=24, prefixe="🏠 ", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                             cr1, cr2, cr3 = st.columns(3)
 
@@ -40971,7 +41168,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                         with col_pj2:
 
-                            st.markdown(f"**🚗 {equipe_visiteur}**")
+                            st.markdown(html_nom_equipe_avec_logo(equipe_visiteur, taille=24, prefixe="🚗 ", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                             cv1, cv2, cv3 = st.columns(3)
 
@@ -41017,7 +41214,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
             with col_rec_pts:
 
-                st.markdown(f"**🏠 {equipe_receveur}**")
+                st.markdown(html_nom_equipe_avec_logo(equipe_receveur, taille=24, prefixe="🏠 ", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                 cr1, cr2, cr3 = st.columns(3)
 
@@ -41037,7 +41234,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
             with col_vis_pts:
 
-                st.markdown(f"**🚗 {equipe_visiteur}**")
+                st.markdown(html_nom_equipe_avec_logo(equipe_visiteur, taille=24, prefixe="🚗 ", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                 cv1, cv2, cv3 = st.columns(3)
 
@@ -41153,7 +41350,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                 st.caption(f"📅 **Date du match :** {d_match} &nbsp;|&nbsp; 🕒 **Enregistrement :** {datetime.now().strftime('%d/%m/%Y à %H:%M')}")
 
-
+                rendre_face_a_face_equipes_saphir(equipe_rec, equipe_vis, tot_rec=tot_rec, tot_vis=tot_vis, label_rec="🏠 Receveur", label_vis="🚗 Visiteur")
 
                 # Totaux par équipe
 
@@ -41245,7 +41442,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                 with col_p1:
 
-                    st.markdown(f"**{equipe_rec} :**")
+                    st.markdown(html_nom_equipe_avec_logo(equipe_rec, taille=24, suffixe=" :", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                     for k in ["j1_rec", "j2_rec", "j3_rec"]:
 
@@ -41259,7 +41456,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                 with col_p2:
 
-                    st.markdown(f"**{equipe_vis} :**")
+                    st.markdown(html_nom_equipe_avec_logo(equipe_vis, taille=24, suffixe=" :", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                     for k in ["j1_vis", "j2_vis", "j3_vis"]:
 
@@ -41616,6 +41813,8 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
             # Aperçu rapide disponible avant de déclencher la validation
 
             with st.expander("👁️ Aperçu rapide du sommaire du match", expanded=False):
+
+                rendre_face_a_face_equipes_saphir(equipe_receveur, equipe_visiteur, tot_rec=total_pts_receveur, tot_vis=total_pts_visiteur, label_rec="🏠 Receveur", label_vis="🚗 Visiteur")
 
                 col_ap1, col_ap2 = st.columns(2)
 
@@ -43710,7 +43909,7 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
                 with col_j_r:
 
-                    st.markdown(f"**Joueurs — {eq_rec_ant} :**")
+                    st.markdown(html_nom_equipe_avec_logo(eq_rec_ant, taille=24, prefixe="Joueurs — ", suffixe=" :", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                     j1_r_ant, j1_r_pres, pts_abs_j1_r, moy_j1_r = _saisir_joueur_ant(1, "r", "rec", sel_rec, eq_rec_ant, roster_rec_def)
                     j2_r_ant, j2_r_pres, pts_abs_j2_r, moy_j2_r = _saisir_joueur_ant(2, "r", "rec", sel_rec, eq_rec_ant, roster_rec_def)
@@ -43718,7 +43917,7 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
                 with col_j_v:
 
-                    st.markdown(f"**Joueurs — {eq_vis_ant} :**")
+                    st.markdown(html_nom_equipe_avec_logo(eq_vis_ant, taille=24, prefixe="Joueurs — ", suffixe=" :", tag="div", font_style="font-weight:800; margin-bottom:6px;"), unsafe_allow_html=True)
 
                     j1_v_ant, j1_v_pres, pts_abs_j1_v, moy_j1_v = _saisir_joueur_ant(1, "v", "vis", sel_vis, eq_vis_ant, roster_vis_def)
                     j2_v_ant, j2_v_pres, pts_abs_j2_v, moy_j2_v = _saisir_joueur_ant(2, "v", "vis", sel_vis, eq_vis_ant, roster_vis_def)
@@ -43920,7 +44119,13 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
 
 
-                st.markdown(f"#### 🏆 Score final calculé : `{eq_rec_ant}` **{tot_rec_ant}** — **{tot_vis_ant}** `{eq_vis_ant}`")
+                _ant_r_html = html_nom_equipe_avec_logo(eq_rec_ant, taille=28, suffixe=f" {tot_rec_ant}")
+                _ant_v_html = html_nom_equipe_avec_logo(eq_vis_ant, taille=28, prefixe=f"{tot_vis_ant} ")
+                st.markdown(
+                    f"<div style='display:flex; align-items:center; gap:10px; flex-wrap:wrap; font-size:1.15rem; font-weight:800; margin:8px 0;'>"
+                    f"<span>🏆 Score final calculé :</span> {_ant_r_html} <span>—</span> {_ant_v_html}</div>",
+                    unsafe_allow_html=True,
+                )
 
 
 
