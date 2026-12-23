@@ -500,6 +500,76 @@ def rendre_banniere_saphir(
     st.markdown(html_banner, unsafe_allow_html=True)
 
 
+def rendre_face_a_face_equipes_saphir(rec_nom, vis_nom, tot_rec=None, tot_vis=None, label_rec="🏠 Receveur", label_vis="🚗 Visiteur"):
+    """Affiche une carte Face-à-Face aux couleurs Saphir avec les écussons officiels des deux équipes."""
+    import html as _html
+    logo_r = html_ecusson_equipe(rec_nom, taille=54)
+    logo_v = html_ecusson_equipe(vis_nom, taille=54)
+    pts_r_html = f'<span class="saphir-white-pill" style="background:#0097A7; color:#ffffff !important; padding:3px 10px; border-radius:999px; font-size:13.5px; font-weight:800;">{int(tot_rec)} pts</span>' if tot_rec is not None else ""
+    pts_v_html = f'<span class="saphir-white-pill" style="background:#0097A7; color:#ffffff !important; padding:3px 10px; border-radius:999px; font-size:13.5px; font-weight:800;">{int(tot_vis)} pts</span>' if tot_vis is not None else ""
+    html_vs = (
+        '<div class="saphir-light-card" style="background:linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%); '
+        'border:1.5px solid #0097A7; border-radius:12px; padding:12px 16px; margin:8px 0 12px 0; '
+        'box-shadow:0 3px 10px rgba(0,96,100,0.10); color-scheme:light; display:flex; align-items:center; justify-content:space-around; gap:14px; flex-wrap:wrap;">'
+        '<div style="display:flex; align-items:center; gap:11px; min-width:160px; justify-content:center;">'
+        f'{logo_r}'
+        '<div>'
+        f'<div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">{_html.escape(label_rec)}</div>'
+        f'<div style="font-size:18px; font-weight:800; color:#006064;">{_html.escape(str(rec_nom))}</div>'
+        f'{pts_r_html}'
+        '</div>'
+        '</div>'
+        '<div class="saphir-white-pill" style="background:#263238; color:#ffffff !important; border:2px solid #0097A7; padding:5px 14px; border-radius:999px; font-weight:800; font-size:13px; letter-spacing:0.6px;">VS</div>'
+        '<div style="display:flex; align-items:center; gap:11px; min-width:160px; justify-content:center;">'
+        f'{logo_v}'
+        '<div>'
+        f'<div style="font-size:11px; font-weight:800; color:#475569; text-transform:uppercase;">{_html.escape(label_vis)}</div>'
+        f'<div style="font-size:18px; font-weight:800; color:#006064;">{_html.escape(str(vis_nom))}</div>'
+        f'{pts_v_html}'
+        '</div>'
+        '</div>'
+        '</div>'
+    )
+    st.markdown(html_vs, unsafe_allow_html=True)
+
+
+def rendre_bandeau_equipes_saphir(equipes_dict=None, titre="🛡️ Équipes officielles de la Ligue Saphir"):
+    """Affiche la galerie des écussons officiels des équipes (inspirée de saphirbillard.com)."""
+    import html as _html
+    if not equipes_dict:
+        try:
+            equipes_dict = charger_equipes_csv()
+        except Exception:
+            equipes_dict = {}
+    if not equipes_dict:
+        equipes_dict = {slug.capitalize(): [] for slug in _SLUGS_EQUIPES_SAPHIR}
+
+    cards = []
+    for nom_eq in sorted(equipes_dict.keys()):
+        logo_eq = html_ecusson_equipe(nom_eq, taille=52)
+        if not logo_eq:
+            continue
+        joueurs_eq = equipes_dict.get(nom_eq) or []
+        joueurs_txt = " • ".join(str(j) for j in joueurs_eq[:3]) if joueurs_eq else ""
+        sub_j = f'<div style="font-size:11px; color:#475569; font-weight:600; margin-top:2px; line-height:1.2;">{_html.escape(joueurs_txt)}</div>' if joueurs_txt else ""
+        cards.append(
+            '<div class="saphir-team-chip">'
+            f'<div style="display:flex; justify-content:center; margin-bottom:4px;">{logo_eq}</div>'
+            f'<div style="font-size:14px; font-weight:800; color:#006064;">{_html.escape(str(nom_eq))}</div>'
+            f'{sub_j}'
+            '</div>'
+        )
+    if not cards:
+        return
+    html_strip = (
+        '<div style="margin:12px 0 6px 0;">'
+        f'<div class="saphir-section-title" style="font-size:1.05rem; margin-bottom:8px;">{_html.escape(titre)}</div>'
+        f'<div class="saphir-teams-grid">{"".join(cards)}</div>'
+        '</div>'
+    )
+    st.markdown(html_strip, unsafe_allow_html=True)
+
+
 
 def injecter_meta_icones_mobiles():
 
@@ -702,14 +772,14 @@ button[data-baseweb="tab"]:hover:not([aria-selected="true"]) {
     background-color: rgba(0, 151, 167, 0.28) !important;
     color: #ffffff !important;
 }
-/* Barre d'onglets sélective inspirée du menu #menu de saphirbillard.com */
+/* Barre d'onglets sélective inspirée du menu #menu de saphirbillard.com (compatible React Aria Streamlit >= 1.40+) */
 .st-key-nav_onglet_principal div[role="radiogroup"],
 div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] {
     display: flex !important;
     flex-direction: row !important;
-    flex-wrap: nowrap !important;
+    flex-wrap: wrap !important;
     overflow-x: auto !important;
-    gap: 8px !important;
+    gap: 6px !important;
     background-color: #263238 !important;
     padding: 7px 10px !important;
     border-radius: 10px !important;
@@ -719,12 +789,14 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
     box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16) !important;
     scrollbar-width: thin;
 }
-.st-key-nav_onglet_principal div[role="radiogroup"] > label,
-div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label {
+.st-key-nav_onglet_principal div[role="radiogroup"] label,
+.st-key-nav_onglet_principal div[role="radiogroup"] [data-testid="stRadioOption"],
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] [data-testid="stRadioOption"] {
     border-radius: 8px !important;
-    padding: 8px 16px !important;
+    padding: 7px 13px !important;
     font-weight: 600 !important;
-    color: #e2e8f0 !important;
+    color: #f1f5f9 !important;
     background-color: transparent !important;
     transition: all 0.2s ease-in-out !important;
     margin: 0 !important;
@@ -732,30 +804,46 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
     cursor: pointer !important;
     border-bottom: 3px solid transparent !important;
 }
-.st-key-nav_onglet_principal div[role="radiogroup"] > label > div:first-child,
-div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label > div:first-child {
+.st-key-nav_onglet_principal div[role="radiogroup"] label > div:first-child:not(:has(p)):not(:has(span)),
+.st-key-nav_onglet_principal div[role="radiogroup"] label > div > div:first-child:not(:has(p)):not(:has(span)):not([data-testid="stMarkdownContainer"]),
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label > div:first-child:not(:has(p)):not(:has(span)),
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label > div > div:first-child:not(:has(p)):not(:has(span)):not([data-testid="stMarkdownContainer"]) {
     display: none !important;
 }
-.st-key-nav_onglet_principal div[role="radiogroup"] > label p,
-div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label p {
+.st-key-nav_onglet_principal div[role="radiogroup"] label p,
+.st-key-nav_onglet_principal div[role="radiogroup"] label span,
+.st-key-nav_onglet_principal div[role="radiogroup"] label div,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label p,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label span,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label div {
     font-weight: 600 !important;
-    color: inherit !important;
+    color: #f1f5f9 !important;
     margin: 0 !important;
 }
-.st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked),
-div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:has(input:checked) {
+.st-key-nav_onglet_principal div[role="radiogroup"] label[data-selected="true"],
+.st-key-nav_onglet_principal div[role="radiogroup"] label:has(input:checked),
+.st-key-nav_onglet_principal div[role="radiogroup"] label[aria-checked="true"],
+.st-key-nav_onglet_principal div[role="radiogroup"] [data-testid="stRadioOption"][data-selected="true"],
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label[data-selected="true"],
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label:has(input:checked),
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label[aria-checked="true"] {
     background: linear-gradient(135deg, #0097A7 0%, #007c8a 100%) !important;
     color: #ffffff !important;
     box-shadow: 0 2px 8px rgba(0, 151, 167, 0.45) !important;
     border-bottom: 3px solid #f59e0b !important;
 }
-.st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked) p,
-.st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked) span,
-div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:has(input:checked) p {
+.st-key-nav_onglet_principal div[role="radiogroup"] label[data-selected="true"] p,
+.st-key-nav_onglet_principal div[role="radiogroup"] label[data-selected="true"] span,
+.st-key-nav_onglet_principal div[role="radiogroup"] label[data-selected="true"] div,
+.st-key-nav_onglet_principal div[role="radiogroup"] label:has(input:checked) p,
+.st-key-nav_onglet_principal div[role="radiogroup"] label:has(input:checked) span,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label[data-selected="true"] p,
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label:has(input:checked) p {
     color: #ffffff !important;
+    font-weight: 700 !important;
 }
-.st-key-nav_onglet_principal div[role="radiogroup"] > label:hover:not(:has(input:checked)),
-div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:hover:not(:has(input:checked)) {
+.st-key-nav_onglet_principal div[role="radiogroup"] label:hover:not([data-selected="true"]):not(:has(input:checked)),
+div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] label:hover:not([data-selected="true"]):not(:has(input:checked)) {
     background-color: rgba(0, 151, 167, 0.28) !important;
     color: #ffffff !important;
 }
@@ -768,11 +856,35 @@ div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
     color: #ffffff !important;
     box-shadow: 0 2px 6px rgba(0, 151, 167, 0.28) !important;
 }
+button[kind="primary"] *,
+button[kind="primary"] p,
+button[kind="primary"] span,
+div.stButton > button[kind="primary"] *,
+div[data-testid="stFormSubmitButton"] > button[kind="primary"] * {
+    color: #ffffff !important;
+}
 button[kind="primary"]:hover,
 div.stButton > button[kind="primary"]:hover,
 div[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {
     background: linear-gradient(135deg, #00acc1 0%, #0097A7 100%) !important;
     border-color: #007c8a !important;
+}
+/* Galerie d'écussons des équipes */
+.saphir-teams-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(132px, 1fr));
+    gap: 10px;
+    margin-bottom: 12px;
+}
+.saphir-team-chip {
+    background: linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%) !important;
+    border: 1.5px solid #B2DFDB !important;
+    border-top: 3px solid #0097A7 !important;
+    border-radius: 10px;
+    padding: 10px 8px;
+    text-align: center;
+    box-shadow: 0 2px 6px rgba(0, 96, 100, 0.08);
+    color-scheme: light !important;
 }
 div[data-testid="stMetric"] {
     background: linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%) !important;
@@ -813,13 +925,16 @@ div.stButton > button:active {
     transform: scale(0.99);
 }
 .saphir-light-card,
-.saphir-light-card div,
-.saphir-light-card span:not(.saphir-th-txt),
-.saphir-light-card strong:not(.saphir-th-txt),
+.saphir-light-card div:not(.saphir-white-pill),
+.saphir-light-card span:not(.saphir-th-txt):not(.saphir-white-pill),
+.saphir-light-card strong:not(.saphir-th-txt):not(.saphir-white-pill),
 .saphir-light-card p,
 .saphir-light-card b,
 .saphir-light-card sup {
     color: #0f172a !important;
+}
+.saphir-light-card .saphir-white-pill {
+    color: #ffffff !important;
 }
 .saphir-light-card .saphir-primary {
     color: #007c8a !important;
@@ -36985,7 +37100,7 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
             f"<div style='font-size:12.5px; font-weight:800; color:#006064; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:6px;'>{_html.escape(statut_lbl)} • {_html.escape(semaine_courante)} ({_html.escape(str(rencontre_jour.get('date_texte', '')))})</div>"
             f"<div style='display:flex; align-items:center; gap:12px; flex-wrap:wrap;'>"
             f"<span style='display:inline-flex; align-items:center; gap:7px; font-size:16px; font-weight:800; color:#006064;'>{logo_rec_j}{_html.escape(rec_j)} <span style='font-size:11.5px; color:#475569; font-weight:600;'>(Receveur)</span></span>"
-            f"<span style='background:#0097A7; color:#ffffff !important; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:800;'>VS</span>"
+            f"<span class='saphir-white-pill' style='background:#0097A7; color:#ffffff !important; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:800;'>VS</span>"
             f"<span style='display:inline-flex; align-items:center; gap:7px; font-size:16px; font-weight:800; color:#006064;'>{logo_vis_j}{_html.escape(vis_j)} <span style='font-size:11.5px; color:#475569; font-weight:600;'>(Visiteur)</span></span>"
             f"</div>{vac_badge_j}</div>",
             unsafe_allow_html=True,
@@ -37063,6 +37178,11 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                     rec_nom = parsed_cell["receveur"]
                     vis_nom = parsed_cell["visiteur"]
 
+                    logo_rec_cell = html_ecusson_equipe(rec_nom, taille=20)
+                    logo_vis_cell = html_ecusson_equipe(vis_nom, taille=20)
+                    rec_disp = f"<span style='display:inline-flex; align-items:center; gap:4px;'>{logo_rec_cell}{_html.escape(rec_nom)}</span>"
+                    vis_disp = f"<span style='display:inline-flex; align-items:center; gap:4px;'>{logo_vis_cell}{_html.escape(vis_nom)}</span>"
+
                     if est_sem_courante:
                         est_match_jour = bool(match_courant_txt and val_c.strip().lower() == match_courant_txt.lower())
                         couleur_eq = "#92400e" if est_match_jour else "#006064"
@@ -37071,15 +37191,15 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                         contenu_td = (
                             f'<div style="font-size:12.5px; font-weight:700; color:{couleur_dt}; margin-bottom:3px; text-decoration:underline; text-decoration-thickness:1.5px; text-underline-offset:2px;">'
                             f'📅 { _html.escape(date_part) }{badge_direct}</div>'
-                            f'<div style="font-size:13.5px; font-weight:800; color:{couleur_eq}; text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px;">'
-                            f'{_html.escape(rec_nom)} <span style="font-size:11px; font-weight:700; color:#475569; text-decoration:none;">vs</span> {_html.escape(vis_nom)}</div>'
+                            f'<div style="font-size:13.5px; font-weight:800; color:{couleur_eq}; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">'
+                            f'{rec_disp} <span style="font-size:11px; font-weight:700; color:#475569;">vs</span> {vis_disp}</div>'
                         )
                     else:
                         contenu_td = (
                             f'<div style="font-size:12px; font-weight:600; color:#475569; margin-bottom:2px;">'
                             f'📅 {_html.escape(date_part)}</div>'
-                            f'<div style="font-size:13.5px; font-weight:700; color:#0f172a;">'
-                            f'{_html.escape(rec_nom)} <span style="font-size:11px; font-weight:600; color:#64748b;">vs</span> {_html.escape(vis_nom)}</div>'
+                            f'<div style="font-size:13.5px; font-weight:700; color:#0f172a; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">'
+                            f'{rec_disp} <span style="font-size:11px; font-weight:600; color:#64748b;">vs</span> {vis_disp}</div>'
                         )
                 elif "vacant" in val_c.lower() or "exempt" in val_c.lower() or "bye" in val_c.lower():
                     # Semaine vacante / équipe exemptée
@@ -37119,6 +37239,8 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
         '</table></div>'
     )
     st.markdown(html_table_horaire, unsafe_allow_html=True)
+    if str(key_prefix).startswith("tab_"):
+        rendre_bandeau_equipes_saphir()
 
 
 def afficher_selecteur_horaires_disponibles(key_prefix="admin_sel_horaires"):
@@ -38248,7 +38370,8 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
 
 
-        st.markdown(f"**👥 Alignement — {equipe_receveur}**")
+        _logo_rec_side = html_ecusson_equipe(equipe_receveur, taille=26)
+        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin:4px 0;'>{_logo_rec_side}<span>👥 Alignement — {equipe_receveur}</span></div>", unsafe_allow_html=True)
 
         # Registre des joueurs actifs pour alimenter les listes déroulantes
         reg_match_live = charger_registre_joueurs()
@@ -38462,7 +38585,8 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
 
 
-        st.markdown(f"**👥 Alignement — {equipe_visiteur}**")
+        _logo_vis_side = html_ecusson_equipe(equipe_visiteur, taille=26)
+        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin:4px 0;'>{_logo_vis_side}<span>👥 Alignement — {equipe_visiteur}</span></div>", unsafe_allow_html=True)
 
         # Filtrer le roster visiteur pour écarter les inactifs
         roster_vis_clean = [p for p in roster_vis if dict_actifs_ligue.get(p.strip().lower(), True) or (p.lower().startswith("joueur ") and len(p) <= 9 and p[7:].isdigit())]
@@ -39717,7 +39841,8 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
                         st.error(f"❌ {msg_envoi}")
 
         
-            # Affichage structuré du match archivé (comme le formulaire de saisie)
+            # Affichage structuré du match archivé (avec écussons officiels des équipes)
+            rendre_face_a_face_equipes_saphir(rec_m, vis_m, tot_rec=tot_r, tot_vis=tot_v, label_rec="🏠 Équipe receveuse", label_vis="🚗 Équipe visiteuse")
             c_sc1, c_sc2 = st.columns(2)
             c_sc1.metric(f"🏠 Total {rec_m}", f"{tot_r} pts")
             c_sc2.metric(f"🚗 Total {vis_m}", f"{tot_v} pts")
@@ -39927,7 +40052,8 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
 
 
-                    # Scores par équipe
+                    # Scores par équipe avec écussons officiels
+                    rendre_face_a_face_equipes_saphir(eq_rec_aff, eq_vis_aff, tot_rec=tot_rec_c, tot_vis=tot_vis_c, label_rec="🏠 Équipe receveuse", label_vis="🚗 Équipe visiteuse")
 
                     c_sc1, c_sc2 = st.columns(2)
 
@@ -39945,7 +40071,8 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     with col_pj1:
 
-                        st.markdown(f"**🏠 {eq_rec_aff}**")
+                        _lr_sp = html_ecusson_equipe(eq_rec_aff, taille=24)
+                        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin-bottom:6px;'>{_lr_sp}<span>🏠 {eq_rec_aff}</span></div>", unsafe_allow_html=True)
 
                         cr1, cr2, cr3 = st.columns(3)
 
@@ -39965,7 +40092,8 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     with col_pj2:
 
-                        st.markdown(f"**🚗 {eq_vis_aff}**")
+                        _lv_sp = html_ecusson_equipe(eq_vis_aff, taille=24)
+                        st.markdown(f"<div style='display:flex; align-items:center; gap:7px; font-weight:800; margin-bottom:6px;'>{_lv_sp}<span>🚗 {eq_vis_aff}</span></div>", unsafe_allow_html=True)
 
                         cv1, cv2, cv3 = st.columns(3)
 
