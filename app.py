@@ -8186,9 +8186,7 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
     elif isinstance(date_debut_saison, datetime):
         date_debut_saison = date_debut_saison.date()
 
-    # Aligner sur le lundi de la semaine si la date choisie n'est pas un lundi
-    if isinstance(date_debut_saison, date) and date_debut_saison.weekday() != 0:
-        date_debut_saison = _aligner_date_debut_lundi(date_debut_saison)
+    # Conserver strictement la date de début choisie par l'utilisateur (sans décalage automatique)
 
     mois_fr_map = {
         1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
@@ -8266,21 +8264,12 @@ def generer_horaire_saison_selon_prerequis(
         7: "juillet", 8: "août", 9: "septembre", 10: "octobre", 11: "novembre", 12: "décembre"
     }
     jours_noms = ["Lundi", "Mardi", "Mercredi", "Jeudi"]
+    jours_semaine_complet = ["Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"]
 
     conflits = []
     notes_info = []
 
-    # Aligner la date de début sur le lundi de la semaine 1
-    if date_debut_saison.weekday() != 0:
-        lundi_aligne = _aligner_date_debut_lundi(date_debut_saison)
-        msg_align = (
-            f"ℹ️ Date de début alignée sur le lundi {lundi_aligne.day} {mois_fr_map.get(lundi_aligne.month, '')} {lundi_aligne.year} "
-            f"(au lieu du {date_debut_saison.day} {mois_fr_map.get(date_debut_saison.month, '')}) afin que les créneaux "
-            f"Lundi–Jeudi correspondent exactement aux contraintes des joueurs."
-        )
-        conflits.append(msg_align)
-        notes_info.append(msg_align)
-        date_debut_saison = lundi_aligne
+    # Respecter strictement la date de début choisie (sans décalage ni changement de mois automatique)
 
     noms_equipes = [str(e).strip() for e in (equipes_dict or {}).keys() if str(e).strip()]
     if len(noms_equipes) < 2:
@@ -8362,7 +8351,7 @@ def generer_horaire_saison_selon_prerequis(
         return analyser_absences_match_detail(
             rec_m,
             vis_m,
-            jour_slot,
+            d_match.weekday(),
             joueurs_inscrits,
             equipes_dict,
             date_match=d_match,
@@ -8641,6 +8630,7 @@ def generer_horaire_saison_selon_prerequis(
                 equilibre_equipes[rec_m]["absences"] += det["nb_rec"]
                 equilibre_equipes[vis_m]["absences"] += det["nb_vis"]
 
+                jour_nom_reel = jours_semaine_complet[d_match.weekday()]
                 for eq_c, nb_c, abs_list_c in ((rec_m, det["nb_rec"], det["abs_rec"]), (vis_m, det["nb_vis"], det["abs_vis"])):
                     if nb_c > 0:
                         st_e = absences_par_equipe[eq_c]
@@ -8648,22 +8638,23 @@ def generer_horaire_saison_selon_prerequis(
                         st_e["matchs_touches"] += 1
                         st_e["max_par_match"] = max(st_e["max_par_match"], nb_c)
                         st_e["details"].append(
-                            f"Sem. {num_sem} ({jours_noms[jour_slot]} {date_txt_fr}) vs {vis_m if eq_c == rec_m else rec_m} : {', '.join(abs_list_c)}"
+                            f"Sem. {num_sem} ({jour_nom_reel} {date_txt_fr}) vs {vis_m if eq_c == rec_m else rec_m} : {', '.join(abs_list_c)}"
                         )
 
-                # Vérifier les autres soirs possibles (Lundi..Jeudi) pour ce duel précis afin d'aider les capitaines
+                # Vérifier les autres soirs possibles pour ce duel précis afin d'aider les capitaines
                 soirs_alternatifs = []
                 for j_alt in range(4):
                     if j_alt == jour_slot:
                         continue
                     det_alt = _detail_match_semaine(rec_m, vis_m, j_alt, sem_idx)
                     if det_alt["total"] == 0:
-                        soirs_alternatifs.append(jours_noms[j_alt])
+                        d_alt = date_debut_saison + timedelta(days=sem_idx * 7 + j_alt)
+                        soirs_alternatifs.append(jours_semaine_complet[d_alt.weekday()])
 
                 matchs_avec_conflits.append({
                     "semaine": num_sem,
                     "jour_slot": jour_slot,
-                    "jour_nom": jours_noms[jour_slot],
+                    "jour_nom": jour_nom_reel,
                     "date_txt": date_txt_fr,
                     "receveur": rec_m,
                     "visiteur": vis_m,
@@ -8676,7 +8667,7 @@ def generer_horaire_saison_selon_prerequis(
                     "soirs_alternatifs_sans_conflit": soirs_alternatifs,
                 })
                 conflits_matchs_txt.append(
-                    f"Semaine {num_sem} ({jours_noms[jour_slot]} {date_txt_fr}) : {rec_m} vs {vis_m} ({', '.join(det['liste_noms'])})"
+                    f"Semaine {num_sem} ({jour_nom_reel} {date_txt_fr}) : {rec_m} vs {vis_m} ({', '.join(det['liste_noms'])})"
                 )
 
         col_5 = f"Semaine vacante : {bye_team_sem}" if bye_team_sem else (extras_cells[0] if len(extras_cells) >= 1 else "—")
@@ -39707,23 +39698,24 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             key=f"{key_prefix}_nb_sem_input"
         )
 
-    # Normaliser la date courante sélectionnée dans le sélecteur pour l'utiliser de manière fiable partout ci-dessous
+    # Conserver strictement la date sélectionnée dans le sélecteur (sans aucun décalage automatique)
     d_sel_live = nouv_date_deb[0] if isinstance(nouv_date_deb, (list, tuple)) and nouv_date_deb else nouv_date_deb
     if isinstance(d_sel_live, datetime):
         d_sel_live = d_sel_live.date()
     elif not isinstance(d_sel_live, date):
         d_sel_live = date_deb_init
-    d_sel_lundi = _aligner_date_debut_lundi(d_sel_live)
-    d_sel_fin = d_sel_lundi + timedelta(days=(int(nouv_nb_sem) - 1) * 7 + 3)
-    num_sel_live, typ_sel_live = calculer_numero_saison(d_sel_lundi)
+    d_sel_exact = d_sel_live
+    d_sel_fin = d_sel_exact + timedelta(days=(int(nouv_nb_sem) - 1) * 7 + 3)
+    num_sel_live, typ_sel_live = calculer_numero_saison(d_sel_exact)
     ico_typ_sel = "🍂" if typ_sel_live == "Automne" else "❄️"
-    txt_sel_live_fr = f"{d_sel_lundi.day} {mois_fr_map.get(d_sel_lundi.month, '')} {d_sel_lundi.year}"
+    _jours_fr_cap = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+    txt_sel_live_fr = f"{d_sel_exact.day} {mois_fr_map.get(d_sel_exact.month, '')} {d_sel_exact.year}"
     txt_sel_fin_fr = f"{d_sel_fin.day} {mois_fr_map.get(d_sel_fin.month, '')} {d_sel_fin.year}"
 
     with col_d3:
         st.write("")
         if st.button("💾 Enregistrer le début de saison & recalculer les dates", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_date_deb"):
-            date_deb_save = d_sel_lundi
+            date_deb_save = d_sel_exact
             num_s_save, _ = calculer_numero_saison(date_deb_save)
             cfg_s["date_debut_saison"] = date_deb_save.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = int(nouv_nb_sem)
@@ -39737,8 +39729,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
 
     st.caption(
         f"{ico_typ_sel} **Saison sélectionnée :** Saison **{num_sel_live} ({typ_sel_live})** — "
-        f"du **lundi {txt_sel_live_fr}** au **jeudi {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines)."
-        + (f" *(alignée sur le lundi au lieu du {d_sel_live.day} {mois_fr_map.get(d_sel_live.month, '')})*" if d_sel_live != d_sel_lundi else "")
+        f"du **{_jours_fr_cap[d_sel_exact.weekday()]} {txt_sel_live_fr}** au **{_jours_fr_cap[d_sel_fin.weekday()]} {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines)."
     )
 
     st.divider()
@@ -39758,7 +39749,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             key=f"{key_prefix}_btn_simuler_horaire",
             disabled=not (ok_date and ok_joueurs and ok_equipes)
         ):
-            d_cible = d_sel_lundi
+            d_cible = d_sel_exact
             n_sem_cible = int(nouv_nb_sem)
             sim_lignes, sim_conflits, sim_rapport = generer_horaire_saison_selon_prerequis(
                 d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
@@ -39784,7 +39775,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             key=f"{key_prefix}_btn_gen_horaire_complet",
             disabled=not (ok_date and ok_joueurs and ok_equipes)
         ):
-            d_cible = d_sel_lundi
+            d_cible = d_sel_exact
             n_sem_cible = int(nouv_nb_sem)
             nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
                 d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
@@ -39820,7 +39811,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                         f"4. Réinitialiser l'historique des matchs (`historique_matchs.json`) à zéro pour la nouvelle saison."
                     )
                     if st.button("🔴 Confirmer et démarrer la nouvelle saison", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_new_season"):
-                        d_cible = d_sel_lundi
+                        d_cible = d_sel_exact
                         n_sem_cible = int(nouv_nb_sem)
                         nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
                             d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
