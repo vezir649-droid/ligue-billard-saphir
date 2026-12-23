@@ -7373,6 +7373,7 @@ def _invalider_caches_joueurs_ui():
             "equipes_csv_editor_ver",
             "adm_joueurs_joueurs_editor_ver",
             "adm_equipes_joueurs_editor_ver",
+            "adm_contraintes_joueurs_editor_ver",
         ):
             st.session_state[k_ver] = st.session_state.get(k_ver, 1) + 1
     except Exception:
@@ -38202,19 +38203,28 @@ def _bump_editeur_joueurs(key_prefix, *editor_names):
     _invalider_caches_joueurs_ui()
 
 
-def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
-    """Onglet dédié à la gestion officielle des joueurs, statuts Actif/Inactif, Capitaine et contraintes L-M-M-J."""
+def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="complet"):
+    """Onglet dédié à la gestion officielle des joueurs (`mode='inscrits'` pour l'étape 1 ou `'complet'` avec contraintes)."""
     ver_key = f"{key_prefix}_joueurs_editor_ver"
     if ver_key not in st.session_state:
         st.session_state[ver_key] = 1
     ed_ver = st.session_state[ver_key]
+    est_mode_inscrits = (mode == "inscrits")
 
-    st.markdown("#### 👥 Registre officiel des joueurs & Contraintes pour jouer (`joueurs.json`)")
-    st.caption(
-        "Gérez ici l'ensemble des joueurs de la ligue : **Nom complet**, **Numéro de téléphone**, **Adresse courriel**, "
-        "**Statut (Actif ou Inactif)**, **Statut Capitaine**, **Équipe assignée** et **Contraintes de journées (Lundi, Mardi, Mercredi, Jeudi)**. "
-        "Les modifications mettent automatiquement à jour `joueurs.json`, `equipes-saphir.csv`, `config_saison.json` et toutes les listes déroulantes sans affecter l'historique de la saison."
-    )
+    if est_mode_inscrits:
+        st.markdown("#### 1️⃣ Joueurs inscrits (`joueurs.json`)")
+        st.caption(
+            "**Étape 1 de la préparation de saison :** gérez ici la liste officielle des joueurs inscrits (**Nom complet**, "
+            "**Actif / Inactif**, **Capitaine 👑**, **Téléphone**, **Courriel**). "
+            "Une fois tous les joueurs inscrits et les capitaines désignés, passez à **2️⃣ Formation des équipes**, puis à **3️⃣ Contraintes joueurs**."
+        )
+    else:
+        st.markdown("#### 👥 Registre officiel des joueurs & Contraintes pour jouer (`joueurs.json`)")
+        st.caption(
+            "Gérez ici l'ensemble des joueurs de la ligue : **Nom complet**, **Numéro de téléphone**, **Adresse courriel**, "
+            "**Statut (Actif ou Inactif)**, **Statut Capitaine**, **Équipe assignée** et **Contraintes de journées (Lundi, Mardi, Mercredi, Jeudi)**. "
+            "Les modifications mettent automatiquement à jour `joueurs.json`, `equipes-saphir.csv`, `config_saison.json` et toutes les listes déroulantes sans affecter l'historique de la saison."
+        )
 
     equipes_actuelles = charger_equipes_csv()
     registre_actuel = charger_registre_joueurs()
@@ -38230,28 +38240,31 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
                 n_courriel = st.text_input("Adresse courriel :", placeholder="Ex: martin.leblanc@example.com", key=f"{key_prefix}_n_email")
 
                 opts_eq_add = ["(Sans équipe / Remplaçant)"] + sorted(list(equipes_actuelles.keys())) + ["➕ Autre équipe..."]
-                choix_eq_add = st.selectbox("Équipe assignée :", options=opts_eq_add, index=0, key=f"{key_prefix}_n_eq_sel_{ed_ver}")
+                choix_eq_add = st.selectbox("Équipe assignée (optionnel avant formation) :", options=opts_eq_add, index=0, key=f"{key_prefix}_n_eq_sel_{ed_ver}")
                 autre_eq_txt = ""
                 if choix_eq_add == "➕ Autre équipe...":
                     autre_eq_txt = st.text_input("Nom de la nouvelle équipe :", placeholder="Ex: India", key=f"{key_prefix}_n_eq_txt")
-
-                st.markdown("**Disponibilités pour jouer :**")
-                col_d_lun, col_d_mar, col_d_mer, col_d_jeu = st.columns(4)
-                with col_d_lun:
-                    nd_lun = st.checkbox("Lundi", value=True, key=f"{key_prefix}_n_d_lun")
-                with col_d_mar:
-                    nd_mar = st.checkbox("Mardi", value=True, key=f"{key_prefix}_n_d_mar")
-                with col_d_mer:
-                    nd_mer = st.checkbox("Mercredi", value=True, key=f"{key_prefix}_n_d_mer")
-                with col_d_jeu:
-                    nd_jeu = st.checkbox("Jeudi", value=True, key=f"{key_prefix}_n_d_jeu")
 
                 col_a_st1, col_a_st2 = st.columns(2)
                 with col_a_st1:
                     n_actif = st.checkbox("Joueur actif pour la saison", value=True, key=f"{key_prefix}_n_actif")
                 with col_a_st2:
                     n_capitaine = st.checkbox("Capitaine d'équipe 👑", value=False, key=f"{key_prefix}_n_capitaine")
-                n_contr = st.text_input("Contraintes / Notes spécifiques :", placeholder="Ex: Pas avant 19h30", key=f"{key_prefix}_n_contr")
+
+                nd_lun = nd_mar = nd_mer = nd_jeu = True
+                n_contr = ""
+                if not est_mode_inscrits:
+                    st.markdown("**Disponibilités pour jouer :**")
+                    col_d_lun, col_d_mar, col_d_mer, col_d_jeu = st.columns(4)
+                    with col_d_lun:
+                        nd_lun = st.checkbox("Lundi", value=True, key=f"{key_prefix}_n_d_lun")
+                    with col_d_mar:
+                        nd_mar = st.checkbox("Mardi", value=True, key=f"{key_prefix}_n_d_mar")
+                    with col_d_mer:
+                        nd_mer = st.checkbox("Mercredi", value=True, key=f"{key_prefix}_n_d_mer")
+                    with col_d_jeu:
+                        nd_jeu = st.checkbox("Jeudi", value=True, key=f"{key_prefix}_n_d_jeu")
+                    n_contr = st.text_input("Contraintes / Notes spécifiques :", placeholder="Ex: Pas le lundi, absent sem. 4", key=f"{key_prefix}_n_contr")
 
                 btn_creer_j = st.form_submit_button("➕ Enregistrer le joueur", type="primary", use_container_width=True)
                 if btn_creer_j:
@@ -38355,8 +38368,9 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
         )
     with col_fil2:
         nb_act_tot = len([j for j in registre_actuel if j.get("actif", True)])
+        nb_cap_tot = len([j for j in registre_actuel if j.get("actif", True) and j.get("capitaine", False)])
         nb_inact_tot = len(registre_actuel) - nb_act_tot
-        st.metric("👥 Total des joueurs", f"{len(registre_actuel)} inscrit(s)", f"{nb_act_tot} actif(s) | {nb_inact_tot} inactif(s)")
+        st.metric("👥 Joueurs inscrits", f"{nb_act_tot} actif(s)", f"{nb_cap_tot} capitaine(s) | {nb_inact_tot} inactif(s)")
 
     lignes_j_df = []
     for j_it in registre_actuel:
@@ -38368,33 +38382,58 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
         if filtre_vue_joueurs == "Joueurs inactifs seulement" and est_a:
             continue
         nom_j_aff = str(j_it.get("nom", "") or j_it.get("joueur", "")).strip()
-        lignes_j_df.append({
+        row_j = {
             "Nom complet": nom_j_aff,
-            "Équipe": str(j_it.get("equipe", "")).strip(),
-            "Capitaine": bool(j_it.get("capitaine", False)),
             "Actif": est_a,
+            "Capitaine": bool(j_it.get("capitaine", False)),
+            "Équipe": str(j_it.get("equipe", "")).strip(),
             "Téléphone": str(j_it.get("telephone", "")).strip(),
             "Courriel": str(j_it.get("courriel", "")).strip(),
-            "Dispo Lundi": bool(j_it.get("lundi", True)),
-            "Dispo Mardi": bool(j_it.get("mardi", True)),
-            "Dispo Mercredi": bool(j_it.get("mercredi", True)),
-            "Dispo Jeudi": bool(j_it.get("jeudi", True)),
-            "Contraintes / Notes": str(j_it.get("contraintes", "") or "").strip(),
-        })
+        }
+        if not est_mode_inscrits:
+            row_j.update({
+                "Dispo Lundi": bool(j_it.get("lundi", True)),
+                "Dispo Mardi": bool(j_it.get("mardi", True)),
+                "Dispo Mercredi": bool(j_it.get("mercredi", True)),
+                "Dispo Jeudi": bool(j_it.get("jeudi", True)),
+                "Contraintes / Notes": str(j_it.get("contraintes", "") or "").strip(),
+            })
+        lignes_j_df.append(row_j)
 
     if not lignes_j_df:
-        lignes_j_df.append({
+        row_def = {
             "Nom complet": "Joueur 1",
-            "Équipe": "Alpha",
-            "Capitaine": False,
             "Actif": True,
+            "Capitaine": False,
+            "Équipe": "Alpha",
             "Téléphone": "",
             "Courriel": "",
-            "Dispo Lundi": True,
-            "Dispo Mardi": True,
-            "Dispo Mercredi": True,
-            "Dispo Jeudi": True,
-            "Contraintes / Notes": "",
+        }
+        if not est_mode_inscrits:
+            row_def.update({
+                "Dispo Lundi": True,
+                "Dispo Mardi": True,
+                "Dispo Mercredi": True,
+                "Dispo Jeudi": True,
+                "Contraintes / Notes": "",
+            })
+        lignes_j_df.append(row_def)
+
+    col_cfg_j = {
+        "Nom complet": st.column_config.TextColumn("Nom complet", required=True, width="medium"),
+        "Actif": st.column_config.CheckboxColumn("Actif", default=True, width="small"),
+        "Capitaine": st.column_config.CheckboxColumn("Capitaine 👑", default=False, width="small"),
+        "Équipe": st.column_config.TextColumn("Équipe", required=False, width="small"),
+        "Téléphone": st.column_config.TextColumn("Téléphone", width="small"),
+        "Courriel": st.column_config.TextColumn("Courriel", width="medium"),
+    }
+    if not est_mode_inscrits:
+        col_cfg_j.update({
+            "Dispo Lundi": st.column_config.CheckboxColumn("Lundi", default=True, width="small"),
+            "Dispo Mardi": st.column_config.CheckboxColumn("Mardi", default=True, width="small"),
+            "Dispo Mercredi": st.column_config.CheckboxColumn("Mercredi", default=True, width="small"),
+            "Dispo Jeudi": st.column_config.CheckboxColumn("Jeudi", default=True, width="small"),
+            "Contraintes / Notes": st.column_config.TextColumn("Contraintes (ex: Pas le lundi, absent sem. 4, du 5 au 19 oct)", width="medium"),
         })
 
     df_j_edit = st.data_editor(
@@ -38403,22 +38442,11 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
         use_container_width=True,
         hide_index=True,
         key=f"{key_prefix}_editor_joueurs_registre_{ed_ver}",
-        column_config={
-            "Nom complet": st.column_config.TextColumn("Nom complet", required=True, width="medium"),
-            "Équipe": st.column_config.TextColumn("Équipe", required=False, width="small"),
-            "Capitaine": st.column_config.CheckboxColumn("Capitaine 👑", default=False, width="small"),
-            "Actif": st.column_config.CheckboxColumn("Actif", default=True, width="small"),
-            "Téléphone": st.column_config.TextColumn("Téléphone", width="small"),
-            "Courriel": st.column_config.TextColumn("Courriel", width="medium"),
-            "Dispo Lundi": st.column_config.CheckboxColumn("Lundi", default=True, width="small"),
-            "Dispo Mardi": st.column_config.CheckboxColumn("Mardi", default=True, width="small"),
-            "Dispo Mercredi": st.column_config.CheckboxColumn("Mercredi", default=True, width="small"),
-            "Dispo Jeudi": st.column_config.CheckboxColumn("Jeudi", default=True, width="small"),
-            "Contraintes / Notes": st.column_config.TextColumn("Contraintes (ex: Pas le lundi, absent sem. 4, du 5 au 19 oct)", width="medium"),
-        }
+        column_config=col_cfg_j,
     )
 
-    if st.button("💾 Enregistrer le registre des joueurs et leurs contraintes", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_joueurs"):
+    lbl_btn_sv_j = "💾 Enregistrer les joueurs inscrits" if est_mode_inscrits else "💾 Enregistrer le registre des joueurs et leurs contraintes"
+    if st.button(lbl_btn_sv_j, type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_joueurs"):
         nouv_joueurs_dict = {j["nom"].strip().lower(): dict(j) for j in registre_actuel}
 
         for _, r_j in df_j_edit.iterrows():
@@ -38429,6 +38457,7 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
             if eq_j.lower() == "nan":
                 eq_j = ""
             cle_j = nom_j.lower()
+            existant = nouv_joueurs_dict.get(cle_j, {})
 
             tel_j = str(r_j.get("Téléphone", "") or "").strip()
             if tel_j.lower() in ("nan", "none", "null", "undefined"):
@@ -38439,9 +38468,20 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
             if courriel_j.lower() in ("nan", "none", "null", "undefined"):
                 courriel_j = ""
 
-            contr_j = str(r_j.get("Contraintes / Notes", "") or "").strip()
-            if contr_j.lower() in ("nan", "none", "null", "undefined"):
-                contr_j = ""
+            if est_mode_inscrits:
+                lun_v = bool(existant.get("lundi", True))
+                mar_v = bool(existant.get("mardi", True))
+                mer_v = bool(existant.get("mercredi", True))
+                jeu_v = bool(existant.get("jeudi", True))
+                contr_j = str(existant.get("contraintes", "") or "").strip()
+            else:
+                lun_v = bool(r_j.get("Dispo Lundi", True))
+                mar_v = bool(r_j.get("Dispo Mardi", True))
+                mer_v = bool(r_j.get("Dispo Mercredi", True))
+                jeu_v = bool(r_j.get("Dispo Jeudi", True))
+                contr_j = str(r_j.get("Contraintes / Notes", "") or "").strip()
+                if contr_j.lower() in ("nan", "none", "null", "undefined"):
+                    contr_j = ""
 
             nouv_joueurs_dict[cle_j] = {
                 "nom": nom_j,
@@ -38449,20 +38489,165 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
                 "courriel": courriel_j,
                 "actif": bool(r_j.get("Actif", True)),
                 "capitaine": bool(r_j.get("Capitaine", False)),
-                "lundi": bool(r_j.get("Dispo Lundi", True)),
-                "mardi": bool(r_j.get("Dispo Mardi", True)),
-                "mercredi": bool(r_j.get("Dispo Mercredi", True)),
-                "jeudi": bool(r_j.get("Dispo Jeudi", True)),
+                "lundi": lun_v,
+                "mardi": mar_v,
+                "mercredi": mer_v,
+                "jeudi": jeu_v,
                 "contraintes": contr_j,
-                "equipe": eq_j
+                "equipe": eq_j,
             }
 
         liste_finale_sauvegardee = list(nouv_joueurs_dict.values())
         sauvegarder_registre_joueurs(liste_finale_sauvegardee)
         _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
-        st.success(f"✅ {len(liste_finale_sauvegardee)} joueur(s) et leurs contraintes ont été enregistrés avec succès dans joueurs.json !")
+        st.success(f"✅ {len(liste_finale_sauvegardee)} joueur(s) enregistré(s) avec succès dans joueurs.json !")
         time.sleep(0.8)
         st.rerun()
+
+    if est_mode_inscrits:
+        st.caption("➡️ **Étape suivante :** ouvrez l'onglet **2️⃣ Formation des équipes** pour procéder à la sélection des équipes.")
+
+
+def afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes"):
+    """Onglet dédié à l'étape 3 : saisie des disponibilités L-M-M-J et contraintes des joueurs par équipe."""
+    ver_key = f"{key_prefix}_joueurs_editor_ver"
+    if ver_key not in st.session_state:
+        st.session_state[ver_key] = 1
+    ed_ver = st.session_state[ver_key]
+
+    st.markdown("#### 3️⃣ Contraintes des joueurs (par équipe)")
+    st.caption(
+        "**Étape 3 de la préparation de saison :** une fois les équipes formées, renseignez ici les disponibilités "
+        "(**Lundi, Mardi, Mercredi, Jeudi**) et les notes particulières de chaque joueur actif "
+        "(*ex. `Pas le lundi`, `Seulement mardi et jeudi`, `Absent semaine 4`, `Vacances du 5 au 19 octobre`*). "
+        "Les disponibilités globales de chaque équipe sont recalculées automatiquement pour la génération de l'horaire."
+    )
+
+    registre_actuel = charger_registre_joueurs()
+    equipes_actuelles = charger_equipes_csv()
+    actifs = [j for j in registre_actuel if isinstance(j, dict) and bool(j.get("actif", True))]
+
+    if not actifs:
+        st.warning("⚠️ Aucun joueur actif inscrit. Commencez par **1️⃣ Joueurs inscrits**.")
+        return
+
+    # Associer l'équipe officielle (equipes-saphir.csv en priorité, sinon champ equipe du registre)
+    eq_par_joueur = {}
+    for eq_k, jl_k in (equipes_actuelles or {}).items():
+        for p in (jl_k or []):
+            p_s = str(p or "").strip().lower()
+            if p_s:
+                eq_par_joueur[p_s] = eq_k
+
+    equipes_presentes = sorted(list({
+        eq_par_joueur.get(str(j.get("nom", "")).strip().lower()) or str(j.get("equipe", "")).strip() or "(Sans équipe)"
+        for j in actifs
+    }))
+
+    c_fc1, c_fc2 = st.columns([2.2, 1.4])
+    with c_fc1:
+        filtre_eq_c = st.selectbox(
+            "Filtrer par équipe :",
+            options=["Toutes les équipes"] + equipes_presentes,
+            key=f"{key_prefix}_filtre_equipe",
+        )
+    with c_fc2:
+        nb_avec_c = sum(
+            1 for j in actifs
+            if (
+                not bool(j.get("lundi", True))
+                or not bool(j.get("mardi", True))
+                or not bool(j.get("mercredi", True))
+                or not bool(j.get("jeudi", True))
+                or bool(str(j.get("contraintes", "") or "").strip())
+            )
+        )
+        st.metric("📌 Joueurs avec contraintes", f"{nb_avec_c} / {len(actifs)}", "Prises en compte à l'étape 4")
+
+    lignes_c_df = []
+    for j_it in actifs:
+        nom_j = str(j_it.get("nom") or j_it.get("joueur") or "").strip()
+        eq_j = eq_par_joueur.get(nom_j.lower()) or str(j_it.get("equipe", "")).strip() or "(Sans équipe)"
+        if filtre_eq_c != "Toutes les équipes" and eq_j != filtre_eq_c:
+            continue
+        lignes_c_df.append({
+            "Équipe": eq_j,
+            "Joueur": nom_j,
+            "Capitaine": "👑" if bool(j_it.get("capitaine", False)) else "",
+            "Lundi": bool(j_it.get("lundi", True)),
+            "Mardi": bool(j_it.get("mardi", True)),
+            "Mercredi": bool(j_it.get("mercredi", True)),
+            "Jeudi": bool(j_it.get("jeudi", True)),
+            "Contraintes / Notes": str(j_it.get("contraintes", "") or "").strip(),
+        })
+
+    lignes_c_df.sort(key=lambda r: (r["Équipe"] == "(Sans équipe)", r["Équipe"], r["Capitaine"] != "👑", r["Joueur"]))
+
+    df_c_edit = st.data_editor(
+        pd.DataFrame(lignes_c_df),
+        hide_index=True,
+        use_container_width=True,
+        disabled=["Équipe", "Joueur", "Capitaine"],
+        key=f"{key_prefix}_editor_contraintes_{ed_ver}",
+        column_config={
+            "Équipe": st.column_config.TextColumn("Équipe", width="small"),
+            "Joueur": st.column_config.TextColumn("Joueur", width="medium"),
+            "Capitaine": st.column_config.TextColumn("Cap.", width="small"),
+            "Lundi": st.column_config.CheckboxColumn("Lundi", default=True, width="small"),
+            "Mardi": st.column_config.CheckboxColumn("Mardi", default=True, width="small"),
+            "Mercredi": st.column_config.CheckboxColumn("Mercredi", default=True, width="small"),
+            "Jeudi": st.column_config.CheckboxColumn("Jeudi", default=True, width="small"),
+            "Contraintes / Notes": st.column_config.TextColumn(
+                "Contraintes (ex: Pas le lundi, absent sem. 4, vacances du 5 au 19 oct)",
+                width="large",
+            ),
+        },
+    )
+
+    if st.button("💾 Enregistrer les contraintes des joueurs", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_contraintes"):
+        reg_map = {str(j.get("nom", "")).strip().lower(): dict(j) for j in registre_actuel}
+        for _, r_c in df_c_edit.iterrows():
+            nom_c = str(r_c.get("Joueur", "") or "").strip()
+            cle_c = nom_c.lower()
+            if cle_c in reg_map:
+                contr_txt = str(r_c.get("Contraintes / Notes", "") or "").strip()
+                if contr_txt.lower() in ("nan", "none", "null", "undefined"):
+                    contr_txt = ""
+                reg_map[cle_c]["lundi"] = bool(r_c.get("Lundi", True))
+                reg_map[cle_c]["mardi"] = bool(r_c.get("Mardi", True))
+                reg_map[cle_c]["mercredi"] = bool(r_c.get("Mercredi", True))
+                reg_map[cle_c]["jeudi"] = bool(r_c.get("Jeudi", True))
+                reg_map[cle_c]["contraintes"] = contr_txt
+        sauvegarder_registre_joueurs(list(reg_map.values()))
+        _bump_editeur_joueurs(key_prefix, "editor_contraintes", "editor_joueurs_registre", "editor_equipes_saison")
+        st.success("✅ Contraintes des joueurs enregistrées et prises en compte pour la génération de l'horaire !")
+        time.sleep(0.7)
+        st.rerun()
+
+    # Aperçu en direct des disponibilités calculées par équipe
+    if equipes_actuelles:
+        st.divider()
+        st.markdown("##### 📊 Bilan des jours disponibles par équipe (selon les contraintes enregistrées)")
+        cfg_tmp = charger_config_saison()
+        dispo_eq = obtenir_jours_disponibles_equipes(equipes_actuelles, cfg_tmp.get("joueurs_inscrits", []))
+        noms_j = {0: "Lun", 1: "Mar", 2: "Mer", 3: "Jeu"}
+        eq_zero = [eq for eq, js in dispo_eq.items() if not js]
+        if eq_zero:
+            st.warning(
+                f"⚠️ **Contraintes serrées pour {', '.join(eq_zero)} :** aucun soir du lundi au jeudi ne réunit les 3 joueurs. "
+                "Lors de la génération à l'étape 4, les absences seront minimisées et des **accommodements entre capitaines** seront suggérés."
+            )
+        rows_disp_eq = []
+        for eq_n, jl_n in sorted(equipes_actuelles.items()):
+            js_ok = sorted(list(dispo_eq.get(eq_n, {0, 1, 2, 3})))
+            rows_disp_eq.append({
+                "Équipe": eq_n,
+                "Joueurs": ", ".join(jl_n),
+                "Soirs complets disponibles": ", ".join(noms_j[d] for d in js_ok) if js_ok else "⚠️ Aucun soir complet",
+            })
+        st.dataframe(pd.DataFrame(rows_disp_eq), hide_index=True, use_container_width=True)
+
+    st.caption("➡️ **Étape suivante :** ouvrez l'onglet **4️⃣ Début de saison & Horaire** pour définir la date de début et générer l'horaire officiel.")
 
 
 def _synchroniser_equipes_vers_registre(nouv_eq_dict, cfg_s=None, registre_actuel=None):
@@ -38943,7 +39128,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                     _bump_editeur_joueurs("adm_equipes", "editor_equipes_saison", "editor_joueurs_registre")
                     st.success(
                         f"✅ {len(eq_finales)} équipes enregistrées officiellement dans `equipes-saphir.csv`, `joueurs.json` et `config_saison.json` ! "
-                        "Vous pouvez maintenant générer l'horaire dans **⚙️ Administration → 🔧 Avancé → 🗓️ Saison**."
+                        "Étape suivante : saisissez les disponibilités dans **3️⃣ Contraintes joueurs**, puis générez l'horaire dans **4️⃣ Début de saison & Horaire**."
                     )
                     time.sleep(1.0)
                     st.rerun()
@@ -39371,18 +39556,19 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     txt_deb_fr = f"{date_deb_init.day} {mois_fr_map.get(date_deb_init.month, '')} {date_deb_init.year}"
     txt_fin_fr = f"{date_fin_calc.day} {mois_fr_map.get(date_fin_calc.month, '')} {date_fin_calc.year}"
 
-    st.markdown("#### 🚀 Prérequis pour démarrer une saison & Configuration de l'horaire")
+    st.markdown("#### 4️⃣ Date de début de la saison & Génération de l'horaire")
     c_pr1, c_pr2, c_pr3, c_pr4 = st.columns(4)
-    c_pr1.metric("1️⃣ Début de saison", txt_deb_fr, f"Fin : {txt_fin_fr} ({nb_sem_init} sem.)")
     nb_inact = st_pr["nb_joueurs_inactifs"]
     sous_titre_inactifs = f"({nb_inact} inactif{'s' if nb_inact > 1 else ''})" if nb_inact > 0 else ("✅ Prêt" if ok_joueurs else "⚠️ Min. 6 requis")
-    c_pr2.metric("2️⃣ Joueurs inscrits", f"{st_pr['nb_joueurs_actifs']} actif(s)", sous_titre_inactifs)
-    c_pr3.metric("3️⃣ Liste des équipes", f"{st_pr['nb_equipes_valides']} équipe(s)", "✅ Prêt" if ok_equipes else "⚠️ Min. 2 requises")
-    c_pr4.metric("4️⃣ Contraintes joueurs", f"{st_pr['nb_contraintes']} joueur(s)", "Prises en compte dans l'horaire")
+    c_pr1.metric("1️⃣ Joueurs inscrits", f"{st_pr['nb_joueurs_actifs']} actif(s)", sous_titre_inactifs)
+    c_pr2.metric("2️⃣ Formation des équipes", f"{st_pr['nb_equipes_valides']} équipe(s)", "✅ Prêt" if ok_equipes else "⚠️ Min. 2 requises")
+    c_pr3.metric("3️⃣ Contraintes joueurs", f"{st_pr['nb_contraintes']} joueur(s)", "Prises en compte dans l'horaire")
+    c_pr4.metric("4️⃣ Début de saison", txt_deb_fr, f"Fin : {txt_fin_fr} ({nb_sem_init} sem.)")
 
     st.info(
-        "👥 **Séparation sécurisée :** La gestion des joueurs (`👥 Joueurs & Contraintes`) et des équipes de la saison (`🛡️ Équipes de la saison`) "
-        "dispose désormais de ses propres onglets dédiés au niveau **⚙️ Administration**, séparés de l'onglet **🔧 Avancé → 🗓️ Saison**, pour éviter toute réinitialisation accidentelle."
+        "🧭 **Ordre de préparation d'une saison :** **1️⃣ Joueurs inscrits** → **2️⃣ Formation des équipes** → "
+        "**3️⃣ Contraintes joueurs** → **4️⃣ Date de début & Génération de l'horaire** "
+        "*(la réinitialisation complète de l'historique reste protégée dans **🔧 Avancé → 🚨 Réinitialiser saison**)*."
     )
 
     # Pré-vérification des disponibilités par équipe selon les contraintes actuelles
@@ -45978,9 +46164,9 @@ def _afficher_admin_securite():
 
 
 def _afficher_admin_avance():
-    """Regroupe les onglets avancés d'administration à partir de 🗓️ Saison."""
+    """Regroupe les onglets avancés d'administration (réinitialisation saison, sauvegardes, API, SMTP, sécurité)."""
     tab_saison, tab_export, tab_api_saphir, tab_smtp, tab_secu = st.tabs([
-        "🗓️ Saison",
+        "🚨 Réinitialiser saison",
         "💾 Sauvegardes",
         "🌐 Test POST Saphir",
         "📧 SMTP",
@@ -46008,18 +46194,26 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
         st.markdown("### ⚙️ Espace Administration de la Ligue")
 
-        st.caption("Gérez les joueurs et contraintes, la composition des équipes de la saison, les matchs passés et rectifications, ou ouvrez **🔧 Avancé** pour la saison, les sauvegardes, l'API, le SMTP et la sécurité.")
+        st.caption(
+            "Suivez l'ordre des 4 étapes pour préparer une saison (**1️⃣ Joueurs inscrits → 2️⃣ Formation des équipes → "
+            "3️⃣ Contraintes joueurs → 4️⃣ Début de saison & Horaire**), saisissez un match passé ou une rectification, "
+            "ou ouvrez **🔧 Avancé** (réinitialisation saison, sauvegardes, API, SMTP, sécurité)."
+        )
 
         if True:
 
-            st.info("📌 **Sections d'administration :** 👥 Joueurs & Contraintes | 🎲 Sélection des équipes | 🛡️ Équipes de la saison | 📝 Match passé | ✏️ Rectifications | 🔧 Avancé *(🗓️ Saison, 💾 Sauvegardes, 🌐 Test POST Saphir, 📧 SMTP, 🔑 Sécurité)*")
+            st.info(
+                "📌 **Parcours saison :** 1️⃣ Joueurs inscrits → 2️⃣ Formation des équipes → 3️⃣ Contraintes joueurs → "
+                "4️⃣ Début de saison & Horaire  |  📝 Match passé | ✏️ Rectifications | 🔧 Avancé"
+            )
 
             afficher_etat_secrets_admin()
 
-            tab_joueurs_adm, tab_draft_adm, tab_equipes_adm, tab_saisie_ant, tab_rectif, tab_avance = st.tabs([
-                "👥 Joueurs & Contraintes",
-                "🎲 Sélection des équipes",
-                "🛡️ Équipes de la saison",
+            tab_joueurs_adm, tab_equipes_adm, tab_contraintes_adm, tab_horaire_adm, tab_saisie_ant, tab_rectif, tab_avance = st.tabs([
+                "1️⃣ Joueurs inscrits",
+                "2️⃣ Formation des équipes",
+                "3️⃣ Contraintes joueurs",
+                "4️⃣ Début de saison & Horaire",
                 "📝 Match passé",
                 "✏️ Rectifications",
                 "🔧 Avancé",
@@ -46027,19 +46221,40 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
             with tab_joueurs_adm:
 
-                afficher_gestion_joueurs_et_contraintes(key_prefix="adm_joueurs")
-
-
-
-            with tab_draft_adm:
-
-                afficher_assistant_selection_equipes(key_prefix="adm_draft")
+                afficher_gestion_joueurs_et_contraintes(key_prefix="adm_joueurs", mode="inscrits")
 
 
 
             with tab_equipes_adm:
 
-                afficher_gestion_equipes_saison(key_prefix="adm_equipes")
+                st.markdown("#### 2️⃣ Formation des équipes de la saison")
+                st.caption(
+                    "**Étape 2 de la préparation de saison :** formez les équipes via la **sélection automatisée par les capitaines** "
+                    "ou ajustez directement la composition officielle (`equipes-saphir.csv`)."
+                )
+                sub_eq_draft, sub_eq_csv = st.tabs([
+                    "🎲 Sélection automatisée (Capitaines)",
+                    "🛡️ Composition manuelle (CSV)",
+                ])
+                with sub_eq_draft:
+                    afficher_assistant_selection_equipes(key_prefix="adm_draft")
+                with sub_eq_csv:
+                    afficher_gestion_equipes_saison(key_prefix="adm_equipes")
+
+
+
+            with tab_contraintes_adm:
+
+                afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes")
+
+
+
+            with tab_horaire_adm:
+
+                afficher_configuration_debut_saison(key_prefix="adm_saison_horaire", afficher_reset_historique=False)
+                st.divider()
+                afficher_section_horaire_saison(est_spectateur=False, key_prefix="adm_apercu_horaire", editeur_ouvert=False)
+                afficher_editeur_horaire_saison(key_prefix="adm_editeur_horaire", editeur_ouvert=False)
 
 
 
