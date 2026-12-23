@@ -49,6 +49,10 @@ if [ "${AUTO_UPDATE_APP:-1}" != "0" ] && [ -d ".git" ]; then
         rm -f "$TMP_APP"
         echo "Avertissement : impossible de mettre à jour $APP_FILE depuis GitHub, démarrage avec la version locale." >&2
     fi
+    # Synchroniser les ressources statiques (logos d'équipes, icônes, bannières) si présentes sur GitHub
+    if git ls-tree -r --name-only "origin/${GIT_BRANCH}" -- static >/dev/null 2>&1; then
+        git checkout "origin/${GIT_BRANCH}" -- static 2>/dev/null || true
+    fi
 fi
 
 exec "$VENV_DIR/bin/streamlit" run "$APP_FILE" \

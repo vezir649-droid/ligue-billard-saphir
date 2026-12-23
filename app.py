@@ -325,6 +325,96 @@ def charger_armoiries_base64(max_taille=(160, 160)):
             return ""
 
 
+_SAPHIR_SOURCE_BASE_URL = "https://saphirbillard.com"
+_SAPHIR_SOURCE_IMAGES_MAP = {
+    "ball.png": f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/ball.png",
+    "billardv2.jpg": f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/billardv2.png",
+    "billard2.jpg": f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/billard2.png",
+    "billard3.jpg": f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/billard3.png",
+    "billard4.jpg": f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/billard4.png",
+    "billard5.jpg": f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/billard5.png",
+}
+_CACHE_IMAGES_SAPHIR_MEM = {}
+_CACHE_LOGOS_SAPHIR_MEM = {}
+_CACHE_DIST_LOGOS_MAP = {"ts": 0.0, "map": {}}
+
+
+def _telecharger_octets_saphir(url_source, timeout=6):
+    """Télécharge les octets d'une image depuis le site source saphirbillard.com."""
+    url_str = str(url_source or "").strip()
+    if not url_str:
+        return b""
+    try:
+        import urllib.request
+        import ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        req = urllib.request.Request(url_str, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, context=ctx, timeout=timeout) as resp:
+            data = resp.read()
+        return data if data and len(data) > 64 else b""
+    except Exception:
+        return b""
+
+
+def _sauver_image_saphir_locale(rel_path, raw_bytes):
+    """Tente de sauvegarder localement une image téléchargée dans static/saphir/."""
+    if not raw_bytes:
+        return ""
+    rel_clean = str(rel_path or "").replace("\\", "/").lstrip("/")
+    if not rel_clean:
+        return ""
+    cible = os.path.join(BASE_DIR, "static", "saphir", *rel_clean.split("/"))
+    try:
+        os.makedirs(os.path.dirname(cible), exist_ok=True)
+        with open(cible, "wb") as f_out:
+            f_out.write(raw_bytes)
+        return cible
+    except Exception:
+        return ""
+
+
+def _encoder_image_bytes_saphir(raw_bytes=None, img_path=None, max_taille=(1280, 640), fmt="JPEG", qualite=85):
+    """Encode une image (depuis un fichier ou des octets) en (data_uri, width, height) avec proportions préservées."""
+    ext_lower = os.path.splitext(img_path or "")[1].lower()
+    fmt_use = "PNG" if (fmt.upper() == "PNG" or ext_lower in (".png", ".webp")) else "JPEG"
+    mime_use = "image/png" if fmt_use == "PNG" else "image/jpeg"
+    try:
+        from PIL import Image
+        import io
+        import base64
+
+        src_obj = io.BytesIO(raw_bytes) if raw_bytes else img_path
+        im = Image.open(src_obj)
+        resample_filter = getattr(getattr(Image, "Resampling", Image), "LANCZOS", getattr(Image, "ANTIALIAS", 1))
+        im.thumbnail(max_taille, resample_filter)
+        w_out, h_out = im.size
+        if fmt_use == "JPEG" and im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        if fmt_use == "PNG":
+            im.save(buf, format="PNG", optimize=True)
+        else:
+            im.save(buf, format="JPEG", quality=qualite, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+        return (f"data:{mime_use};base64,{b64}", int(w_out), int(h_out))
+    except Exception:
+        try:
+            import base64
+            data_fb = raw_bytes
+            if not data_fb and img_path and os.path.isfile(img_path):
+                with open(img_path, "rb") as f:
+                    data_fb = f.read()
+            if not data_fb:
+                return ("", 0, 0)
+            b64 = base64.b64encode(data_fb).decode("utf-8")
+            mime_fb = "image/png" if (fmt_use == "PNG" or ext_lower == ".png") else "image/jpeg"
+            return (f"data:{mime_fb};base64,{b64}", 192, 256)
+        except Exception:
+            return ("", 0, 0)
+
+
 def find_saphir_image_path(rel_path):
     """Localise une image inspirée du site source saphirbillard.com dans static/saphir/."""
     rel_clean = str(rel_path or "").replace("\\", "/").lstrip("/")
@@ -338,40 +428,39 @@ def find_saphir_image_path(rel_path):
     return ""
 
 
-@st.cache_data
 def charger_image_saphir_base64(rel_path, max_taille=(1280, 640), fmt="JPEG", qualite=85):
-    """Charge une image Saphir, l'optimise et la retourne en data URI base64."""
-    img_path = find_saphir_image_path(rel_path)
-    if not img_path:
-        return ""
-    ext_lower = os.path.splitext(img_path)[1].lower()
-    fmt_use = "PNG" if (fmt.upper() == "PNG" or ext_lower == ".png") else "JPEG"
-    mime_use = "image/png" if fmt_use == "PNG" else "image/jpeg"
-    try:
-        from PIL import Image
-        import io
-        import base64
+    """Charge une image Saphir (locale ou depuis saphirbillard.com si absente), l'optimise et la retourne en data URI base64."""
+    rel_clean = str(rel_path or "").replace("\\", "/").lstrip("/")
+    cache_key = (rel_clean, tuple(max_taille), fmt.upper(), int(qualite))
+    if cache_key in _CACHE_IMAGES_SAPHIR_MEM:
+        return _CACHE_IMAGES_SAPHIR_MEM[cache_key]
 
-        im = Image.open(img_path)
-        resample_filter = getattr(getattr(Image, "Resampling", Image), "LANCZOS", getattr(Image, "ANTIALIAS", 1))
-        im.thumbnail(max_taille, resample_filter)
-        if fmt_use == "JPEG" and im.mode not in ("RGB", "L"):
-            im = im.convert("RGB")
-        buf = io.BytesIO()
-        if fmt_use == "PNG":
-            im.save(buf, format="PNG", optimize=True)
-        else:
-            im.save(buf, format="JPEG", quality=qualite, optimize=True)
-        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-        return f"data:{mime_use};base64,{b64}"
-    except Exception:
-        try:
-            import base64
-            with open(img_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-            return f"data:{mime_use};base64,{b64}"
-        except Exception:
-            return ""
+    img_path = find_saphir_image_path(rel_clean)
+    raw_bytes = b""
+    if not img_path:
+        url_dist = _SAPHIR_SOURCE_IMAGES_MAP.get(rel_clean)
+        if not url_dist and rel_clean.startswith("equipes/"):
+            url_dist = f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/{rel_clean}"
+        if url_dist:
+            raw_bytes = _telecharger_octets_saphir(url_dist, timeout=6)
+            if raw_bytes:
+                saved = _sauver_image_saphir_locale(rel_clean, raw_bytes)
+                if saved:
+                    img_path = saved
+
+    if not img_path and not raw_bytes:
+        return ""
+
+    data_uri, _, _ = _encoder_image_bytes_saphir(
+        raw_bytes=raw_bytes if not img_path else None,
+        img_path=img_path if img_path else None,
+        max_taille=max_taille,
+        fmt=fmt,
+        qualite=qualite,
+    )
+    if data_uri:
+        _CACHE_IMAGES_SAPHIR_MEM[cache_key] = data_uri
+    return data_uri
 
 
 _SLUGS_EQUIPES_SAPHIR = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel")
@@ -458,45 +547,122 @@ def _slug_equipe_saphir(nom_equipe):
     return re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(stem))
 
 
-@st.cache_data
-def charger_logo_equipe_meta(nom_equipe, max_taille=(160, 160)):
-    """Retourne (data_uri, width, height) du logo d'une équipe si présent, sinon ('', 0, 0)."""
-    img_path = _resoudre_chemin_logo_equipe(nom_equipe)
-    if not img_path or not os.path.isfile(img_path):
-        return ("", 0, 0)
-    ext_lower = os.path.splitext(img_path)[1].lower()
-    fmt_use = "PNG" if ext_lower in (".png", ".webp") else "JPEG"
-    mime_use = "image/png" if fmt_use == "PNG" else "image/jpeg"
+def _decouvrir_logos_distants_saphir():
+    """Récupère la correspondance {cle_equipe: url_logo} depuis saphirbillard.com/classement-par-equipe si besoin."""
+    import time as _t_dl
+    import urllib.parse
+    maintenant = _t_dl.time()
+    if _CACHE_DIST_LOGOS_MAP["map"] and (maintenant - _CACHE_DIST_LOGOS_MAP["ts"] < 3600):
+        return _CACHE_DIST_LOGOS_MAP["map"]
+
+    mapping = {}
     try:
-        from PIL import Image
-        import io
-        import base64
-
-        im = Image.open(img_path)
-        resample_filter = getattr(getattr(Image, "Resampling", Image), "LANCZOS", getattr(Image, "ANTIALIAS", 1))
-        im.thumbnail(max_taille, resample_filter)
-        w_out, h_out = im.size
-        if fmt_use == "JPEG" and im.mode not in ("RGB", "L"):
-            im = im.convert("RGB")
-        buf = io.BytesIO()
-        if fmt_use == "PNG":
-            im.save(buf, format="PNG", optimize=True)
-        else:
-            im.save(buf, format="JPEG", quality=90, optimize=True)
-        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
-        return (f"data:{mime_use};base64,{b64}", int(w_out), int(h_out))
+        import urllib.request
+        import ssl
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        req = urllib.request.Request(
+            f"{_SAPHIR_SOURCE_BASE_URL}/classement-par-equipe",
+            headers={"User-Agent": "Mozilla/5.0"},
+        )
+        with urllib.request.urlopen(req, context=ctx, timeout=6) as resp:
+            html_e = resp.read().decode("utf-8", errors="ignore")
+        rows_e = re.findall(r'<tr[^>]*>(.*?)</tr>', html_e, re.DOTALL | re.IGNORECASE)
+        for r in rows_e:
+            cols = re.findall(r'<td[^>]*>(.*?)</td>', r, re.DOTALL | re.IGNORECASE)
+            if len(cols) >= 2:
+                m_img = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', cols[1], re.IGNORECASE)
+                if not m_img:
+                    continue
+                src_url = urllib.parse.urljoin(_SAPHIR_SOURCE_BASE_URL, m_img.group(1).strip())
+                eq_txt = ' '.join(re.sub(r'<[^>]+>', ' ', cols[1]).split())
+                nom_eq = re.sub(r'\s*\(.*?\)\s*$', '', eq_txt).strip()
+                cle_eq = re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(nom_eq))
+                if cle_eq:
+                    mapping[cle_eq] = src_url
+                stem = os.path.splitext(os.path.basename(urllib.parse.urlparse(src_url).path))[0]
+                cle_stem = re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(stem))
+                if cle_stem:
+                    mapping.setdefault(cle_stem, src_url)
     except Exception:
-        try:
-            import base64
-            with open(img_path, "rb") as f:
-                b64 = base64.b64encode(f.read()).decode("utf-8")
-            mime_fb = "image/png" if ext_lower == ".png" else ("image/webp" if ext_lower == ".webp" else "image/jpeg")
-            return (f"data:{mime_fb};base64,{b64}", 192, 256)
-        except Exception:
-            return ("", 0, 0)
+        pass
+
+    if mapping:
+        _CACHE_DIST_LOGOS_MAP["ts"] = maintenant
+        _CACHE_DIST_LOGOS_MAP["map"] = mapping
+    return mapping
 
 
-@st.cache_data
+def _resoudre_url_source_logo_equipe(nom_equipe):
+    """Retourne (slug_cle, url_source) depuis saphirbillard.com si l'équipe correspond à un logo connu."""
+    txt_ascii = _normaliser_cle_logo_equipe(nom_equipe)
+    if not txt_ascii:
+        return ("", "")
+    cle_exacte = re.sub(r"[^a-z0-9]+", "", txt_ascii)
+    mots = re.findall(r"[a-z0-9]+", txt_ascii)
+
+    # 1. Slugs connus sur saphirbillard.com
+    for slug in _SLUGS_EQUIPES_SAPHIR:
+        if cle_exacte == slug or slug in mots:
+            return (slug, f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/equipes/{slug}.png")
+    for slug in _SLUGS_EQUIPES_SAPHIR:
+        if slug in cle_exacte:
+            return (slug, f"{_SAPHIR_SOURCE_BASE_URL}/fileadmin/templates/images/equipes/{slug}.png")
+
+    # 2. Découverte dynamique depuis https://saphirbillard.com/classement-par-equipe
+    dist_map = _decouvrir_logos_distants_saphir()
+    if dist_map:
+        if cle_exacte in dist_map:
+            return (cle_exacte, dist_map[cle_exacte])
+        for m in mots:
+            if m in dist_map:
+                return (m, dist_map[m])
+        for cle in sorted(dist_map.keys(), key=len, reverse=True):
+            if len(cle) >= 3 and cle in cle_exacte:
+                return (cle, dist_map[cle])
+    return ("", "")
+
+
+def charger_logo_equipe_meta(nom_equipe, max_taille=(160, 160)):
+    """Retourne (data_uri, width, height) du logo d'une équipe (local ou téléchargé depuis saphirbillard.com), sinon ('', 0, 0)."""
+    cle_norm = re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(nom_equipe))
+    if not cle_norm:
+        return ("", 0, 0)
+
+    cache_key = (cle_norm, tuple(max_taille))
+    if cache_key in _CACHE_LOGOS_SAPHIR_MEM:
+        return _CACHE_LOGOS_SAPHIR_MEM[cache_key]
+
+    img_path = _resoudre_chemin_logo_equipe(nom_equipe)
+    raw_bytes = b""
+    if not img_path or not os.path.isfile(img_path):
+        slug_dist, url_dist = _resoudre_url_source_logo_equipe(nom_equipe)
+        if url_dist:
+            raw_bytes = _telecharger_octets_saphir(url_dist, timeout=6)
+            if raw_bytes:
+                ext_dist = os.path.splitext(url_dist.split("?")[0])[1].lower()
+                if ext_dist not in _EXTENSIONS_LOGOS_EQUIPES:
+                    ext_dist = ".png"
+                saved = _sauver_image_saphir_locale(f"equipes/{slug_dist}{ext_dist}", raw_bytes)
+                if saved:
+                    img_path = saved
+
+    if not img_path and not raw_bytes:
+        return ("", 0, 0)
+
+    res = _encoder_image_bytes_saphir(
+        raw_bytes=raw_bytes if not img_path else None,
+        img_path=img_path if img_path else None,
+        max_taille=max_taille,
+        fmt="PNG",
+        qualite=90,
+    )
+    if res[0]:
+        _CACHE_LOGOS_SAPHIR_MEM[cache_key] = res
+    return res
+
+
 def charger_logo_equipe_base64(nom_equipe, max_taille=(96, 96)):
     """Retourne le data URI base64 de l'écusson officiel d'une équipe (si présent)."""
     b64_uri, _, _ = charger_logo_equipe_meta(nom_equipe, max_taille=max_taille)
@@ -13313,6 +13479,8 @@ def extraire_donnees_saphirbillard():
 
         # 2. Classement des équipes
 
+        import urllib.parse as _urlparse_sp
+
         html_e = _fetch_html("/classement-par-equipe")
 
         rows_e = re.findall(r'<tr[^>]*>(.*?)</tr>', html_e, re.DOTALL | re.IGNORECASE)
@@ -13325,9 +13493,13 @@ def extraire_donnees_saphirbillard():
 
                 rang = re.sub(r'<[^>]+>', '', cols[0]).strip()
 
-                eq_raw = re.sub(r'<[^>]+>', '', cols[1]).strip()
+                eq_raw = ' '.join(re.sub(r'<[^>]+>', ' ', cols[1]).split())
 
                 pts = re.sub(r'<[^>]+>', '', cols[2]).strip()
+
+                m_logo = re.search(r'<img[^>]+src=["\']([^"\']+)["\']', cols[1], re.IGNORECASE)
+
+                logo_url = _urlparse_sp.urljoin(base_url, m_logo.group(1).strip()) if m_logo and m_logo.group(1).strip() else ""
 
                 m = re.match(r'^(.*?)\s*\((.*?)\)$', eq_raw)
 
@@ -13343,6 +13515,18 @@ def extraire_donnees_saphirbillard():
 
                     joueurs = []
 
+                if logo_url and nom_eq and not _resoudre_chemin_logo_equipe(nom_eq):
+
+                    raw_eq_img = _telecharger_octets_saphir(logo_url, timeout=5)
+
+                    if raw_eq_img:
+
+                        cle_eq_loc = re.sub(r"[^a-z0-9]+", "", _normaliser_cle_logo_equipe(nom_eq))
+
+                        if cle_eq_loc:
+
+                            _sauver_image_saphir_locale(f"equipes/{cle_eq_loc}.png", raw_eq_img)
+
                 donnees["equipes"].append({
 
                     "rang": rang,
@@ -13351,7 +13535,9 @@ def extraire_donnees_saphirbillard():
 
                     "joueurs": joueurs,
 
-                    "points": pts
+                    "points": pts,
+
+                    "logo_url": logo_url
 
                 })
 
@@ -13454,6 +13640,18 @@ def generer_page_html_saphir(donnees):
         j_pills = "".join(f'<span class="pill-player">👤 {p}</span>' for p in j_list)
 
         logo_eq_card = html_ecusson_equipe(nom_eq, taille=36)
+
+        if not logo_eq_card and eq.get("logo_url"):
+
+            import html as _html_sp_l
+
+            logo_eq_card = (
+
+                f'<img src="{_html_sp_l.escape(str(eq.get("logo_url")))}" alt="{_html_sp_l.escape(str(nom_eq))}" '
+
+                f'class="saphir-team-logo" style="height:36px; width:auto; max-width:54px; object-fit:contain; vertical-align:middle; flex-shrink:0;" />'
+
+            )
 
         cartes_e += f"""
 
