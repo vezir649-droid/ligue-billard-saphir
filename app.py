@@ -4845,6 +4845,9 @@ def restaurer_tout_depuis_postgres_local(forcer=False):
             }
             for k_pop in mapping_cles.get(fn_cible, (fn_cible.replace(".", "_"),)):
                 _FILE_MEM_CACHE.pop(k_pop, None)
+            if fn_cible.startswith("horaire") and fn_cible.endswith(".json"):
+                for k_h in [k for k in list(_FILE_MEM_CACHE.keys()) if str(k).startswith("horaire_json_")]:
+                    _FILE_MEM_CACHE.pop(k_h, None)
             if fn_cible == "joueurs_stats.csv":
                 try:
                     charger_joueurs_stats_csv.clear()
@@ -7329,6 +7332,21 @@ def _premier_lundi_du_mois(annee, mois):
     return d1 + timedelta(days=decal)
 
 
+def _aligner_date_debut_lundi(d_obj):
+    """Aligne une date de début de saison sur un lundi sans reculer dans le mois/année précédent
+    lorsqu'on choisit un vendredi/samedi/dimanche de début de mois (ex. 1er janvier -> 4 janvier, jamais 28 décembre).
+    """
+    if isinstance(d_obj, datetime):
+        d_obj = d_obj.date()
+    if not isinstance(d_obj, date) or d_obj.weekday() == 0:
+        return d_obj
+    lundi_prec = d_obj - timedelta(days=d_obj.weekday())
+    # Si on est ven/sam/dim et que reculer change de mois (ex. 1er janv -> 28 déc, ou 1er sept -> 29 août), avancer au lundi suivant
+    if d_obj.weekday() >= 4 and lundi_prec.month != d_obj.month:
+        return d_obj + timedelta(days=7 - d_obj.weekday())
+    return lundi_prec
+
+
 def deduire_date_debut_saison_depuis_horaire(lignes_horaire=None):
     """Déduit la date de début de la saison (Lundi de la Semaine 1) à partir de horaire_saphir.json."""
     if not lignes_horaire:
@@ -8170,7 +8188,7 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
 
     # Aligner sur le lundi de la semaine si la date choisie n'est pas un lundi
     if isinstance(date_debut_saison, date) and date_debut_saison.weekday() != 0:
-        date_debut_saison = date_debut_saison - timedelta(days=date_debut_saison.weekday())
+        date_debut_saison = _aligner_date_debut_lundi(date_debut_saison)
 
     mois_fr_map = {
         1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
@@ -8254,7 +8272,7 @@ def generer_horaire_saison_selon_prerequis(
 
     # Aligner la date de début sur le lundi de la semaine 1
     if date_debut_saison.weekday() != 0:
-        lundi_aligne = date_debut_saison - timedelta(days=date_debut_saison.weekday())
+        lundi_aligne = _aligner_date_debut_lundi(date_debut_saison)
         msg_align = (
             f"ℹ️ Date de début alignée sur le lundi {lundi_aligne.day} {mois_fr_map.get(lundi_aligne.month, '')} {lundi_aligne.year} "
             f"(au lieu du {date_debut_saison.day} {mois_fr_map.get(date_debut_saison.month, '')}) afin que les créneaux "
@@ -39636,12 +39654,42 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         )
 
     st.markdown("##### 📅 Définir la date de début de la saison pour l'horaire")
-    st.caption("Choisissez la date du premier jour (Lundi de la Semaine 1). Les dates des semaines de l'horaire (`Lundi` à `Jeudi`) sont calculées à partir de cette date.")
+    st.caption(
+        "Choisissez le type de saison (**🍂 Automne** dès septembre ou **❄️ Hiver** dès janvier) ou saisissez directement "
+        "la date du premier jour (Lundi de la Semaine 1) au format `JJ/MM/AAAA`."
+    )
+
+    # Raccourcis rapides Automne / Hiver (appliqués avant l'instanciation de st.date_input)
+    _today_ref_s = datetime.today().date()
+    _annee_aut = _today_ref_s.year
+    _d_preset_aut = _premier_lundi_du_mois(_annee_aut, 9)
+    _annee_hiv = _today_ref_s.year + 1 if _today_ref_s.month >= 9 else _today_ref_s.year
+    _d_preset_hiv = _premier_lundi_du_mois(_annee_hiv, 1)
+
+    c_pre1, c_pre2, _c_pre3 = st.columns([1.3, 1.3, 1.4])
+    with c_pre1:
+        if st.button(
+            f"🍂 Saison d'Automne ({_d_preset_aut.day} sept. {_d_preset_aut.year})",
+            use_container_width=True,
+            key=f"{key_prefix}_btn_preset_automne",
+        ):
+            st.session_state[f"{key_prefix}_date_debut_input"] = _d_preset_aut
+            st.rerun()
+    with c_pre2:
+        if st.button(
+            f"❄️ Saison d'Hiver ({_d_preset_hiv.day} janv. {_d_preset_hiv.year})",
+            use_container_width=True,
+            key=f"{key_prefix}_btn_preset_hiver",
+        ):
+            st.session_state[f"{key_prefix}_date_debut_input"] = _d_preset_hiv
+            st.rerun()
+
     col_d1, col_d2, col_d3 = st.columns([1.4, 1.0, 1.6])
     with col_d1:
         nouv_date_deb = st.date_input(
             "Date de début de la saison (Semaine 1) :",
             value=date_deb_init,
+            format="DD/MM/YYYY",
             key=f"{key_prefix}_date_debut_input"
         )
     with col_d2:
@@ -39660,8 +39708,12 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         d_sel_live = d_sel_live.date()
     elif not isinstance(d_sel_live, date):
         d_sel_live = date_deb_init
-    d_sel_lundi = d_sel_live - timedelta(days=d_sel_live.weekday()) if d_sel_live.weekday() != 0 else d_sel_live
+    d_sel_lundi = _aligner_date_debut_lundi(d_sel_live)
+    d_sel_fin = d_sel_lundi + timedelta(days=(int(nouv_nb_sem) - 1) * 7 + 3)
+    num_sel_live, typ_sel_live = calculer_numero_saison(d_sel_lundi)
+    ico_typ_sel = "🍂" if typ_sel_live == "Automne" else "❄️"
     txt_sel_live_fr = f"{d_sel_lundi.day} {mois_fr_map.get(d_sel_lundi.month, '')} {d_sel_lundi.year}"
+    txt_sel_fin_fr = f"{d_sel_fin.day} {mois_fr_map.get(d_sel_fin.month, '')} {d_sel_fin.year}"
 
     with col_d3:
         st.write("")
@@ -39678,8 +39730,11 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             time.sleep(0.7)
             st.rerun()
 
-    if d_sel_live.weekday() != 0:
-        st.caption(f"ℹ️ Le {d_sel_live.day} {mois_fr_map.get(d_sel_live.month, '')} n'est pas un lundi : la Semaine 1 sera alignée sur le **lundi {txt_sel_live_fr}**.")
+    st.caption(
+        f"{ico_typ_sel} **Saison sélectionnée :** Saison **{num_sel_live} ({typ_sel_live})** — "
+        f"du **lundi {txt_sel_live_fr}** au **jeudi {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines)."
+        + (f" *(alignée sur le lundi au lieu du {d_sel_live.day} {mois_fr_map.get(d_sel_live.month, '')})*" if d_sel_live != d_sel_lundi else "")
+    )
 
     st.divider()
     if len(equipes_actuelles) % 2 == 1:
@@ -39882,6 +39937,17 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
     except Exception:
         d_deb_horaire = deduire_date_debut_saison_depuis_horaire(lignes_horaire)
     nb_sem_horaire = int(cfg_saison_h.get("nb_semaines", 14) or 14)
+    # Si l'horaire réellement affiché (ex. une autre saison chargée) débute un autre mois, aligner l'en-tête sur l'horaire affiché
+    if lignes_horaire:
+        a_match_valide = any(
+            isinstance(r_chk, list) and any(parser_ligne_horaire_match(str(c_chk)) for c_chk in r_chk[1:5])
+            for r_chk in lignes_horaire
+        )
+        if a_match_valide:
+            d_ded_h = deduire_date_debut_saison_depuis_horaire(lignes_horaire)
+            if isinstance(d_ded_h, date) and d_ded_h.month != d_deb_horaire.month:
+                d_deb_horaire = d_ded_h
+            nb_sem_horaire = max(1, len(lignes_horaire))
 
     mois_fr_map = {
         1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
