@@ -736,28 +736,40 @@ def injecter_theme_css_saphir():
     --saphir-gold: #f59e0b;
 }
 
-div[data-baseweb="tab-list"] {
+div[data-baseweb="tab-list"],
+div[data-testid="stTabs"] div[role="tablist"] {
     gap: 8px;
     background-color: #263238 !important;
-    padding: 7px 10px;
-    border-radius: 10px;
-    border: 1px solid #37474f;
+    padding: 7px 10px !important;
+    border-radius: 10px !important;
+    border: 1px solid #37474f !important;
     border-bottom: 4px solid #0097A7 !important;
 }
-button[data-baseweb="tab"] {
+button[data-baseweb="tab"],
+div[data-testid="stTabs"] button[role="tab"],
+div[data-testid="stTabs"] [data-testid="stTab"] {
     border-radius: 8px !important;
     padding: 8px 16px !important;
     font-weight: 600 !important;
-    color: #e2e8f0 !important;
+    color: #f1f5f9 !important;
     background-color: transparent !important;
     transition: all 0.2s ease-in-out !important;
 }
 button[data-baseweb="tab"] p,
 button[data-baseweb="tab"] span,
-button[data-baseweb="tab"] div {
-    color: inherit !important;
+button[data-baseweb="tab"] div,
+div[data-testid="stTabs"] button[role="tab"] p,
+div[data-testid="stTabs"] button[role="tab"] span,
+div[data-testid="stTabs"] button[role="tab"] div,
+div[data-testid="stTabs"] [data-testid="stTab"] p,
+div[data-testid="stTabs"] [data-testid="stTab"] span,
+div[data-testid="stTabs"] [data-testid="stTab"] div {
+    color: #f1f5f9 !important;
 }
-button[data-baseweb="tab"][aria-selected="true"] {
+button[data-baseweb="tab"][aria-selected="true"],
+div[data-testid="stTabs"] button[role="tab"][aria-selected="true"],
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"],
+div[data-testid="stTabs"] [data-testid="stTab"][data-selected="true"] {
     background: linear-gradient(135deg, #0097A7 0%, #007c8a 100%) !important;
     color: #ffffff !important;
     box-shadow: 0 2px 8px rgba(0, 151, 167, 0.45) !important;
@@ -765,11 +777,28 @@ button[data-baseweb="tab"][aria-selected="true"] {
 }
 button[data-baseweb="tab"][aria-selected="true"] p,
 button[data-baseweb="tab"][aria-selected="true"] span,
-button[data-baseweb="tab"][aria-selected="true"] div {
+button[data-baseweb="tab"][aria-selected="true"] div,
+div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] p,
+div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] span,
+div[data-testid="stTabs"] button[role="tab"][aria-selected="true"] div,
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] p,
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] span,
+div[data-testid="stTabs"] [data-testid="stTab"][aria-selected="true"] div,
+div[data-testid="stTabs"] [data-testid="stTab"][data-selected="true"] p,
+div[data-testid="stTabs"] [data-testid="stTab"][data-selected="true"] span,
+div[data-testid="stTabs"] [data-testid="stTab"][data-selected="true"] div {
+    color: #ffffff !important;
+    font-weight: 700 !important;
+}
+button[data-baseweb="tab"]:hover:not([aria-selected="true"]),
+div[data-testid="stTabs"] button[role="tab"]:hover:not([aria-selected="true"]),
+div[data-testid="stTabs"] [data-testid="stTab"]:hover:not([aria-selected="true"]):not([data-selected="true"]) {
+    background-color: rgba(0, 151, 167, 0.28) !important;
     color: #ffffff !important;
 }
-button[data-baseweb="tab"]:hover:not([aria-selected="true"]) {
-    background-color: rgba(0, 151, 167, 0.28) !important;
+button[data-baseweb="tab"]:hover:not([aria-selected="true"]) p,
+div[data-testid="stTabs"] button[role="tab"]:hover:not([aria-selected="true"]) p,
+div[data-testid="stTabs"] [data-testid="stTab"]:hover:not([aria-selected="true"]):not([data-selected="true"]) p {
     color: #ffffff !important;
 }
 /* Barre d'onglets sélective inspirée du menu #menu de saphirbillard.com (compatible React Aria Streamlit >= 1.40+) */
@@ -847,10 +876,15 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
     background-color: rgba(0, 151, 167, 0.28) !important;
     color: #ffffff !important;
 }
-/* Boutons principaux aux couleurs Saphir (#0097A7) */
+/* Boutons principaux aux couleurs Saphir (#0097A7) — inclut primaryFormSubmit */
 button[kind="primary"],
+button[kind="primaryFormSubmit"],
+button[data-testid="stBaseButton-primary"],
+button[data-testid="stBaseButton-primaryFormSubmit"],
 div.stButton > button[kind="primary"],
-div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
+div[data-testid="stFormSubmitButton"] > button[kind="primary"],
+div[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"],
+div[data-testid="stDownloadButton"] > button[kind="primary"] {
     background: linear-gradient(135deg, #0097A7 0%, #007c8a 100%) !important;
     border: 1px solid #006064 !important;
     color: #ffffff !important;
@@ -859,15 +893,37 @@ div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
 button[kind="primary"] *,
 button[kind="primary"] p,
 button[kind="primary"] span,
+button[kind="primary"] div,
+button[kind="primaryFormSubmit"] *,
+button[kind="primaryFormSubmit"] p,
+button[kind="primaryFormSubmit"] span,
+button[kind="primaryFormSubmit"] div,
+button[data-testid="stBaseButton-primary"] *,
+button[data-testid="stBaseButton-primaryFormSubmit"] *,
 div.stButton > button[kind="primary"] *,
-div[data-testid="stFormSubmitButton"] > button[kind="primary"] * {
+div[data-testid="stFormSubmitButton"] > button[kind="primary"] *,
+div[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"] *,
+div[data-testid="stDownloadButton"] > button[kind="primary"] * {
     color: #ffffff !important;
 }
 button[kind="primary"]:hover,
+button[kind="primaryFormSubmit"]:hover,
+button[data-testid="stBaseButton-primary"]:hover,
+button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
 div.stButton > button[kind="primary"]:hover,
-div[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {
+div[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover,
+div[data-testid="stFormSubmitButton"] > button[kind="primaryFormSubmit"]:hover,
+div[data-testid="stDownloadButton"] > button[kind="primary"]:hover {
     background: linear-gradient(135deg, #00acc1 0%, #0097A7 100%) !important;
     border-color: #007c8a !important;
+    color: #ffffff !important;
+}
+button[kind="primary"]:disabled,
+button[kind="primaryFormSubmit"]:disabled,
+button[data-testid="stBaseButton-primary"]:disabled,
+button[data-testid="stBaseButton-primaryFormSubmit"]:disabled {
+    opacity: 0.55 !important;
+    color: #ffffff !important;
 }
 /* Galerie d'écussons des équipes */
 .saphir-teams-grid {
@@ -915,13 +971,17 @@ div[data-testid="stExpander"] {
     box-shadow: 0 1px 4px rgba(0, 96, 100, 0.07);
     margin-bottom: 8px;
 }
-div.stButton > button {
+div.stButton > button,
+div[data-testid="stFormSubmitButton"] > button,
+div[data-testid="stDownloadButton"] > button,
+div[data-testid="stPopover"] > button {
     min-height: 40px;
     border-radius: 8px;
     font-weight: 600;
     transition: transform 0.1s ease, box-shadow 0.15s ease;
 }
-div.stButton > button:active {
+div.stButton > button:active,
+div[data-testid="stFormSubmitButton"] > button:active {
     transform: scale(0.99);
 }
 .saphir-light-card,
