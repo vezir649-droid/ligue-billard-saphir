@@ -39644,10 +39644,10 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             "sans absence. La génération optimisera au mieux les créneaux et proposera des **accommodements entre capitaines**."
         )
 
-    st.markdown("##### 📅 Définir la date de début de la saison pour l'horaire")
+    st.markdown("##### 📅 Choisir le type de saison et la date de début de l'horaire")
     st.caption(
-        "Choisissez le type de saison (**🍂 Automne** dès septembre ou **❄️ Hiver** dès janvier) ou saisissez directement "
-        "la date du premier jour (Lundi de la Semaine 1) au format `JJ/MM/AAAA`."
+        "Sélectionnez **🍂 Horaire d'Automne** ou **❄️ Horaire d'Hiver**, puis indiquez la **date exacte de début** "
+        "de cette saison au format `JJ/MM/AAAA`."
     )
 
     # Appliquer toute date en attente AVANT l'instanciation du widget st.date_input
@@ -39655,38 +39655,55 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     if _pending_dk in st.session_state:
         st.session_state[f"{key_prefix}_date_debut_input"] = st.session_state.pop(_pending_dk)
 
-    # Raccourcis rapides Automne / Hiver (appliqués avant l'instanciation de st.date_input)
-    _today_ref_s = datetime.today().date()
-    _annee_aut = _today_ref_s.year
-    _d_preset_aut = _premier_lundi_du_mois(_annee_aut, 9)
-    _annee_hiv = _today_ref_s.year + 1 if _today_ref_s.month >= 9 else _today_ref_s.year
-    _d_preset_hiv = _premier_lundi_du_mois(_annee_hiv, 1)
+    # Sélecteur de type de saison (Automne / Hiver)
+    _typ_init_def = "🍂 Automne" if (isinstance(date_deb_init, date) and date_deb_init.month >= 7) else "❄️ Hiver"
+    _radio_k = f"{key_prefix}_type_saison_radio"
+    _prev_typ_k = f"{key_prefix}_type_saison_prev"
+    _date_k = f"{key_prefix}_date_debut_input"
 
-    c_pre1, c_pre2, _c_pre3 = st.columns([1.3, 1.3, 1.4])
-    with c_pre1:
-        if st.button(
-            f"🍂 Saison d'Automne ({_d_preset_aut.day} sept. {_d_preset_aut.year})",
-            use_container_width=True,
-            key=f"{key_prefix}_btn_preset_automne",
-        ):
-            st.session_state[f"{key_prefix}_date_debut_input"] = _d_preset_aut
-            st.rerun()
-    with c_pre2:
-        if st.button(
-            f"❄️ Saison d'Hiver ({_d_preset_hiv.day} janv. {_d_preset_hiv.year})",
-            use_container_width=True,
-            key=f"{key_prefix}_btn_preset_hiver",
-        ):
-            st.session_state[f"{key_prefix}_date_debut_input"] = _d_preset_hiv
-            st.rerun()
+    type_saison_choisi = st.radio(
+        "Type d'horaire à préparer :",
+        options=["🍂 Automne", "❄️ Hiver"],
+        index=0 if _typ_init_def == "🍂 Automne" else 1,
+        horizontal=True,
+        key=_radio_k,
+    )
+    est_mode_automne = (type_saison_choisi == "🍂 Automne")
+
+    # Si l'utilisateur vient de basculer vers Automne (ou Hiver), demander explicitement la date de début
+    # si la date actuelle ne correspond pas à la période choisie
+    if st.session_state.get(_prev_typ_k) is not None and st.session_state.get(_prev_typ_k) != type_saison_choisi:
+        d_cur_w = st.session_state.get(_date_k)
+        if est_mode_automne:
+            # Pour un horaire d'Automne : toujours demander explicitement la date de début
+            st.session_state[_date_k] = None
+        else:
+            if isinstance(d_cur_w, date) and d_cur_w.month >= 7:
+                st.session_state[_date_k] = None
+    st.session_state[_prev_typ_k] = type_saison_choisi
+
+    # Valeur initiale du date_input : pour Automne, vide (demande explicite) si la date enregistrée n'est pas en Automne
+    if _date_k not in st.session_state:
+        if est_mode_automne:
+            val_def_widget = date_deb_init if (isinstance(date_deb_init, date) and date_deb_init.month >= 7) else None
+        else:
+            val_def_widget = date_deb_init if (isinstance(date_deb_init, date) and date_deb_init.month <= 6) else None
+    else:
+        val_def_widget = st.session_state.get(_date_k)
+
+    lbl_date_saison = (
+        "🍂 Date de début de la saison d'Automne (JJ/MM/AAAA) :"
+        if est_mode_automne
+        else "❄️ Date de début de la saison d'Hiver (JJ/MM/AAAA) :"
+    )
 
     col_d1, col_d2, col_d3 = st.columns([1.4, 1.0, 1.6])
     with col_d1:
         nouv_date_deb = st.date_input(
-            "Date de début de la saison (Semaine 1) :",
-            value=date_deb_init,
+            lbl_date_saison,
+            value=val_def_widget,
             format="DD/MM/YYYY",
-            key=f"{key_prefix}_date_debut_input"
+            key=_date_k,
         )
     with col_d2:
         nouv_nb_sem = st.number_input(
@@ -39702,19 +39719,38 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     d_sel_live = nouv_date_deb[0] if isinstance(nouv_date_deb, (list, tuple)) and nouv_date_deb else nouv_date_deb
     if isinstance(d_sel_live, datetime):
         d_sel_live = d_sel_live.date()
-    elif not isinstance(d_sel_live, date):
-        d_sel_live = date_deb_init
-    d_sel_exact = d_sel_live
-    d_sel_fin = d_sel_exact + timedelta(days=(int(nouv_nb_sem) - 1) * 7 + 3)
-    num_sel_live, typ_sel_live = calculer_numero_saison(d_sel_exact)
-    ico_typ_sel = "🍂" if typ_sel_live == "Automne" else "❄️"
-    _jours_fr_cap = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
-    txt_sel_live_fr = f"{d_sel_exact.day} {mois_fr_map.get(d_sel_exact.month, '')} {d_sel_exact.year}"
-    txt_sel_fin_fr = f"{d_sel_fin.day} {mois_fr_map.get(d_sel_fin.month, '')} {d_sel_fin.year}"
+    date_saisie_valide = isinstance(d_sel_live, date)
+
+    coherence_saison_ok = True
+    if date_saisie_valide:
+        d_sel_exact = d_sel_live
+        d_sel_fin = d_sel_exact + timedelta(days=(int(nouv_nb_sem) - 1) * 7 + 3)
+        num_sel_live, typ_sel_live = calculer_numero_saison(d_sel_exact)
+        ico_typ_sel = "🍂" if typ_sel_live == "Automne" else "❄️"
+        _jours_fr_cap = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+        txt_sel_live_fr = f"{d_sel_exact.day} {mois_fr_map.get(d_sel_exact.month, '')} {d_sel_exact.year}"
+        txt_sel_fin_fr = f"{d_sel_fin.day} {mois_fr_map.get(d_sel_fin.month, '')} {d_sel_fin.year}"
+        if est_mode_automne and d_sel_exact.month < 7:
+            coherence_saison_ok = False
+        elif (not est_mode_automne) and d_sel_exact.month >= 7:
+            coherence_saison_ok = False
+    else:
+        d_sel_exact = None
+        d_sel_fin = None
+        num_sel_live, typ_sel_live = None, ("Automne" if est_mode_automne else "Hiver")
+        ico_typ_sel = "🍂" if est_mode_automne else "❄️"
+        txt_sel_live_fr = "date à saisir"
+        txt_sel_fin_fr = ""
 
     with col_d3:
         st.write("")
-        if st.button("💾 Enregistrer le début de saison & recalculer les dates", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_date_deb"):
+        if st.button(
+            "💾 Enregistrer le début de saison & recalculer les dates",
+            type="primary",
+            use_container_width=True,
+            key=f"{key_prefix}_btn_save_date_deb",
+            disabled=not (date_saisie_valide and coherence_saison_ok),
+        ):
             date_deb_save = d_sel_exact
             num_s_save, _ = calculer_numero_saison(date_deb_save)
             cfg_s["date_debut_saison"] = date_deb_save.strftime("%Y-%m-%d")
@@ -39727,10 +39763,29 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             time.sleep(0.7)
             st.rerun()
 
-    st.caption(
-        f"{ico_typ_sel} **Saison sélectionnée :** Saison **{num_sel_live} ({typ_sel_live})** — "
-        f"du **{_jours_fr_cap[d_sel_exact.weekday()]} {txt_sel_live_fr}** au **{_jours_fr_cap[d_sel_fin.weekday()]} {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines)."
-    )
+    if not date_saisie_valide:
+        st.warning(
+            f"📅 **Date de début requise :** veuillez saisir la **date de début de la saison d'{'Automne' if est_mode_automne else 'Hiver'}** "
+            "dans le champ ci-dessus avant de simuler ou générer l'horaire."
+        )
+    elif not coherence_saison_ok:
+        if est_mode_automne:
+            st.warning(
+                f"⚠️ **Incohérence détectée :** vous avez sélectionné **🍂 Automne**, mais la date saisie (**{txt_sel_live_fr}**) "
+                "tombe entre janvier et juin (Hiver). Veuillez saisir la date de début d'Automne (ex. septembre) ou basculer sur **❄️ Hiver**."
+            )
+        else:
+            st.warning(
+                f"⚠️ **Incohérence détectée :** vous avez sélectionné **❄️ Hiver**, mais la date saisie (**{txt_sel_live_fr}**) "
+                "tombe entre juillet et décembre (Automne). Veuillez saisir la date de début d'Hiver (ex. janvier) ou basculer sur **🍂 Automne**."
+            )
+    else:
+        st.caption(
+            f"{ico_typ_sel} **Saison sélectionnée :** Saison **{num_sel_live} ({typ_sel_live})** — "
+            f"du **{_jours_fr_cap[d_sel_exact.weekday()]} {txt_sel_live_fr}** au **{_jours_fr_cap[d_sel_fin.weekday()]} {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines)."
+        )
+
+    pret_pour_generation = bool(date_saisie_valide and coherence_saison_ok and ok_joueurs and ok_equipes)
 
     st.divider()
     if len(equipes_actuelles) % 2 == 1:
@@ -39744,10 +39799,10 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     col_sim, col_gen1, col_gen2 = st.columns([1.3, 1.4, 1.3] if afficher_reset_historique else [1.2, 1.5, 0.01])
     with col_sim:
         if st.button(
-            f"🧪 Simuler l'horaire (dès le {txt_sel_live_fr})",
+            f"🧪 Simuler l'horaire ({txt_sel_live_fr})" if date_saisie_valide else "🧪 Simuler l'horaire (date requise)",
             use_container_width=True,
             key=f"{key_prefix}_btn_simuler_horaire",
-            disabled=not (ok_date and ok_joueurs and ok_equipes)
+            disabled=not pret_pour_generation
         ):
             d_cible = d_sel_exact
             n_sem_cible = int(nouv_nb_sem)
@@ -39769,11 +39824,11 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
 
     with col_gen1:
         if st.button(
-            f"⚡ Générer l'horaire officiel ({txt_sel_live_fr} • {int(nouv_nb_sem)} sem.)",
+            f"⚡ Générer l'horaire officiel ({txt_sel_live_fr} • {int(nouv_nb_sem)} sem.)" if date_saisie_valide else "⚡ Générer l'horaire officiel (date requise)",
             type="primary",
             use_container_width=True,
             key=f"{key_prefix}_btn_gen_horaire_complet",
-            disabled=not (ok_date and ok_joueurs and ok_equipes)
+            disabled=not pret_pour_generation
         ):
             d_cible = d_sel_exact
             n_sem_cible = int(nouv_nb_sem)
@@ -39800,8 +39855,8 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         with col_gen2:
             with st.popover("🚨 Démarrer une nouvelle saison (Générer + Reset)", use_container_width=True):
                 st.markdown("### ⚠️ Démarrer une nouvelle saison officielle")
-                if not (ok_date and ok_joueurs and ok_equipes):
-                    st.error("❌ Veuillez d'abord compléter les prérequis (Joueurs inscrits, Équipes, Date de début).")
+                if not pret_pour_generation:
+                    st.error("❌ Veuillez d'abord saisir une date de début cohérente et compléter les prérequis (Joueurs inscrits, Équipes).")
                 else:
                     st.write(
                         f"Cette action va :\n"
