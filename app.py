@@ -723,16 +723,16 @@ def rendre_banniere_saphir(
     titre,
     sous_titre="",
     description="",
-    image_rel="billardv2.jpg",
-    hauteur_min="145px",
+    image_rel="",
+    hauteur_min="auto",
     avec_armoiries=True,
-    avec_ball=True,
+    avec_ball=False,
     badge_droit_html="",
     compact=False,
 ):
-    """Affiche une bannière visuelle Saphir inspirée de https://saphirbillard.com (tapis bleu #0097A7, double filet, photo source)."""
+    """Affiche un en-tête Saphir épuré (#0097A7, #263238) sans image décorative superflue."""
     import html as _html
-    bg_uri = charger_image_saphir_base64(image_rel, max_taille=(1400, 700), fmt="JPEG", qualite=85)
+    bg_uri = charger_image_saphir_base64(image_rel, max_taille=(1400, 700), fmt="JPEG", qualite=85) if image_rel else ""
     arm_uri = charger_armoiries_base64((180, 180)) if avec_armoiries else ""
     ball_uri = charger_image_saphir_base64("ball.png", max_taille=(120, 120), fmt="PNG") if avec_ball else ""
 
@@ -741,8 +741,8 @@ def rendre_banniere_saphir(
         if bg_uri
         else "background: linear-gradient(135deg, #1e293b 0%, #006064 55%, #0097A7 100%);"
     )
-    pad = "14px 20px" if compact else "20px 26px"
-    min_h = "88px" if compact else hauteur_min
+    pad = "12px 18px" if compact else "16px 22px"
+    min_h = "auto" if compact else hauteur_min
     titre_sz = "clamp(1.15rem, 2.2vw, 1.55rem)" if compact else "clamp(1.45rem, 2.8vw, 2.15rem)"
     sub_sz = "13px" if compact else "15px"
 
@@ -33644,14 +33644,7 @@ def afficher_onglet_tournois(entree_volet=False):
 
     """Onglet principal Tournois avec bandeau de verrou, prise/cession de main, Création de nouveau tournoi, Simple, Double et Historique."""
 
-    rendre_banniere_saphir(
-        titre="Tournois officiels — Salle Le Saphir",
-        sous_titre="Simple (1v1), Double (2v2), mode Téléviseur et archives",
-        image_rel="billard4.jpg",
-        avec_armoiries=False,
-        avec_ball=True,
-        compact=True,
-    )
+    st.markdown("### 🏆 Tournois officiels — Salle Le Saphir")
 
     if entree_volet:
         _preparer_entree_volet_tournois()
@@ -35278,14 +35271,7 @@ def afficher_tableau_de_bord_progression(historique):
     1. Classement des Équipes (nom des joueurs sous le nom de l'équipe) + Graphique 14 semaines (Max 72 pts / semaine)
     2. Classement des Joueurs + Graphique 14 semaines (Max 24 pts / match)
     """
-    rendre_banniere_saphir(
-        titre="Statistiques — Classement & Progression sur 14 Semaines",
-        sous_titre="Classements officiels des équipes (/72 pts) et des joueurs (/24 pts)",
-        image_rel="billard5.jpg",
-        avec_armoiries=False,
-        avec_ball=True,
-        compact=True,
-    )
+    st.markdown("### 📈 Statistiques — Classement & Pointage sur 14 Semaines")
 
     stats_equipes, df_prog_equipes, stats_joueurs, meta_global = calculer_statistiques_et_progression(historique)
     equipes_toutes = list(stats_equipes.values())
@@ -36292,30 +36278,10 @@ if not est_connecte and not est_spectateur:
         rendre_banniere_saphir(
             titre="Ligue de billard du Saphir — Boule en main",
             sous_titre="Accès à l'horaire, à la feuille de match et aux classements officiels",
-            description="On ne garantit pas les victoires, mais on garantit les horaires.",
-            image_rel="billardv2.jpg",
-            hauteur_min="165px",
             avec_armoiries=True,
-            avec_ball=True,
+            avec_ball=False,
+            compact=True,
         )
-
-        # Galerie 4 cartes visuelles inspirées de #zone-centrale sur saphirbillard.com
-        _img_c1 = charger_image_saphir_base64("billard3.jpg", (520, 260), "JPEG", 82)
-        _img_c2 = charger_image_saphir_base64("billard2.jpg", (520, 260), "JPEG", 82)
-        _img_c3 = charger_image_saphir_base64("billard5.jpg", (520, 260), "JPEG", 82)
-        _img_c4 = charger_image_saphir_base64("billard4.jpg", (520, 260), "JPEG", 82)
-        _cards_data = [
-            (_img_c1, "📅 Horaire"),
-            (_img_c2, "🎱 Feuille 3v3"),
-            (_img_c3, "📈 Classements"),
-            (_img_c4, "🏆 Tournois"),
-        ]
-        _cards_html = "".join(
-            f'<div class="saphir-photo-card" style="background-image:url(\'{u}\');"><span class="saphir-photo-pill">{lbl}</span></div>'
-            for u, lbl in _cards_data if u
-        )
-        if _cards_html:
-            st.markdown(f'<div class="saphir-photo-grid">{_cards_html}</div>', unsafe_allow_html=True)
 
         with st.container(border=True):
 
@@ -36637,12 +36603,10 @@ _badge_hd_html = (
 rendre_banniere_saphir(
     titre="Ligue de billard du Saphir — Boule en main",
     sous_titre="Feuille de match 3 contre 3, horaire officiel, classements & tournois",
-    description="Identité visuelle inspirée de saphirbillard.com • Salle Le Saphir",
-    image_rel="billardv2.jpg",
-    hauteur_min="126px",
     avec_armoiries=True,
-    avec_ball=True,
+    avec_ball=False,
     badge_droit_html=_badge_hd_html,
+    compact=True,
 )
 
 
@@ -37490,18 +37454,12 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
             if equipe_vacante_semaine:
                 break
 
-    rendre_banniere_saphir(
-        titre="Horaire officiel de la saison",
-        sous_titre=f"Début : {d_deb_horaire.day} {mois_fr_map.get(d_deb_horaire.month, '')} {d_deb_horaire.year} • Fin prévue : {d_fin_horaire.day} {mois_fr_map.get(d_fin_horaire.month, '')} {d_fin_horaire.year}",
-        image_rel="billard3.jpg",
-        avec_armoiries=False,
-        avec_ball=True,
-        badge_droit_html=f"<span style='background:rgba(0,151,167,0.9); color:#ffffff; padding:6px 13px; border-radius:999px; font-size:12.5px; font-weight:800; border:1px solid rgba(255,255,255,0.4);'>📅 {_html.escape(semaine_courante)}</span>",
-        compact=True,
-    )
+    st.markdown("### 📅 Horaire officiel de la saison")
     txt_vac_cap = f" • ⏸️ **Semaine vacante :** `{equipe_vacante_semaine}`" if equipe_vacante_semaine else ""
     st.caption(
-        f"🗓️ **Semaine courante :** `{semaine_courante}`{txt_vac_cap} *(La création et l'édition de l'horaire s'effectuent dans **⚙️ Administration → 🗓️ Saison**)*"
+        f"🗓️ **Début de la saison :** {d_deb_horaire.day} {mois_fr_map.get(d_deb_horaire.month, '')} {d_deb_horaire.year} • "
+        f"**Fin prévue :** {d_fin_horaire.day} {mois_fr_map.get(d_fin_horaire.month, '')} {d_fin_horaire.year} • "
+        f"**Semaine courante :** `{semaine_courante}`{txt_vac_cap} *(La création et l'édition de l'horaire s'effectuent dans **⚙️ Administration → 🗓️ Saison**)*"
     )
 
     if rencontre_jour:
@@ -39426,28 +39384,6 @@ _onglet_principal_precedent = st.session_state.get("_dernier_onglet_principal_vu
 st.session_state["_dernier_onglet_principal_vu"] = onglet_actif
 
 if onglet_actif == "🎱 Feuille de match & Consultation":
-    _logo_ban_r = html_ecusson_equipe(equipe_receveur, taille=42)
-    _logo_ban_v = html_ecusson_equipe(equipe_visiteur, taille=42)
-    _badge_ban_vs = ""
-    if _logo_ban_r or _logo_ban_v:
-        import html as _html_ban
-        _badge_ban_vs = (
-            "<div style='display:flex; align-items:center; gap:10px; background:rgba(15,23,42,0.55); "
-            "border:1px solid rgba(255,255,255,0.28); border-radius:12px; padding:6px 12px;'>"
-            f"<span style='display:inline-flex; align-items:center; gap:6px; color:#ffffff; font-weight:800; font-size:14px;'>{_logo_ban_r}{_html_ban.escape(str(equipe_receveur))}</span>"
-            "<span style='background:#0097A7; color:#ffffff; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:800;'>VS</span>"
-            f"<span style='display:inline-flex; align-items:center; gap:6px; color:#ffffff; font-weight:800; font-size:14px;'>{_logo_ban_v}{_html_ban.escape(str(equipe_visiteur))}</span>"
-            "</div>"
-        )
-    rendre_banniere_saphir(
-        titre="Feuille de match officielle & Consultation",
-        sous_titre=f"{equipe_receveur} vs {equipe_visiteur} • Format 3 contre 3 — Jeu au 8",
-        image_rel="billard2.jpg",
-        avec_armoiries=False,
-        avec_ball=True,
-        badge_droit_html=_badge_ban_vs,
-        compact=True,
-    )
     _restaurer_etat_widgets_feuille()
     if absents_detectes:
         st.warning(f"⚠️ **Joueur(s) absent(s) :** {', '.join(absents_detectes)}. Leurs scores de défaut sont automatiquement appliqués dans leurs manches respectives.")
