@@ -39659,6 +39659,11 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         "la date du premier jour (Lundi de la Semaine 1) au format `JJ/MM/AAAA`."
     )
 
+    # Appliquer toute date en attente AVANT l'instanciation du widget st.date_input
+    _pending_dk = f"{key_prefix}_pending_date_debut"
+    if _pending_dk in st.session_state:
+        st.session_state[f"{key_prefix}_date_debut_input"] = st.session_state.pop(_pending_dk)
+
     # Raccourcis rapides Automne / Hiver (appliqués avant l'instanciation de st.date_input)
     _today_ref_s = datetime.today().date()
     _annee_aut = _today_ref_s.year
@@ -39725,7 +39730,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             sauvegarder_config_saison(cfg_s)
             lignes_recalc = recalculer_dates_horaire_depuis_debut(date_deb_save, charger_horaire_json(), int(nouv_nb_sem))
             sauvegarder_horaire_json(lignes_recalc, num_saison=num_s_save, ecraser_principal=True)
-            st.session_state.pop(f"{key_prefix}_date_debut_input", None)
+            st.session_state[f"{key_prefix}_pending_date_debut"] = date_deb_save
             st.success(f"✅ Date de début enregistrée ({date_deb_save.strftime('%d/%m/%Y')}) et dates de l'horaire mises à jour sur {int(nouv_nb_sem)} semaines !")
             time.sleep(0.7)
             st.rerun()
@@ -39791,7 +39796,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             cfg_s["nb_semaines"] = n_sem_reelles
             sauvegarder_config_saison(cfg_s)
             if sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True):
-                st.session_state.pop(f"{key_prefix}_date_debut_input", None)
+                st.session_state[f"{key_prefix}_pending_date_debut"] = d_alignee
                 st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
                     "rapport": rapport_gen,
                     "conflits": conflits_gen,
@@ -39827,7 +39832,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                         cfg_s["nb_semaines"] = n_sem_reelles
                         sauvegarder_config_saison(cfg_s)
                         sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True)
-                        st.session_state.pop(f"{key_prefix}_date_debut_input", None)
+                        st.session_state[f"{key_prefix}_pending_date_debut"] = d_alignee
                         ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison()
                         if not ok_arch:
                             sauvegarder_historique_matchs([], forcer_reset=True)
