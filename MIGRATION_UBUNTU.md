@@ -34,10 +34,10 @@ Cette version de **LigueBillardSaphir** (`migration-ubuntu-pg`) fonctionne de ma
 
 ## 1. Déployer la VM n'importe où avec le minimum d'effort (mode portable)
 
-L'architecture **VirtualBox en mode NAT + Cloudflare Tunnel** rend la VM totalement indépendante du lieu, du routeur et de l'adresse IP :
+L'architecture **VirtualBox en mode NAT + Tailscale** rend la VM totalement indépendante du lieu, du routeur et de l'adresse IP :
 - **Aucune configuration routeur**, **aucune IP fixe**, **aucune ouverture de port** : seul un accès Internet sortant suffit.
-- **URL HTTPS permanente identique partout** (ex. `https://billard.votredomaine.com`) : dès que la VM démarre, `cloudflared` reconnecte automatiquement le tunnel.
-- **Résilience hors-ligne** : si le Wi-Fi coupe pendant une soirée, PostgreSQL et Streamlit continuent de tourner localement dans la VM ; dès le retour d'Internet, l'accès externe et les sauvegardes GitHub (`data-backup`) reprennent automatiquement.
+- **URL permanente identique partout** (ex. `https://billard-saphir.<tailnet>.ts.net` via Tailscale Funnel/Serve ou IP Tailscale MagicDNS) : dès que la VM démarre, `tailscaled` reconnecte automatiquement le nœud.
+- **Résilience hors-ligne** : si le Wi-Fi coupe pendant une soirée, PostgreSQL et Streamlit continuent de tourner localement dans la VM ; dès le retour d'Internet, l'accès distant Tailscale et les sauvegardes GitHub (`data-backup`) reprennent automatiquement.
 
 ### Configuration VirtualBox recommandée
 - **OS** : Ubuntu Server 24.04 LTS (64-bit)
@@ -45,7 +45,7 @@ L'architecture **VirtualBox en mode NAT + Cloudflare Tunnel** rend la VM totalem
 - **Réseau** : **NAT** (par défaut — fonctionne partout : maison, salle, partage 4G/5G). *Optionnel : ajoutez une redirection de ports `Hôte 8501 → Invité 8501` pour accès local sur le PC hôte même sans Internet.*
 
 ### Option 1 — Clé-en-main absolu : export `.ova` (recommandé)
-1. Installez et configurez la VM **une seule fois** (section 2 + Cloudflare Tunnel section 3 bis).
+1. Installez et configurez la VM **une seule fois** (section 2 + Tailscale section 3 bis).
 2. Éteignez la VM proprement (`sudo poweroff`).
 3. Dans VirtualBox : **Fichier → Exporter un appareil virtuel → `LigueBillardSaphir.ova`**.
 4. Sur n'importe quel autre PC Windows équipé de VirtualBox : **Fichier → Importer un appareil virtuel**, puis exécutez [scripts/setup_windows_host.ps1](scripts/setup_windows_host.ps1) en PowerShell **Administrateur** pour reconfigurer automatiquement le démarrage headless, l'arrêt propre ACPI lors de l'extinction/redémarrage de Windows, la redirection locale `8501` et le maintien éveillé sur secteur :
@@ -60,20 +60,21 @@ Sur n'importe quelle Ubuntu vierge (même sans `git`) :
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir/migration-ubuntu-pg/scripts/bootstrap_ubuntu.sh | bash
 ```
-Pour une installation **100 % automatique** (restauration des données depuis `data-backup` + Cloudflare Tunnel inclus) :
+Pour une installation **100 % automatique** (restauration des données depuis `data-backup` + Tailscale Funnel HTTPS inclus) :
 ```bash
 curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir/migration-ubuntu-pg/scripts/bootstrap_ubuntu.sh | \
   RESTORE_FROM_GITHUB=1 \
-  CLOUDFLARE_TUNNEL_TOKEN="COLLER_VOTRE_JETON" \
-  APP_PUBLIC_URL="https://billard.votredomaine.com" \
+  TAILSCALE_AUTHKEY="tskey-auth-COLLER_VOTRE_CLE" \
+  TAILSCALE_MODE="funnel" \
+  APP_PUBLIC_URL="https://billard-saphir.<votre-tailnet>.ts.net" \
   bash
 ```
 
 ### Option 3 — Déploiement sur un VPS Cloud Ubuntu (OVH, Hetzner, DigitalOcean, Lightsail, Oracle…)
 La **même commande** ci-dessus fonctionne directement sur un VPS Cloud Ubuntu (même connecté en `root`) :
-- Lorsque `CLOUDFLARE_TUNNEL_TOKEN` est fourni, `install_ubuntu.sh` lie automatiquement Streamlit à **`127.0.0.1:8501`** et **ferme le port `8501`** dans le pare-feu `ufw` — seul SSH (`22`) reste ouvert et tout le trafic Web passe en **HTTPS via Cloudflare Tunnel**.
+- Lorsque `TAILSCALE_AUTHKEY` est fourni avec `TAILSCALE_MODE="funnel"` ou `"serve"`, `install_ubuntu.sh` lie automatiquement Streamlit à **`127.0.0.1:8501`** et **ferme le port `8501`** dans le pare-feu `ufw` — seul SSH (`22`) reste ouvert et tout le trafic Web passe en **HTTPS via Tailscale**.
 - Après vérification de votre accès SSH, activez le pare-feu : `sudo ufw enable`.
-- Sur une VM VirtualBox sans Cloudflare Tunnel, `BIND_ADDRESS` reste `0.0.0.0` pour l'accès local.
+- Sur une VM VirtualBox sans Tailscale Serve/Funnel, `BIND_ADDRESS` reste `0.0.0.0` pour l'accès local.
 
 ---
 
@@ -127,38 +128,34 @@ sudo systemctl restart saphir-app.service
 
 ---
 
-## 3 bis. Accès externe HTTPS via Cloudflare Tunnel (`cloudflared`)
+## 3 bis. Accès distant sécurisé via Tailscale (VPN maillé, Serve / Funnel HTTPS)
 
-Cloudflare Tunnel permet d'exposer la VM en **HTTPS sécurisé** depuis Internet **sans ouvrir de port sur votre routeur** (compatible avec Streamlit et les WebSockets).
+Tailscale permet de relier la VM et d'exposer l'application en **HTTPS sécurisé** (compatible avec Streamlit et les WebSockets) **sans ouvrir de port sur votre routeur**.
 
-### A. Créer le tunnel dans Cloudflare Zero Trust
-1. Connectez-vous sur `https://one.dash.cloudflare.com/`.
-2. Allez dans **Networks → Tunnels → Create a tunnel → Cloudflared**.
-3. Donnez un nom au tunnel (ex. `billard-saphir-vm`) et copiez le **jeton** affiché.
-4. Dans l'onglet **Public Hostname**, ajoutez une route :
-   - Subdomain / Domain : ex. `billard.votredomaine.com`
-   - Service Type : `HTTP`
-   - URL : `127.0.0.1:8501`
+### A. Modes disponibles
+- **`funnel` (par défaut)** : expose l'application publiquement en HTTPS (`https://<machine>.<tailnet>.ts.net`) pour tous les joueurs (idéal pour les liens d'horaire et d'approbation par courriel). *(Nécessite l'activation de Funnel dans les ACL de votre console Tailscale : `https://login.tailscale.com/admin`.)*
+- **`serve`** : expose l'application en HTTPS **uniquement aux appareils connectés à votre tailnet**.
+- **`vpn`** : accès direct sur le réseau privé Tailscale (`http://100.x.y.z:8501` ou MagicDNS).
 
 ### B. Installer et activer sur la VM Ubuntu
 ```bash
 cd ~/LigueBillardSaphir
-./scripts/install_cloudflare_tunnel.sh \
-    --token "COLLER_VOTRE_JETON_ICI" \
-    --public-url "https://billard.votredomaine.com"
+./scripts/install_tailscale.sh --mode funnel
 ```
-Ce script installe `cloudflared` via le dépôt officiel Cloudflare, active le service `systemd` `cloudflared` au démarrage, met à jour automatiquement `[app].public_url` dans `.streamlit/secrets.toml` (pour les liens dans les courriels) et redémarre `saphir-app.service`.
-
-### C. Mode test rapide sans nom de domaine
-Pour obtenir immédiatement une URL HTTPS temporaire (`https://*.trycloudflare.com`) :
+*(Ou avec une clé d'authentification générée dans **Settings → Keys** sur Tailscale :)*
 ```bash
-./scripts/install_cloudflare_tunnel.sh --quick
+./scripts/install_tailscale.sh \
+    --auth-key "tskey-auth-COLLER_VOTRE_CLE" \
+    --hostname "billard-saphir" \
+    --mode funnel
 ```
+Ce script installe `tailscale`, active `tailscaled` au démarrage, connecte la machine, configure `tailscale funnel --bg 8501` (ou `serve` / `vpn`), détecte automatiquement l'URL `https://<machine>.<tailnet>.ts.net` dans `[app].public_url` de `.streamlit/secrets.toml` et redémarre `saphir-app.service`.
 
 ### Vérification
 ```bash
-sudo systemctl status cloudflared --no-pager
-journalctl -u cloudflared -n 30 --no-pager
+tailscale status
+tailscale funnel status   # ou : tailscale serve status
+sudo systemctl status tailscaled --no-pager
 ```
 
 ---

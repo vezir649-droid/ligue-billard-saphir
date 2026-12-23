@@ -11,8 +11,9 @@ set -euo pipefail
 #   curl -fsSL https://raw.githubusercontent.com/vezir649-droid/ligue-billard-saphir/migration-ubuntu-pg/scripts/bootstrap_ubuntu.sh | \
 #     BRANCH=migration-ubuntu-pg \
 #     RESTORE_FROM_GITHUB=1 \
-#     CLOUDFLARE_TUNNEL_TOKEN="eyJh..." \
-#     APP_PUBLIC_URL="https://billard.votredomaine.com" \
+#     TAILSCALE_AUTHKEY="tskey-auth-..." \
+#     TAILSCALE_MODE="funnel" \
+#     APP_PUBLIC_URL="https://billard-saphir.tailnet.ts.net" \
 #     bash
 
 REPO_URL="${REPO_URL:-https://github.com/vezir649-droid/ligue-billard-saphir.git}"
@@ -47,11 +48,13 @@ fi
 
 chmod +x "$PROJECT_DIR/start_saphir_ubuntu.sh" "$PROJECT_DIR/scripts/"*.sh
 
-# 3. Lancer l'installation complète (PostgreSQL + Python + Streamlit + systemd + cron + Cloudflare optionnel)
+# 3. Lancer l'installation complète (PostgreSQL + Python + Streamlit + systemd + cron + Tailscale optionnel)
 cd "$PROJECT_DIR"
 export PROJECT_DIR
 export DB_PASSWORD="${DB_PASSWORD:-}"
-export CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
+export TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
+export TAILSCALE_MODE="${TAILSCALE_MODE:-funnel}"
+export TAILSCALE_HOSTNAME="${TAILSCALE_HOSTNAME:-}"
 export APP_PUBLIC_URL="${APP_PUBLIC_URL:-}"
 export RESTORE_FROM_GITHUB="${RESTORE_FROM_GITHUB:-0}"
 export BIND_ADDRESS="${BIND_ADDRESS:-}"

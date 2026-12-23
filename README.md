@@ -285,7 +285,7 @@ destinataires = "admin@exemple.com"
 | `requirements.txt` | Dépendances Python (`streamlit>=1.30.0`, `Pillow>=10.0.0`, `pandas>=2.0.0`, `altair>=5.0.0`, `psycopg2-binary>=2.9.9`) |
 | `schema_postgres.sql` | Schéma de la table PostgreSQL `public.saphir_files` |
 | `migrate_to_postgres.py` | Utilitaire d'import/export entre fichiers locaux (`.json`/`.csv`) et PostgreSQL |
-| `scripts/` | Scripts d'installation et d'exploitation Ubuntu (`bootstrap_ubuntu.sh`, `install_ubuntu.sh`, `start_saphir_ubuntu.sh`, `deploy_ubuntu.sh`, `backup_saphir.sh`, `restore_saphir.sh`, `install_systemd_backups.sh`, modèles `systemd` et `setup_windows_host.ps1` pour hôte VirtualBox Windows) |
+| `scripts/` | Scripts d'installation et d'exploitation Ubuntu (`bootstrap_ubuntu.sh`, `install_ubuntu.sh`, `install_tailscale.sh`, `start_saphir_ubuntu.sh`, `deploy_ubuntu.sh`, `backup_saphir.sh`, `restore_saphir.sh`, `install_systemd_backups.sh`, modèles `systemd` et `setup_windows_host.ps1` pour hôte VirtualBox Windows) |
 | `static/saphir/` | Ressources visuelles locales et écussons officiels des équipes (`static/saphir/equipes/alpha.png` à `hotel.png`) synchronisés depuis `saphirbillard.com` |
 | `.streamlit/secrets.toml.example` | Modèle de configuration locale (PostgreSQL, GitHub, Gemini, SMTP, Admin et URL publique) |
 | `.devcontainer/devcontainer.json` | Configuration GitHub Codespaces (Python 3.11 et lancement automatique de `app.py`) |

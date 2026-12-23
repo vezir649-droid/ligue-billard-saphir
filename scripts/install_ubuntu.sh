@@ -14,7 +14,9 @@ DB_USER="${DB_USER:-saphir_user}"
 PORT="${PORT:-8501}"
 BACKUP_DIR="${BACKUP_DIR:-/var/backups/saphir}"
 TIMEZONE="${TIMEZONE:-America/Toronto}"
-CLOUDFLARE_TUNNEL_TOKEN="${CLOUDFLARE_TUNNEL_TOKEN:-}"
+TAILSCALE_AUTHKEY="${TAILSCALE_AUTHKEY:-}"
+TAILSCALE_MODE="${TAILSCALE_MODE:-funnel}"
+TAILSCALE_HOSTNAME="${TAILSCALE_HOSTNAME:-}"
 APP_PUBLIC_URL="${APP_PUBLIC_URL:-}"
 RESTORE_FROM_GITHUB="${RESTORE_FROM_GITHUB:-0}"
 export DEBIAN_FRONTEND=noninteractive
@@ -24,9 +26,9 @@ if [[ "${EUID:-$(id -u)}" -ne 0 ]]; then
     SUDO="sudo"
 fi
 
-# Par défaut sur VPS/Cloudflare Tunnel, lier Streamlit à 127.0.0.1 pour ne pas exposer le port 8501 en clair
+# Par défaut avec Tailscale Serve/Funnel, lier Streamlit à 127.0.0.1 pour ne pas exposer le port 8501 en clair
 if [[ -z "${BIND_ADDRESS:-}" ]]; then
-    if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
+    if [[ -n "$TAILSCALE_AUTHKEY" && ( "$TAILSCALE_MODE" == "funnel" || "$TAILSCALE_MODE" == "serve" ) ]]; then
         BIND_ADDRESS="127.0.0.1"
     else
         BIND_ADDRESS="0.0.0.0"
@@ -175,24 +177,28 @@ $SUDO ufw allow OpenSSH || $SUDO ufw allow 22/tcp
 if [[ "$BIND_ADDRESS" == "0.0.0.0" ]]; then
     $SUDO ufw allow "${PORT}/tcp"
 else
-    echo "Mode sécurisé ($BIND_ADDRESS) : port ${PORT}/tcp NON exposé publiquement (trafic via Cloudflare Tunnel)."
+    echo "Mode sécurisé ($BIND_ADDRESS) : port ${PORT}/tcp NON exposé publiquement (trafic via Tailscale)."
 fi
 echo "Note : activez UFW après avoir vérifié votre accès SSH avec 'sudo ufw enable'."
 
 # 11. Planification systemd persistante (03h30 + rattrapage au boot) & sauvegarde avant arrêt VM
 SKIP_APP_RESTART=1 "$PROJECT_DIR/scripts/install_systemd_backups.sh"
 
-# 12. Cloudflare Tunnel optionnel (accès HTTPS portable sans ouvrir de port)
-if [[ -n "$CLOUDFLARE_TUNNEL_TOKEN" ]]; then
-    echo "Configuration automatique de Cloudflare Tunnel..."
-    "$PROJECT_DIR/scripts/install_cloudflare_tunnel.sh" \
-        --token "$CLOUDFLARE_TUNNEL_TOKEN" \
-        --public-url "$APP_PUBLIC_URL" \
-        --port "$PORT"
+# 12. Tailscale optionnel (accès distant chiffré / HTTPS sans ouvrir de port)
+if [[ -n "$TAILSCALE_AUTHKEY" ]]; then
+    echo "Configuration automatique de Tailscale (mode : $TAILSCALE_MODE)..."
+    TS_ARGS=(--auth-key "$TAILSCALE_AUTHKEY" --mode "$TAILSCALE_MODE" --port "$PORT")
+    if [[ -n "$TAILSCALE_HOSTNAME" ]]; then
+        TS_ARGS+=(--hostname "$TAILSCALE_HOSTNAME")
+    fi
+    if [[ -n "$APP_PUBLIC_URL" ]]; then
+        TS_ARGS+=(--public-url "$APP_PUBLIC_URL")
+    fi
+    "$PROJECT_DIR/scripts/install_tailscale.sh" "${TS_ARGS[@]}"
 elif [[ -t 0 ]]; then
-    read -r -p "Souhaitez-vous configurer Cloudflare Tunnel (accès HTTPS portable) maintenant ? [o/N] " REP_CF
-    if [[ "$REP_CF" =~ ^[oOyY]$ ]]; then
-        "$PROJECT_DIR/scripts/install_cloudflare_tunnel.sh" --port "$PORT"
+    read -r -p "Souhaitez-vous configurer Tailscale (accès distant / HTTPS sans ouvrir de port) maintenant ? [o/N] " REP_TS
+    if [[ "$REP_TS" =~ ^[oOyY]$ ]]; then
+        "$PROJECT_DIR/scripts/install_tailscale.sh" --port "$PORT"
     fi
 fi
 
