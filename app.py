@@ -180,6 +180,8 @@ CONFIG_SAISON_FILE = get_data_path("config_saison.json")
 
 JOUEURS_FILE = get_data_path("joueurs.json")
 
+REPECHAGE_SAISON_FILE = get_data_path("repechage_saison.json")
+
 ARMOIRIES_FILE = find_armoiries_path()
 
 LOCK_FILE = get_data_path("session_lock.json")
@@ -8731,6 +8733,651 @@ def generer_horaire_saison_selon_prerequis(
     if retourner_rapport:
         return nouvelles_lignes, conflits, rapport
     return nouvelles_lignes, conflits
+
+
+# ==============================================================================
+# SÉLECTION / REPÊCHAGE AUTOMATISÉ DES ÉQUIPES EN 3 TIERS (DÉBUT DE SAISON)
+# ==============================================================================
+
+_NOMS_EQUIPES_DEFAUT_DRAFT = (
+    "Alpha", "Bravo", "Charlie", "Delta", "Echo", "Foxtrot",
+    "Golf", "Hotel", "India", "Juliet", "Kilo", "Lima",
+)
+
+
+def charger_etat_repechage():
+    """Charge l'état courant du repêchage des équipes depuis repechage_saison.json (ou None si absent)."""
+    if not os.path.exists(REPECHAGE_SAISON_FILE):
+        return None
+    try:
+        with open(REPECHAGE_SAISON_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+            if isinstance(data, dict) and data.get("equipes_en_cours"):
+                return data
+    except Exception:
+        pass
+    return None
+
+
+def sauvegarder_etat_repechage(etat):
+    """Enregistre l'état courant du repêchage dans repechage_saison.json."""
+    if not isinstance(etat, dict):
+        return False
+    try:
+        _ecrire_json_atomique_rapide(REPECHAGE_SAISON_FILE, etat, indent=2, creer_bak=False)
+        return True
+    except Exception:
+        return False
+
+
+def reinitialiser_etat_repechage():
+    """Supprime l'état de repêchage sauvegardé sur disque."""
+    try:
+        if os.path.exists(REPECHAGE_SAISON_FILE):
+            os.remove(REPECHAGE_SAISON_FILE)
+        return True
+    except Exception:
+        return False
+
+
+def _extraire_stats_connues_historique(historique_matchs):
+    """Fallback : calcule la moyenne connue des joueurs depuis l'historique local des matchs si absents de joueurs_stats.csv."""
+    cumul = {}
+    for m in (historique_matchs or []):
+        if not isinstance(m, dict):
+            continue
+        pts_j = m.get("points_joueurs") or {}
+        if not isinstance(pts_j, dict):
+            continue
+        for nom_j, val_p in pts_j.items():
+            nom_clean = str(nom_j or "").strip()
+            if _est_nom_joueur_placeholder(nom_clean):
+                continue
+            try:
+                pts_num = float(val_p)
+            except Exception:
+                continue
+            cle = normaliser_nom_joueur(nom_clean)
+            if cle not in cumul:
+                cumul[cle] = {"nom": nom_clean, "points": 0.0, "semaines": 0}
+            cumul[cle]["points"] += pts_num
+            cumul[cle]["semaines"] += 1
+
+    res = {}
+    for cle, d in cumul.items():
+        if d["semaines"] > 0:
+            # 24 points max par soir (3 manches × 8 pts)
+            moy = round(d["points"] / (d["semaines"] * 24.0), 3)
+            res[cle] = {
+                "nom": d["nom"],
+                "points": int(round(d["points"])),
+                "moyenne": moy,
+                "semaines": d["semaines"],
+                "rang": "",
+                "source": "historique",
+            }
+    return res
+
+
+def verifier_prerequis_repechage(
+    registre_joueurs,
+    stats_joueurs=None,
+    historique_matchs=None,
+    participants_noms=None,
+    moyennes_manuelles=None,
+    noms_equipes_capitaines=None,
+):
+    """Vérifie que TOUS les joueurs participants sont connus, inscrits, actifs et dotés de stats/moyennes validées.
+    Retourne un dict complet {pret, erreurs, avertissements, nb_capitaines, nb_requis, participants, capitaines, joueurs_sans_stats, actifs_tous}.
+    """
+    stats_csv = stats_joueurs if isinstance(stats_joueurs, dict) else {}
+    stats_hist = _extraire_stats_connues_historique(historique_matchs) if historique_matchs else {}
+    moy_man = {str(k).strip().lower(): float(v) for k, v in (moyennes_manuelles or {}).items() if v is not None}
+    noms_eq_cap = {str(k).strip().lower(): str(v).strip() for k, v in (noms_equipes_capitaines or {}).items() if str(v or "").strip()}
+
+    erreurs = []
+    avertissements = []
+
+    # 1. Filtrer tous les joueurs actifs réels (connus et sans espaces réservés)
+    actifs_tous = []
+    index_actifs = {}
+    for j in (registre_joueurs or []):
+        if not isinstance(j, dict) or not bool(j.get("actif", True)):
+            continue
+        nom_j = str(j.get("nom") or j.get("joueur") or "").strip()
+        if _est_nom_joueur_placeholder(nom_j):
+            continue
+        cle_low = nom_j.lower()
+        if cle_low in index_actifs:
+            continue
+        index_actifs[cle_low] = j
+        actifs_tous.append(j)
+
+    # 2. Déterminer la liste des participants et vérifier qu'aucun n'est inconnu / placeholder
+    if participants_noms is not None:
+        participants_bruts = []
+        inconnus = []
+        vus_p = set()
+        for nom_p in participants_noms:
+            n_clean = str(nom_p or "").strip()
+            if _est_nom_joueur_placeholder(n_clean):
+                inconnus.append(n_clean or "(vide)")
+                continue
+            cle_p = n_clean.lower()
+            if cle_p in vus_p:
+                continue
+            vus_p.add(cle_p)
+            j_reg = index_actifs.get(cle_p)
+            if j_reg is None:
+                inconnus.append(n_clean)
+            else:
+                participants_bruts.append(j_reg)
+        if inconnus:
+            erreurs.append(
+                f"Joueur(s) inconnu(s) ou inactif(s) dans la liste des participants : {', '.join(inconnus)}. "
+                "Tous les joueurs participants doivent être enregistrés et actifs dans `👥 Joueurs & Contraintes`."
+            )
+    else:
+        participants_bruts = list(actifs_tous)
+
+    # 3. Enrichir chaque participant avec ses stats connues et contraintes L-M-M-J
+    participants = []
+    joueurs_sans_stats = []
+    noms_jours_courts = ("Lun", "Mar", "Mer", "Jeu")
+
+    for j_reg in participants_bruts:
+        nom_j = str(j_reg.get("nom") or j_reg.get("joueur") or "").strip()
+        cle_norm = normaliser_nom_joueur(nom_j)
+        info_st = stats_csv.get(cle_norm) or stats_hist.get(cle_norm)
+
+        stat_connue = info_st is not None
+        source_stat = "joueurs_stats.csv" if cle_norm in stats_csv else ("historique" if cle_norm in stats_hist else "aucune")
+
+        if stat_connue:
+            moy_val = float(info_st.get("moyenne", 0.625))
+            try:
+                pts_val = int(float(info_st.get("points", 0) or 0))
+            except Exception:
+                pts_val = 0
+            try:
+                sem_val = int(float(info_st.get("semaines", 0) or 0))
+            except Exception:
+                sem_val = 0
+            rang_val = str(info_st.get("rang", "") or "").strip()
+        elif nom_j.lower() in moy_man:
+            moy_val = float(moy_man[nom_j.lower()])
+            pts_val = 0
+            sem_val = 0
+            rang_val = "Estimé"
+            stat_connue = True
+            source_stat = "manuel"
+        else:
+            moy_val = 0.625
+            pts_val = 0
+            sem_val = 0
+            rang_val = "Inconnu"
+            joueurs_sans_stats.append(nom_j)
+
+        c_parsed = _analyser_contraintes_joueur(j_reg)
+        jours_ok = sorted(list({0, 1, 2, 3} - c_parsed["jours_indispo"]))
+        dispo_txt = ", ".join(noms_jours_courts[d] for d in jours_ok) if jours_ok else "Aucun"
+
+        participants.append({
+            "nom": nom_j,
+            "equipe_actuelle": str(j_reg.get("equipe", "") or "").strip(),
+            "capitaine": bool(j_reg.get("capitaine", False)),
+            "telephone": str(j_reg.get("telephone", "") or "").strip(),
+            "courriel": str(j_reg.get("courriel", "") or "").strip(),
+            "moyenne": round(moy_val, 3),
+            "points": pts_val,
+            "semaines": sem_val,
+            "rang_stat": rang_val,
+            "stat_connue": stat_connue,
+            "source_stat": source_stat,
+            "jours_dispo": jours_ok,
+            "dispo_txt": dispo_txt,
+            "contraintes": str(j_reg.get("contraintes", "") or "").strip(),
+        })
+
+    # 4. Vérifier les capitaines et le ratio exact 3 joueurs par équipe
+    capitaines = [p for p in participants if p["capitaine"]]
+    nb_cap = len(capitaines)
+    nb_requis = nb_cap * 3
+
+    if nb_cap < 2:
+        erreurs.append(
+            f"Nombre de capitaines insuffisant ({nb_cap} trouvé(s), minimum 2 requis). "
+            "Désignez les capitaines dans `👥 Joueurs & Contraintes` (case Capitaine 👑)."
+        )
+    else:
+        if len(participants) < nb_requis:
+            manquants = nb_requis - len(participants)
+            erreurs.append(
+                f"Il manque **{manquants} joueur(s) connu(s)** : {len(participants)} joueur(s) actif(s) sélectionné(s) "
+                f"pour {nb_cap} capitaines ({nb_requis} joueurs requis pour former {nb_cap} équipes de 3)."
+            )
+        elif len(participants) > nb_requis:
+            surplus = len(participants) - nb_requis
+            erreurs.append(
+                f"Il y a **{surplus} joueur(s) en trop** : {len(participants)} joueur(s) actif(s) sélectionné(s) "
+                f"pour {nb_cap} capitaines ({nb_requis} requis). Décochez {surplus} joueur(s) (remplaçants) ou ajustez le nombre de capitaines."
+            )
+
+    if joueurs_sans_stats:
+        erreurs.append(
+            f"Statistiques inconnues pour **{len(joueurs_sans_stats)} joueur(s) participant(s)** : "
+            f"{', '.join(joueurs_sans_stats)}. Saisissez leur moyenne estimée ci-dessous pour confirmer tous les participants avant de lancer la sélection."
+        )
+
+    # 5. Vérifier / attribuer les noms d'équipes uniques pour chaque capitaine
+    noms_utilises = set()
+    capitaines_equipes = []
+    for cap in capitaines:
+        nom_c = cap["nom"]
+        eq_proposee = noms_eq_cap.get(nom_c.lower()) or cap["equipe_actuelle"]
+        if not eq_proposee or eq_proposee.lower() in noms_utilises:
+            eq_proposee = next((n for n in _NOMS_EQUIPES_DEFAUT_DRAFT if n.lower() not in noms_utilises), f"Equipe_{len(noms_utilises)+1}")
+        noms_utilises.add(eq_proposee.lower())
+        capitaines_equipes.append({
+            "capitaine": nom_c,
+            "equipe": eq_proposee,
+            "moyenne": cap["moyenne"],
+        })
+
+    if len(noms_utilises) != len(capitaines_equipes):
+        erreurs.append("Deux capitaines partagent le même nom d'équipe. Chaque capitaine doit diriger une équipe distincte.")
+
+    return {
+        "pret": len(erreurs) == 0 and nb_cap >= 2 and len(participants) == nb_requis,
+        "erreurs": erreurs,
+        "avertissements": avertissements,
+        "nb_capitaines": nb_cap,
+        "nb_requis": nb_requis,
+        "participants": participants,
+        "capitaines": capitaines_equipes,
+        "joueurs_sans_stats": joueurs_sans_stats,
+        "actifs_tous": actifs_tous,
+    }
+
+
+def preparer_tiers_repechage(participants, nb_equipes, surcharges_tiers=None):
+    """Classe les 3*N participants connus en 3 tiers équilibrés (Tiers 1, Tiers 2, Tiers 3) de exactement N joueurs chacun.
+    Retourne (tiers_dict, erreur_str_ou_None).
+    """
+    n_eq = int(nb_equipes or 0)
+    if n_eq < 2 or len(participants or []) != 3 * n_eq:
+        return None, f"Exactement {3 * n_eq} joueurs participants connus sont requis pour {n_eq} équipes."
+
+    tries = sorted(
+        [dict(p) for p in participants],
+        key=lambda p: (-float(p.get("moyenne", 0.0)), -int(p.get("points", 0)), str(p.get("nom", "")).lower()),
+    )
+
+    surch = {str(k).strip().lower(): int(v) for k, v in (surcharges_tiers or {}).items() if int(v) in (1, 2, 3)}
+    tiers_dict = {1: [], 2: [], 3: []}
+
+    for idx, p in enumerate(tries):
+        tiers_auto = 1 if idx < n_eq else (2 if idx < 2 * n_eq else 3)
+        tiers_fin = surch.get(p["nom"].lower(), tiers_auto)
+        p["rang_classement"] = idx + 1
+        p["tiers"] = tiers_fin
+        tiers_dict[tiers_fin].append(p)
+
+    for t in (1, 2, 3):
+        if len(tiers_dict[t]) != n_eq:
+            return None, (
+                f"Ajustement manuel invalide : le Tiers {t} contient {len(tiers_dict[t])} joueur(s) au lieu de {n_eq}. "
+                f"Chaque tiers doit contenir exactement {n_eq} joueurs."
+            )
+
+    return tiers_dict, None
+
+
+def generer_ordre_aleatoire_capitaines(equipes_liste, seed=None):
+    """Retourne une permutation aléatoire des équipes/capitaines."""
+    import random
+    ordre = list(equipes_liste)
+    if seed is not None:
+        rng = random.Random(seed)
+        rng.shuffle(ordre)
+    else:
+        rng_sys = random.SystemRandom()
+        rng_sys.shuffle(ordre)
+    return ordre
+
+
+def creer_etat_repechage(participants, capitaines_equipes, tiers_dict, mode_ordre_t2="meme", seed=None):
+    """Initialise un nouvel état complet de repêchage en 3 tiers (Tiers 1, Tiers 2, puis re-tirage dédié Tiers 3)."""
+    noms_eq = [c["equipe"] for c in capitaines_equipes]
+    ordre_t1 = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed)
+    if mode_ordre_t2 == "inverse":
+        ordre_t2 = list(reversed(ordre_t1))
+    elif mode_ordre_t2 == "aleatoire":
+        seed_t2 = (seed + 101) if seed is not None else None
+        ordre_t2 = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed_t2)
+    else:
+        ordre_t2 = list(ordre_t1)
+
+    # Indexer chaque joueur par son nom et retrouver le tiers de chaque capitaine
+    joueurs_map = {}
+    for t_num in (1, 2, 3):
+        for p in tiers_dict[t_num]:
+            p_copy = dict(p)
+            p_copy["tiers"] = t_num
+            joueurs_map[p_copy["nom"]] = p_copy
+
+    equipes_en_cours = {}
+    for c_info in capitaines_equipes:
+        eq_nom = c_info["equipe"]
+        cap_nom = c_info["capitaine"]
+        t_cap = int(joueurs_map[cap_nom]["tiers"])
+        equipes_en_cours[eq_nom] = {
+            "equipe": eq_nom,
+            "capitaine": cap_nom,
+            "tiers_capitaine": t_cap,
+            "tiers_1": cap_nom if t_cap == 1 else None,
+            "tiers_2": cap_nom if t_cap == 2 else None,
+            "tiers_3": cap_nom if t_cap == 3 else None,
+        }
+
+    # Préparer un premier tirage au sort pour le Tiers 3 (re-tirable autant de fois que voulu avant le 1er choix T3)
+    seed_t3 = (seed + 303) if seed is not None else None
+    ordre_t3_init = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed_t3)
+
+    now_str = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+    return {
+        "version": 1,
+        "statut": "en_cours",
+        "cree_le": now_str,
+        "nb_equipes": len(capitaines_equipes),
+        "mode_ordre_t2": mode_ordre_t2,
+        "ordre_t1": ordre_t1,
+        "ordre_t2": ordre_t2,
+        "ordre_t3": ordre_t3_init,
+        "horodatage_tirage_t1": now_str,
+        "horodatage_tirage_t3": now_str,
+        "nb_tirages_t3": 1,
+        "t3_ordre_confirme": False,
+        "tiers": {
+            "1": [p["nom"] for p in tiers_dict[1]],
+            "2": [p["nom"] for p in tiers_dict[2]],
+            "3": [p["nom"] for p in tiers_dict[3]],
+        },
+        "joueurs_info": joueurs_map,
+        "equipes_en_cours": equipes_en_cours,
+        "historique_choix": [],
+    }
+
+
+def obtenir_file_tours_tiers(etat, num_tiers):
+    """Retourne l'ordre des équipes devant choisir dans le tiers demandé (en excluant les capitaines déjà dans ce tiers)."""
+    t = int(num_tiers)
+    ordre_base = etat.get(f"ordre_t{t}") or []
+    eq_map = etat.get("equipes_en_cours") or {}
+    return [
+        eq_nom for eq_nom in ordre_base
+        if eq_nom in eq_map and int(eq_map[eq_nom].get("tiers_capitaine", 0)) != t
+    ]
+
+
+def obtenir_joueurs_disponibles_tiers(etat, num_tiers):
+    """Retourne la liste des joueurs encore disponibles (non capitaines et non encore choisis) dans un tiers."""
+    t_str = str(int(num_tiers))
+    noms_tiers = list((etat.get("tiers") or {}).get(t_str, []))
+    eq_map = etat.get("equipes_en_cours") or {}
+    deja_assignes = set()
+    for eq_obj in eq_map.values():
+        for k_t in ("tiers_1", "tiers_2", "tiers_3"):
+            v = eq_obj.get(k_t)
+            if v:
+                deja_assignes.add(v)
+    return [n for n in noms_tiers if n not in deja_assignes]
+
+
+def obtenir_tour_courant_repechage(etat):
+    """Détermine l'étape active du repêchage : choix en cours, attente du re-tirage Tiers 3, ou terminé."""
+    if not isinstance(etat, dict) or not etat.get("equipes_en_cours"):
+        return {"etat": "invalide"}
+
+    eq_map = etat["equipes_en_cours"]
+    total_choix_attendus = sum(
+        len(obtenir_file_tours_tiers(etat, t)) for t in (1, 2, 3)
+    )
+    nb_faits = len(etat.get("historique_choix") or [])
+
+    for t in (1, 2, 3):
+        file_t = obtenir_file_tours_tiers(etat, t)
+        restants_t = [eq_n for eq_n in file_t if not eq_map[eq_n].get(f"tiers_{t}")]
+        if restants_t:
+            if t == 3 and not bool(etat.get("t3_ordre_confirme", False)):
+                return {
+                    "etat": "attente_tirage_t3",
+                    "tiers": 3,
+                    "file_tiers": file_t,
+                    "ordre_t3": list(etat.get("ordre_t3") or []),
+                    "nb_faits": nb_faits,
+                    "total_choix": total_choix_attendus,
+                }
+            eq_active = restants_t[0]
+            return {
+                "etat": "choix_en_cours",
+                "tiers": t,
+                "equipe": eq_active,
+                "capitaine": eq_map[eq_active]["capitaine"],
+                "file_tiers": file_t,
+                "position_tiers": len(file_t) - len(restants_t) + 1,
+                "total_tiers": len(file_t),
+                "joueurs_disponibles": obtenir_joueurs_disponibles_tiers(etat, t),
+                "nb_faits": nb_faits,
+                "total_choix": total_choix_attendus,
+            }
+
+    return {
+        "etat": "termine",
+        "nb_faits": nb_faits,
+        "total_choix": total_choix_attendus,
+    }
+
+
+def retirer_ordre_dernier_tiers(etat, mode="aleatoire", seed=None, confirmer=False):
+    """Tire à nouveau (ou ajuste) l'ordre des capitaines pour le Dernier tiers (Tiers 3) tant qu'aucun choix T3 n'a eu lieu."""
+    if not isinstance(etat, dict):
+        return False, "État de repêchage invalide."
+    if any(int(ch.get("tiers", 0)) == 3 for ch in (etat.get("historique_choix") or [])):
+        return False, "Impossible de re-tirer le Dernier tiers : au moins un choix du Tiers 3 a déjà été effectué."
+
+    ordre_t1 = list(etat.get("ordre_t1") or [])
+    if mode == "inverse":
+        nouvel_ordre = list(reversed(ordre_t1))
+    elif mode == "meme":
+        nouvel_ordre = list(ordre_t1)
+    else:
+        nouvel_ordre = generer_ordre_aleatoire_capitaines(ordre_t1, seed=seed)
+
+    etat["ordre_t3"] = nouvel_ordre
+    etat["horodatage_tirage_t3"] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+    etat["nb_tirages_t3"] = int(etat.get("nb_tirages_t3", 0)) + 1
+    if confirmer:
+        etat["t3_ordre_confirme"] = True
+    return True, "Nouvel ordre du Dernier tiers tiré au sort avec succès."
+
+
+def appliquer_choix_repechage(etat, nom_joueur_choisi):
+    """Enregistre le choix du capitaine courant dans le tiers actif."""
+    tour = obtenir_tour_courant_repechage(etat)
+    if tour.get("etat") != "choix_en_cours":
+        return False, "Aucun choix n'est actuellement attendu."
+
+    dispos = tour.get("joueurs_disponibles") or []
+    if nom_joueur_choisi not in dispos:
+        return False, f"Le joueur '{nom_joueur_choisi}' n'est pas disponible dans le Tiers {tour['tiers']}."
+
+    t = int(tour["tiers"])
+    eq_nom = tour["equipe"]
+    cap_nom = tour["capitaine"]
+    j_info = (etat.get("joueurs_info") or {}).get(nom_joueur_choisi, {})
+
+    etat["equipes_en_cours"][eq_nom][f"tiers_{t}"] = nom_joueur_choisi
+    hist = etat.setdefault("historique_choix", [])
+    hist.append({
+        "num_choix": len(hist) + 1,
+        "tiers": t,
+        "equipe": eq_nom,
+        "capitaine": cap_nom,
+        "joueur_choisi": nom_joueur_choisi,
+        "moyenne_joueur": float(j_info.get("moyenne", 0.625)),
+        "horodatage": datetime.now().strftime("%H:%M:%S"),
+    })
+
+    tour_apres = obtenir_tour_courant_repechage(etat)
+    etat["statut"] = "termine" if tour_apres.get("etat") == "termine" else "en_cours"
+    return True, f"{cap_nom} ({eq_nom}) a sélectionné {nom_joueur_choisi} (Tiers {t})."
+
+
+def annuler_dernier_choix_repechage(etat):
+    """Annule le tout dernier choix effectué lors du repêchage."""
+    hist = etat.get("historique_choix") or []
+    if not hist:
+        return False, "Aucun choix à annuler."
+    dernier = hist.pop()
+    t = int(dernier["tiers"])
+    eq_nom = dernier["equipe"]
+    if eq_nom in (etat.get("equipes_en_cours") or {}):
+        etat["equipes_en_cours"][eq_nom][f"tiers_{t}"] = None
+    # Si on vient d'annuler le premier choix du Tiers 3, rouvrir la possibilité de re-tirer l'ordre T3
+    if t == 3 and not any(int(c.get("tiers", 0)) == 3 for c in hist):
+        etat["t3_ordre_confirme"] = False
+    etat["statut"] = "en_cours"
+    return True, f"Dernier choix annulé : {dernier['joueur_choisi']} est de nouveau disponible dans le Tiers {t}."
+
+
+def evaluer_compatibilite_choix_repechage(eq_obj, candidat_nom, joueurs_inscrits):
+    """Évalue les jours communs disponibles (Lundi..Jeudi) de l'équipe si elle choisit candidat_nom."""
+    noms_eq = [
+        eq_obj.get(k) for k in ("tiers_1", "tiers_2", "tiers_3")
+        if eq_obj.get(k)
+    ]
+    if candidat_nom and candidat_nom not in noms_eq:
+        noms_eq.append(candidat_nom)
+
+    index_j = {
+        str(j.get("nom") or j.get("joueur") or "").strip().lower(): j
+        for j in (joueurs_inscrits or []) if isinstance(j, dict)
+    }
+    jours_ok = {0, 1, 2, 3}
+    for n_j in noms_eq:
+        j_reg = index_j.get(str(n_j).strip().lower())
+        if j_reg is not None:
+            c_p = _analyser_contraintes_joueur(j_reg)
+            jours_ok -= c_p["jours_indispo"]
+
+    noms_j = ("Lun", "Mar", "Mer", "Jeu")
+    jours_tries = sorted(list(jours_ok))
+    if not jours_tries:
+        return jours_tries, False, "⚠️ 0 soir complet (conflit L-M-M-J)"
+    return jours_tries, True, f"✅ {len(jours_tries)} soir(s) : {', '.join(noms_j[d] for d in jours_tries)}"
+
+
+def construire_bilan_repechage(etat, joueurs_inscrits=None):
+    """Construit le dictionnaire final d'équipes (equipes-saphir.csv) et le bilan d'équilibre (moyennes & disponibilités)."""
+    eq_map = etat.get("equipes_en_cours") or {}
+    j_info_map = etat.get("joueurs_info") or {}
+    equipes_dict = {}
+    lignes_bilan = []
+    moyennes_eq = []
+
+    for eq_nom in sorted(eq_map.keys()):
+        obj = eq_map[eq_nom]
+        cap = obj["capitaine"]
+        t1 = obj.get("tiers_1") or ""
+        t2 = obj.get("tiers_2") or ""
+        t3 = obj.get("tiers_3") or ""
+
+        # Placer le capitaine en Joueur 1 puis ses deux coéquipiers dans l'ordre des tiers
+        autres = [j for j in (t1, t2, t3) if j and j != cap]
+        alignement = [cap] + autres
+        while len(alignement) < 3:
+            alignement.append(f"Joueur {len(alignement) + 1}")
+        equipes_dict[eq_nom] = alignement[:3]
+
+        membres_reels = [j for j in (t1, t2, t3) if j]
+        moys = [float((j_info_map.get(j) or {}).get("moyenne", 0.625)) for j in membres_reels]
+        moy_eq = round(sum(moys) / len(moys), 3) if moys else 0.0
+        if len(membres_reels) == 3:
+            moyennes_eq.append(moy_eq)
+
+        _, ok_dispo, dispo_lbl = evaluer_compatibilite_choix_repechage(obj, None, joueurs_inscrits or [])
+
+        lignes_bilan.append({
+            "Équipe": eq_nom,
+            "Capitaine": cap,
+            "Tiers 1": f"👑 {t1}" if t1 == cap else (t1 or "—"),
+            "Tiers 2": f"👑 {t2}" if t2 == cap else (t2 or "—"),
+            "Tiers 3": f"👑 {t3}" if t3 == cap else (t3 or "—"),
+            "Moyenne équipe": moy_eq,
+            "Disponibilités (Lun–Jeu)": dispo_lbl,
+            "_ok_dispo": ok_dispo,
+        })
+
+    ecart_moy = round(max(moyennes_eq) - min(moyennes_eq), 3) if len(moyennes_eq) >= 2 else 0.0
+    return {
+        "equipes_dict": equipes_dict,
+        "lignes_bilan": lignes_bilan,
+        "ecart_moyennes": ecart_moy,
+        "moyenne_min": min(moyennes_eq) if moyennes_eq else 0.0,
+        "moyenne_max": max(moyennes_eq) if moyennes_eq else 0.0,
+    }
+
+
+def generer_html_proces_verbal_repechage(etat, bilan):
+    """Génère un procès-verbal HTML imprimable du repêchage officiel des équipes."""
+    import html as _html
+    eq_map = etat.get("equipes_en_cours") or {}
+    ordre_t1_txt = " → ".join(f"{e} ({eq_map[e]['capitaine']})" for e in (etat.get("ordre_t1") or []) if e in eq_map)
+    ordre_t2_txt = " → ".join(f"{e} ({eq_map[e]['capitaine']})" for e in (etat.get("ordre_t2") or []) if e in eq_map)
+    ordre_t3_txt = " → ".join(f"{e} ({eq_map[e]['capitaine']})" for e in (etat.get("ordre_t3") or []) if e in eq_map)
+
+    rows_eq = "".join(
+        f"<tr><td><strong>{_html.escape(str(r['Équipe']))}</strong></td>"
+        f"<td>{_html.escape(str(r['Tiers 1']))}</td>"
+        f"<td>{_html.escape(str(r['Tiers 2']))}</td>"
+        f"<td>{_html.escape(str(r['Tiers 3']))}</td>"
+        f"<td style='text-align:center;'><strong>{r['Moyenne équipe']:.3f}</strong></td>"
+        f"<td>{_html.escape(str(r['Disponibilités (Lun–Jeu)']))}</td></tr>"
+        for r in (bilan.get("lignes_bilan") or [])
+    )
+    rows_hist = "".join(
+        f"<tr><td style='text-align:center;'>#{c['num_choix']}</td>"
+        f"<td style='text-align:center;'>Tiers {c['tiers']}</td>"
+        f"<td><strong>{_html.escape(str(c['equipe']))}</strong> ({_html.escape(str(c['capitaine']))})</td>"
+        f"<td>{_html.escape(str(c['joueur_choisi']))}</td>"
+        f"<td style='text-align:center;'>{float(c.get('moyenne_joueur', 0)):.3f}</td></tr>"
+        for c in (etat.get("historique_choix") or [])
+    )
+
+    return (
+        "<!DOCTYPE html><html lang='fr'><head><meta charset='utf-8'>"
+        "<title>Procès-verbal de sélection des équipes — Ligue Billard Saphir</title>"
+        "<style>body{font-family:Arial,sans-serif;color:#0f172a;margin:24px;}"
+        "h1{color:#006064;border-bottom:3px solid #0097A7;padding-bottom:6px;}"
+        "h2{color:#006064;margin-top:22px;}"
+        "table{width:100%;border-collapse:collapse;margin-top:8px;font-size:13px;}"
+        "th{background:#0097A7;color:#fff;padding:8px;text-align:left;}"
+        "td{border:1px solid #cbd5e1;padding:7px;}tr:nth-child(even){background:#f8fafc;}"
+        ".meta{background:#e0f7fa;border-left:4px solid #0097A7;padding:10px 14px;border-radius:6px;font-size:13px;}"
+        "</style></head><body>"
+        "<h1>🎱 Procès-verbal — Sélection officielle des équipes (Repêchage en 3 tiers)</h1>"
+        f"<div class='meta'><strong>Date :</strong> {_html.escape(str(etat.get('cree_le', '')))} • "
+        f"<strong>Écart de moyennes entre équipes :</strong> {bilan.get('ecart_moyennes', 0):.3f}<br>"
+        f"<strong>Ordre tiré au sort (Tiers 1) :</strong> {_html.escape(ordre_t1_txt)}<br>"
+        f"<strong>Ordre (Tiers 2) :</strong> {_html.escape(ordre_t2_txt)}<br>"
+        f"<strong>Ordre tiré au sort (Dernier tiers — tirage #{etat.get('nb_tirages_t3', 1)}) :</strong> {_html.escape(ordre_t3_txt)}</div>"
+        "<h2>🛡️ Composition finale des équipes</h2>"
+        f"<table><thead><tr><th>Équipe</th><th>Premier tiers</th><th>Second tiers</th><th>Dernier tiers</th><th>Moyenne</th><th>Disponibilités</th></tr></thead><tbody>{rows_eq}</tbody></table>"
+        "<h2>📜 Historique complet des choix (tour par tour)</h2>"
+        f"<table><thead><tr><th>#</th><th>Tiers</th><th>Capitaine / Équipe</th><th>Joueur sélectionné</th><th>Moyenne</th></tr></thead><tbody>{rows_hist}</tbody></table>"
+        "</body></html>"
+    )
 
 
 
@@ -37863,6 +38510,531 @@ def _synchroniser_equipes_vers_registre(nouv_eq_dict, cfg_s=None, registre_actue
     sauvegarder_registre_joueurs(registre_actuel)
 
 
+def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
+    """Onglet dédié à la sélection / repêchage automatisé des équipes en début de saison (3 tiers + capitaines)."""
+    import html as _html
+
+    st.markdown("#### 🎲 Sélection automatisée des équipes en début de saison (Repêchage en 3 tiers)")
+    st.caption(
+        "Procédure guidée par les statistiques connues des joueurs inscrits : répartition en **Premier tiers**, **Second tiers** "
+        "et **Dernier tiers**, sélection tour par tour par les capitaines selon un **ordre aléatoire**, avec possibilité de "
+        "**tirer à nouveau au sort l'ordre du Dernier tiers**, puis enregistrement officiel des équipes."
+    )
+
+    registre_actuel = charger_registre_joueurs()
+    stats_csv = charger_joueurs_stats_csv()
+    hist_matchs = charger_historique_matchs()
+
+    state_key = f"{key_prefix}_etat_courant"
+    if state_key not in st.session_state:
+        st.session_state[state_key] = charger_etat_repechage()
+    etat_draft = st.session_state.get(state_key)
+
+    def _sauver_et_recharger(nouv_etat):
+        st.session_state[state_key] = nouv_etat
+        sauvegarder_etat_repechage(nouv_etat)
+        st.rerun()
+
+    # =========================================================================
+    # PHASE A : PRÉPARATION, VÉRIFICATION DES PARTICIPANTS CONNUS & 3 TIERS
+    # =========================================================================
+    if not isinstance(etat_draft, dict) or not etat_draft.get("equipes_en_cours"):
+        st.info(
+            "📋 **Règle d'équilibre des 3 tiers :** Tous les joueurs participants connus sont classés en 3 tiers égaux selon "
+            "leurs statistiques. Chaque capitaine occupe la place de **son propre tiers** et choisit à tour de rôle un joueur "
+            "disponible dans chacun des **2 autres tiers**, garantissant ainsi **1 joueur de chaque tiers par équipe**."
+        )
+
+        # Pré-vérification sur tous les joueurs actifs connus du registre
+        verif_init = verifier_prerequis_repechage(registre_actuel, stats_joueurs=stats_csv, historique_matchs=hist_matchs)
+        actifs_noms = [str(j.get("nom") or "").strip() for j in verif_init["actifs_tous"]]
+        caps_actifs_noms = [str(j.get("nom") or "").strip() for j in verif_init["actifs_tous"] if bool(j.get("capitaine", False))]
+
+        if not actifs_noms:
+            st.error("❌ Aucun joueur actif n'est inscrit dans `👥 Joueurs & Contraintes`.")
+            return
+
+        # Permettre de sélectionner exactement les participants si le registre contient des remplaçants en surplus
+        participants_choisis = list(actifs_noms)
+        nb_cap_init = len(caps_actifs_noms)
+        if nb_cap_init >= 2 and len(actifs_noms) != nb_cap_init * 3:
+            st.markdown("##### 1️⃣ Confirmer la liste exacte des joueurs participants connus")
+            if len(actifs_noms) > nb_cap_init * 3:
+                st.caption(
+                    f"Il y a **{len(actifs_noms)} joueurs actifs** pour **{nb_cap_init} capitaines** "
+                    f"({nb_cap_init * 3} places titulaires). Sélectionnez exactement les **{nb_cap_init * 3} participants** "
+                    "(les joueurs non sélectionnés resteront actifs comme remplaçants)."
+                )
+            participants_choisis = st.multiselect(
+                f"Joueurs participants au repêchage ({nb_cap_init * 3} requis pour {nb_cap_init} équipes) :",
+                options=actifs_noms,
+                default=actifs_noms,
+                key=f"{key_prefix}_multiselect_participants",
+            )
+
+        # Vérification des joueurs sans statistiques connues -> saisie/confirmation obligatoire avant démarrage
+        verif_sans_man = verifier_prerequis_repechage(
+            registre_actuel,
+            stats_joueurs=stats_csv,
+            historique_matchs=hist_matchs,
+            participants_noms=participants_choisis,
+        )
+        moyennes_manuelles = {}
+        if verif_sans_man["joueurs_sans_stats"]:
+            with st.container(border=True):
+                st.warning(
+                    f"⚠️ **{len(verif_sans_man['joueurs_sans_stats'])} joueur(s) participant(s) sans statistiques connues** "
+                    "(absents de `joueurs_stats.csv` et de l'historique). Pour garantir que tous les participants sont connus et "
+                    "correctement classés dans les 3 tiers, saisissez leur moyenne estimée puis cochez la confirmation :"
+                )
+                cols_m = st.columns(min(3, len(verif_sans_man["joueurs_sans_stats"])))
+                valeurs_saisies_man = {}
+                for i_ns, nom_ns in enumerate(verif_sans_man["joueurs_sans_stats"]):
+                    with cols_m[i_ns % len(cols_m)]:
+                        valeurs_saisies_man[nom_ns] = st.number_input(
+                            f"Moyenne estimée — {nom_ns} :",
+                            min_value=0.000,
+                            max_value=1.000,
+                            value=0.625,
+                            step=0.005,
+                            format="%.3f",
+                            key=f"{key_prefix}_moy_man_{nom_ns}",
+                        )
+                confirmer_man = st.checkbox(
+                    "✅ Je confirme que ces joueurs sont connus et que leurs moyennes estimées sont validées pour le classement en 3 tiers",
+                    value=False,
+                    key=f"{key_prefix}_confirm_moy_man",
+                )
+                if confirmer_man:
+                    moyennes_manuelles = valeurs_saisies_man
+
+        # Noms d'équipes personnalisables dans les options avancées
+        noms_eq_surch = st.session_state.get(f"{key_prefix}_noms_eq_surch", {})
+        verif = verifier_prerequis_repechage(
+            registre_actuel,
+            stats_joueurs=stats_csv,
+            historique_matchs=hist_matchs,
+            participants_noms=participants_choisis,
+            moyennes_manuelles=moyennes_manuelles,
+            noms_equipes_capitaines=noms_eq_surch,
+        )
+
+        # Indicateurs de prérequis
+        c_m1, c_m2, c_m3, c_m4 = st.columns(4)
+        c_m1.metric("👑 Capitaines", f"{verif['nb_capitaines']}", "✅ Prêt" if verif["nb_capitaines"] >= 2 else "⚠️ Min. 2")
+        c_m2.metric(
+            "👥 Participants connus",
+            f"{len(verif['participants'])} / {verif['nb_requis']}",
+            "✅ Complet" if verif["nb_requis"] > 0 and len(verif["participants"]) == verif["nb_requis"] else "⚠️ À ajuster",
+        )
+        c_m3.metric(
+            "📊 Statistiques connues",
+            f"{len(verif['participants']) - len(verif['joueurs_sans_stats'])} / {len(verif['participants'])}",
+            "✅ Tous connus" if not verif["joueurs_sans_stats"] else f"⚠️ {len(verif['joueurs_sans_stats'])} à confirmer",
+        )
+        c_m4.metric("🎯 Format", f"{verif['nb_capitaines']} équipes × 3", "1 joueur / tiers")
+
+        if verif["erreurs"]:
+            for err_v in verif["erreurs"]:
+                st.error(f"❌ {err_v}")
+            return
+
+        # Options avancées avant lancement (ordre du 2e tiers, noms d'équipes, ajustement manuel d'un tiers)
+        surcharges_tiers = {}
+        with st.expander("⚙️ Options avant le tirage au sort (ordre du 2ᵉ tiers, noms d'équipes, ajustement des tiers)", expanded=False):
+            mode_t2_lbl = st.radio(
+                "Ordre de sélection pour le **Second tiers** (le Dernier tiers pourra toujours être re-tiré au sort séparément) :",
+                options=[
+                    "Même ordre aléatoire que le 1ᵉʳ tiers",
+                    "Ordre inversé du 1ᵉʳ tiers (serpentin)",
+                    "Tirage aléatoire distinct pour le 2ᵉ tiers",
+                ],
+                index=0,
+                horizontal=True,
+                key=f"{key_prefix}_mode_t2_radio",
+            )
+            st.markdown("###### 🛡️ Noms d'équipes associés aux capitaines")
+            noms_eq_edit = {}
+            cols_eq_n = st.columns(min(4, len(verif["capitaines"])))
+            for idx_c, cap_obj in enumerate(verif["capitaines"]):
+                with cols_eq_n[idx_c % len(cols_eq_n)]:
+                    noms_eq_edit[cap_obj["capitaine"]] = st.text_input(
+                        f"👑 {cap_obj['capitaine']}",
+                        value=cap_obj["equipe"],
+                        key=f"{key_prefix}_eq_name_{cap_obj['capitaine']}",
+                    ).strip() or cap_obj["equipe"]
+            st.session_state[f"{key_prefix}_noms_eq_surch"] = noms_eq_edit
+
+            st.markdown("###### 🔧 Ajustement manuel optionnel des tiers")
+            st.caption(f"Chaque tiers doit conserver exactement **{verif['nb_capitaines']} joueurs**.")
+            tiers_auto_preview, _ = preparer_tiers_repechage(verif["participants"], verif["nb_capitaines"])
+            lignes_adj = []
+            for t_i in (1, 2, 3):
+                for p_t in (tiers_auto_preview or {}).get(t_i, []):
+                    lignes_adj.append({
+                        "Joueur": p_t["nom"],
+                        "Capitaine": "👑 Oui" if p_t["capitaine"] else "",
+                        "Moyenne": p_t["moyenne"],
+                        "Tiers (1, 2 ou 3)": t_i,
+                    })
+            df_adj = st.data_editor(
+                pd.DataFrame(lignes_adj),
+                hide_index=True,
+                use_container_width=True,
+                disabled=["Joueur", "Capitaine", "Moyenne"],
+                column_config={
+                    "Tiers (1, 2 ou 3)": st.column_config.SelectboxColumn("Tiers", options=[1, 2, 3], required=True),
+                },
+                key=f"{key_prefix}_editor_adj_tiers",
+            )
+            for _, r_adj in df_adj.iterrows():
+                surcharges_tiers[str(r_adj["Joueur"])] = int(r_adj["Tiers (1, 2 ou 3)"])
+
+        # Re-valider avec les éventuels noms d'équipes modifiés
+        verif_fin = verifier_prerequis_repechage(
+            registre_actuel,
+            stats_joueurs=stats_csv,
+            historique_matchs=hist_matchs,
+            participants_noms=participants_choisis,
+            moyennes_manuelles=moyennes_manuelles,
+            noms_equipes_capitaines=st.session_state.get(f"{key_prefix}_noms_eq_surch", {}),
+        )
+        tiers_dict, err_tiers = preparer_tiers_repechage(
+            verif_fin["participants"],
+            verif_fin["nb_capitaines"],
+            surcharges_tiers=surcharges_tiers if surcharges_tiers else None,
+        )
+
+        if err_tiers:
+            st.error(f"❌ {err_tiers}")
+        elif verif_fin["erreurs"]:
+            for e_f in verif_fin["erreurs"]:
+                st.error(f"❌ {e_f}")
+        else:
+            # Aperçu visuel des 3 tiers côte à côte
+            st.markdown("##### 📊 Répartition automatique des joueurs connus dans les 3 tiers")
+            titres_tiers = {
+                1: "🥇 Premier tiers (Tiers 1)",
+                2: "🥈 Second tiers (Tiers 2)",
+                3: "🥉 Dernier tiers (Tiers 3)",
+            }
+            cols_t = st.columns(3)
+            for idx_t, t_num in enumerate((1, 2, 3)):
+                with cols_t[idx_t]:
+                    liste_t = tiers_dict[t_num]
+                    nb_caps_t = sum(1 for p in liste_t if p["capitaine"])
+                    nb_libres_t = len(liste_t) - nb_caps_t
+                    with st.container(border=True):
+                        st.markdown(f"**{titres_tiers[t_num]}**")
+                        st.caption(f"{nb_caps_t} capitaine(s) déjà placé(s) • **{nb_libres_t} joueur(s) à repêcher**")
+                        df_t = pd.DataFrame([
+                            {
+                                "Joueur": f"👑 {p['nom']}" if p["capitaine"] else p["nom"],
+                                "Moy.": f"{p['moyenne']:.3f}",
+                                "Dispo": p["dispo_txt"],
+                            }
+                            for p in liste_t
+                        ])
+                        st.dataframe(df_t, hide_index=True, use_container_width=True)
+
+            mode_t2_code = "meme"
+            lbl_t2_sel = st.session_state.get(f"{key_prefix}_mode_t2_radio", "")
+            if "invers" in lbl_t2_sel.lower():
+                mode_t2_code = "inverse"
+            elif "distinct" in lbl_t2_sel.lower():
+                mode_t2_code = "aleatoire"
+
+            st.write("")
+            if st.button(
+                "🎲 Tirer l'ordre aléatoire des capitaines et démarrer la sélection",
+                type="primary",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_demarrer_draft",
+            ):
+                nouvel_etat = creer_etat_repechage(
+                    verif_fin["participants"],
+                    verif_fin["capitaines"],
+                    tiers_dict,
+                    mode_ordre_t2=mode_t2_code,
+                )
+                _sauver_et_recharger(nouvel_etat)
+        return
+
+    # =========================================================================
+    # PHASE B & C : SÉLECTION EN COURS / RE-TIRAGE TIERS 3 / BILAN FINAL
+    # =========================================================================
+    tour = obtenir_tour_courant_repechage(etat_draft)
+    eq_map = etat_draft.get("equipes_en_cours") or {}
+    j_info_map = etat_draft.get("joueurs_info") or {}
+    bilan_cur = construire_bilan_repechage(etat_draft, joueurs_inscrits=registre_actuel)
+
+    nb_faits = int(tour.get("nb_faits", 0))
+    total_ch = max(1, int(tour.get("total_choix", 1)))
+    st.progress(min(1.0, nb_faits / total_ch), text=f"Progression du repêchage : {nb_faits} / {total_ch} choix effectués")
+
+    titres_tiers_map = {1: "🥇 Premier tiers", 2: "🥈 Second tiers", 3: "🥉 Dernier tiers"}
+
+    # --- SOUS-ÉTAPE : TRANSITION & RE-TIRAGE AU SORT DU DERNIER TIERS ---
+    if tour.get("etat") == "attente_tirage_t3":
+        with st.container(border=True):
+            st.markdown("#### 🎲 Tirage au sort du Dernier tiers (Tiers 3)")
+            st.success("✅ Les sélections du **Premier tiers** et du **Second tiers** sont terminées !")
+            st.write(
+                "Avant de débuter le **Dernier tiers**, vous pouvez **tirer à nouveau au sort l'ordre de sélection des capitaines** "
+                "autant de fois que souhaité (ou inverser/conserver l'ordre initial), puis confirmer pour lancer le dernier tour."
+            )
+
+            file_t3 = tour.get("file_tiers") or []
+            chips_t3 = " → ".join(
+                f"**{i+1}. {eq_n}** ({eq_map[eq_n]['capitaine']})"
+                for i, eq_n in enumerate(file_t3) if eq_n in eq_map
+            )
+            st.info(
+                f"🎲 **Ordre tiré au sort pour le Dernier tiers** *(tirage #{etat_draft.get('nb_tirages_t3', 1)} • "
+                f"{etat_draft.get('horodatage_tirage_t3', '')})* :\n\n{chips_t3}"
+            )
+
+            c_rt1, c_rt2, c_rt3 = st.columns([1.4, 1.1, 1.5])
+            with c_rt1:
+                if st.button("🎲 Tirer à nouveau au sort (Hasard)", use_container_width=True, key=f"{key_prefix}_btn_redraw_t3"):
+                    retirer_ordre_dernier_tiers(etat_draft, mode="aleatoire", confirmer=False)
+                    _sauver_et_recharger(etat_draft)
+            with c_rt2:
+                if st.button("🔁 Ordre inversé du 1ᵉʳ tiers", use_container_width=True, key=f"{key_prefix}_btn_inv_t3"):
+                    retirer_ordre_dernier_tiers(etat_draft, mode="inverse", confirmer=False)
+                    _sauver_et_recharger(etat_draft)
+            with c_rt3:
+                if st.button("▶️ Confirmer cet ordre et lancer le Dernier tiers", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_t3"):
+                    etat_draft["t3_ordre_confirme"] = True
+                    _sauver_et_recharger(etat_draft)
+
+    # --- SOUS-ÉTAPE : CHOIX EN COURS (TOUR PAR TOUR) ---
+    elif tour.get("etat") == "choix_en_cours":
+        t_actif = int(tour["tiers"])
+        eq_active = tour["equipe"]
+        cap_actif = tour["capitaine"]
+        file_t = tour.get("file_tiers") or []
+        dispos_t = tour.get("joueurs_disponibles") or []
+
+        # Bandeau de l'ordre aléatoire du tiers en cours
+        badges_ordre = []
+        for idx_o, eq_o in enumerate(file_t):
+            cap_o = eq_map[eq_o]["capitaine"]
+            if eq_o == eq_active:
+                badges_ordre.append(f"👉 **{idx_o+1}. {eq_o} ({cap_o})**")
+            elif eq_map[eq_o].get(f"tiers_{t_actif}"):
+                badges_ordre.append(f"✅ ~~{idx_o+1}. {eq_o}~~")
+            else:
+                badges_ordre.append(f"⏳ {idx_o+1}. {eq_o}")
+
+        extra_tirage = ""
+        if t_actif == 3:
+            extra_tirage = f" *(tirage #{etat_draft.get('nb_tirages_t3', 1)} • {etat_draft.get('horodatage_tirage_t3', '')})*"
+        elif t_actif == 1:
+            extra_tirage = f" *(tirage initial • {etat_draft.get('horodatage_tirage_t1', '')})*"
+        st.caption(f"**Ordre aléatoire — {titres_tiers_map[t_actif]}{extra_tirage} :** " + "  →  ".join(badges_ordre))
+
+        # Si aucun choix n'a encore été fait dans le Tiers 1, permettre un nouveau tirage initial
+        if nb_faits == 0 and t_actif == 1:
+            if st.button("🎲 Tirer à nouveau l'ordre aléatoire initial", key=f"{key_prefix}_btn_redraw_t1"):
+                nouv_ord1 = generer_ordre_aleatoire_capitaines(list(etat_draft["ordre_t1"]))
+                etat_draft["ordre_t1"] = nouv_ord1
+                m_t2 = etat_draft.get("mode_ordre_t2", "meme")
+                etat_draft["ordre_t2"] = list(reversed(nouv_ord1)) if m_t2 == "inverse" else (
+                    generer_ordre_aleatoire_capitaines(nouv_ord1) if m_t2 == "aleatoire" else list(nouv_ord1)
+                )
+                etat_draft["horodatage_tirage_t1"] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+                _sauver_et_recharger(etat_draft)
+
+        # Carte « Au tour de… »
+        logo_eq_act = html_ecusson_equipe(eq_active, taille=42)
+        st.markdown(
+            f"<div class='saphir-light-card' style='background:linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%); "
+            f"border:2px solid #0097A7; border-left:6px solid #0097A7; border-radius:12px; padding:14px 18px; margin:8px 0 14px 0; color-scheme:light;'>"
+            f"<div style='font-size:12px; font-weight:800; color:#006064; text-transform:uppercase; letter-spacing:0.4px;'>"
+            f"{_html.escape(titres_tiers_map[t_actif])} • Tour {tour['position_tiers']} sur {tour['total_tiers']}</div>"
+            f"<div style='display:flex; align-items:center; gap:10px; margin-top:6px; flex-wrap:wrap;'>"
+            f"{logo_eq_act}"
+            f"<span style='font-size:19px; font-weight:800; color:#006064;'>Au tour de 👑 {_html.escape(cap_actif)}</span>"
+            f"<span style='background:#0097A7; color:#ffffff; padding:3px 10px; border-radius:999px; font-size:12.5px; font-weight:800;'>Équipe {_html.escape(eq_active)}</span>"
+            f"</div></div>",
+            unsafe_allow_html=True,
+        )
+
+        # Grille des joueurs disponibles dans ce tiers avec stats & compatibilité contraintes L-M-M-J
+        st.markdown(f"##### Joueurs disponibles dans le {titres_tiers_map[t_actif]} ({len(dispos_t)} restant(s))")
+        cols_disp = st.columns(2)
+        eq_obj_actif = eq_map[eq_active]
+        for idx_d, nom_cand in enumerate(dispos_t):
+            info_c = j_info_map.get(nom_cand) or {}
+            moy_c = float(info_c.get("moyenne", 0.625))
+            dispo_c = str(info_c.get("dispo_txt", "Lun, Mar, Mer, Jeu"))
+            contr_c = str(info_c.get("contraintes", "") or "").strip()
+            _, ok_compat, compat_lbl = evaluer_compatibilite_choix_repechage(eq_obj_actif, nom_cand, registre_actuel)
+
+            with cols_disp[idx_d % 2]:
+                with st.container(border=True):
+                    c_info_p, c_btn_p = st.columns([2.2, 1.1])
+                    with c_info_p:
+                        st.markdown(f"**{nom_cand}** — Moy. `{moy_c:.3f}`")
+                        txt_sub = f"Dispo : `{dispo_c}` • Avec **{eq_active}** : {compat_lbl}"
+                        if contr_c:
+                            txt_sub += f"\nNote : *{contr_c}*"
+                        st.caption(txt_sub)
+                    with c_btn_p:
+                        st.write("")
+                        if st.button(
+                            "✅ Choisir",
+                            type="primary" if ok_compat else "secondary",
+                            use_container_width=True,
+                            key=f"{key_prefix}_pick_{t_actif}_{eq_active}_{nom_cand}",
+                        ):
+                            ok_ch, msg_ch = appliquer_choix_repechage(etat_draft, nom_cand)
+                            if ok_ch:
+                                _sauver_et_recharger(etat_draft)
+                            else:
+                                st.error(f"❌ {msg_ch}")
+
+    # --- SOUS-ÉTAPE : REPÊCHAGE TERMINÉ ---
+    else:
+        st.success("🎉 **Sélection des équipes terminée !** Chaque équipe dispose désormais d'exactement 1 joueur de chaque tiers.")
+        c_b1, c_b2, c_b3 = st.columns(3)
+        c_b1.metric("🛡️ Équipes complètes", f"{len(bilan_cur['equipes_dict'])}")
+        c_b2.metric("⚖️ Écart de moyennes", f"{bilan_cur['ecart_moyennes']:.3f}", f"Min {bilan_cur['moyenne_min']:.3f} • Max {bilan_cur['moyenne_max']:.3f}")
+        nb_eq_conflit = sum(1 for r in bilan_cur["lignes_bilan"] if not r["_ok_dispo"])
+        c_b3.metric("📅 Compatibilité L-M-M-J", "✅ Toutes OK" if nb_eq_conflit == 0 else f"⚠️ {nb_eq_conflit} équipe(s)", "Contraintes joueurs croisées")
+
+        if nb_eq_conflit > 0:
+            eq_conf_noms = [r["Équipe"] for r in bilan_cur["lignes_bilan"] if not r["_ok_dispo"]]
+            st.warning(
+                f"⚠️ **Attention contraintes L-M-M-J :** {', '.join(eq_conf_noms)} n'ont aucun soir complet sans absence. "
+                "Lors de la génération de l'horaire, des accommodements entre capitaines seront automatiquement suggérés."
+            )
+
+        col_val1, col_val2, col_val3 = st.columns([1.8, 1.3, 1.0])
+        with col_val1:
+            if st.button(
+                "💾 Enregistrer officiellement ces équipes pour la saison",
+                type="primary",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_valider_equipes_officielles",
+            ):
+                eq_finales = bilan_cur["equipes_dict"]
+                ok_sv, msg_sv = sauvegarder_equipes_csv(eq_finales)
+                if ok_sv:
+                    _synchroniser_equipes_vers_registre(eq_finales, cfg_s=charger_config_saison(), registre_actuel=registre_actuel)
+                    _bump_editeur_joueurs("adm_equipes", "editor_equipes_saison", "editor_joueurs_registre")
+                    st.success(
+                        f"✅ {len(eq_finales)} équipes enregistrées officiellement dans `equipes-saphir.csv`, `joueurs.json` et `config_saison.json` ! "
+                        "Vous pouvez maintenant générer l'horaire dans **⚙️ Administration → 🔧 Avancé → 🗓️ Saison**."
+                    )
+                    time.sleep(1.0)
+                    st.rerun()
+                else:
+                    st.error(f"❌ {msg_sv}")
+        with col_val2:
+            html_pv = generer_html_proces_verbal_repechage(etat_draft, bilan_cur)
+            st.download_button(
+                label="📄 Procès-verbal (HTML)",
+                data=html_pv.encode("utf-8"),
+                file_name="proces_verbal_selection_equipes.html",
+                mime="text/html",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_dl_pv_html",
+            )
+        with col_val3:
+            if st.button("🔄 Nouvelle sélection", use_container_width=True, key=f"{key_prefix}_btn_new_draft_done"):
+                reinitialiser_etat_repechage()
+                st.session_state[state_key] = None
+                st.rerun()
+
+    # --- TABLEAU EN DIRECT DES ÉQUIPES & COMMANDES UTILITAIRES ---
+    st.divider()
+    st.markdown("##### 🛡️ Équipes en cours de constitution (par tiers)")
+    df_bilan = pd.DataFrame([
+        {k: v for k, v in r.items() if not str(k).startswith("_")}
+        for r in bilan_cur["lignes_bilan"]
+    ])
+    st.dataframe(df_bilan, hide_index=True, use_container_width=True)
+
+    if tour.get("etat") == "termine" and bilan_cur["equipes_dict"]:
+        rendre_bandeau_equipes_saphir(bilan_cur["equipes_dict"], titre="🛡️ Aperçu visuel des nouvelles équipes")
+
+    # Historique des choix
+    hist_c = etat_draft.get("historique_choix") or []
+    if hist_c:
+        with st.expander(f"📜 Historique des choix ({len(hist_c)} choix enregistrés)", expanded=False):
+            st.dataframe(
+                pd.DataFrame([
+                    {
+                        "#": c["num_choix"],
+                        "Tiers": f"Tiers {c['tiers']}",
+                        "Équipe": c["equipe"],
+                        "Capitaine": c["capitaine"],
+                        "Joueur sélectionné": c["joueur_choisi"],
+                        "Moyenne": f"{float(c.get('moyenne_joueur', 0)):.3f}",
+                        "Heure": c.get("horodatage", ""),
+                    }
+                    for c in hist_c
+                ]),
+                hide_index=True,
+                use_container_width=True,
+            )
+
+    # Barre de contrôle (Annuler dernier choix / Simulation rapide / Réinitialiser)
+    c_u1, c_u2, c_u3 = st.columns([1.2, 1.4, 1.2])
+    with c_u1:
+        if st.button(
+            "↩️ Annuler le dernier choix",
+            disabled=len(hist_c) == 0,
+            use_container_width=True,
+            key=f"{key_prefix}_btn_undo_pick",
+        ):
+            annuler_dernier_choix_repechage(etat_draft)
+            _sauver_et_recharger(etat_draft)
+    with c_u2:
+        if tour.get("etat") != "termine":
+            if st.button(
+                "🤖 Compléter la suite automatiquement",
+                use_container_width=True,
+                key=f"{key_prefix}_btn_auto_complete_draft",
+                help="Simule les choix restants en choisissant la meilleure moyenne compatible pour chaque capitaine.",
+            ):
+                if not etat_draft.get("t3_ordre_confirme", False) and obtenir_tour_courant_repechage(etat_draft).get("etat") == "attente_tirage_t3":
+                    etat_draft["t3_ordre_confirme"] = True
+                for _step in range(100):
+                    t_step = obtenir_tour_courant_repechage(etat_draft)
+                    if t_step.get("etat") == "attente_tirage_t3":
+                        etat_draft["t3_ordre_confirme"] = True
+                        continue
+                    if t_step.get("etat") != "choix_en_cours":
+                        break
+                    dispos_s = t_step.get("joueurs_disponibles") or []
+                    if not dispos_s:
+                        break
+                    eq_s = eq_map[t_step["equipe"]]
+                    # Préférer un joueur compatible L-M-M-J avec la meilleure moyenne
+                    meilleur_cand = max(
+                        dispos_s,
+                        key=lambda n: (
+                            1 if evaluer_compatibilite_choix_repechage(eq_s, n, registre_actuel)[1] else 0,
+                            len(evaluer_compatibilite_choix_repechage(eq_s, n, registre_actuel)[0]),
+                            float((j_info_map.get(n) or {}).get("moyenne", 0.625)),
+                        ),
+                    )
+                    appliquer_choix_repechage(etat_draft, meilleur_cand)
+                _sauver_et_recharger(etat_draft)
+    with c_u3:
+        if st.button(
+            "🗑️ Annuler / Recommencer",
+            use_container_width=True,
+            key=f"{key_prefix}_btn_reset_draft_any",
+        ):
+            reinitialiser_etat_repechage()
+            st.session_state[state_key] = None
+            st.rerun()
+
+
 def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
     """Onglet dédié à la composition officielle des équipes de la saison (`equipes-saphir.csv`)."""
     ver_key = f"{key_prefix}_joueurs_editor_ver"
@@ -44826,12 +45998,13 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
         if True:
 
-            st.info("📌 **Sections d'administration :** 👥 Joueurs & Contraintes | 🛡️ Équipes de la saison | 📝 Match passé | ✏️ Rectifications | 🔧 Avancé *(🗓️ Saison, 💾 Sauvegardes, 🌐 Test POST Saphir, 📧 SMTP, 🔑 Sécurité)*")
+            st.info("📌 **Sections d'administration :** 👥 Joueurs & Contraintes | 🎲 Sélection des équipes | 🛡️ Équipes de la saison | 📝 Match passé | ✏️ Rectifications | 🔧 Avancé *(🗓️ Saison, 💾 Sauvegardes, 🌐 Test POST Saphir, 📧 SMTP, 🔑 Sécurité)*")
 
             afficher_etat_secrets_admin()
 
-            tab_joueurs_adm, tab_equipes_adm, tab_saisie_ant, tab_rectif, tab_avance = st.tabs([
+            tab_joueurs_adm, tab_draft_adm, tab_equipes_adm, tab_saisie_ant, tab_rectif, tab_avance = st.tabs([
                 "👥 Joueurs & Contraintes",
+                "🎲 Sélection des équipes",
                 "🛡️ Équipes de la saison",
                 "📝 Match passé",
                 "✏️ Rectifications",
@@ -44841,6 +46014,12 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
             with tab_joueurs_adm:
 
                 afficher_gestion_joueurs_et_contraintes(key_prefix="adm_joueurs")
+
+
+
+            with tab_draft_adm:
+
+                afficher_assistant_selection_equipes(key_prefix="adm_draft")
 
 
 
