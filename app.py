@@ -8752,7 +8752,7 @@ def charger_etat_repechage():
     try:
         with open(REPECHAGE_SAISON_FILE, "r", encoding="utf-8") as f:
             data = json.load(f)
-            if isinstance(data, dict) and data.get("equipes_en_cours"):
+            if isinstance(data, dict) and data.get("version") == 2 and data.get("equipes_en_cours"):
                 return data
     except Exception:
         pass
@@ -9001,36 +9001,53 @@ def verifier_prerequis_repechage(
 
 
 def preparer_tiers_repechage(participants, nb_equipes, surcharges_tiers=None):
-    """Classe les 3*N participants connus en 3 tiers équilibrés (Tiers 1, Tiers 2, Tiers 3) de exactement N joueurs chacun.
-    Retourne (tiers_dict, erreur_str_ou_None).
+    """Sépare les N capitaines (placés d'office, hors choix) et classe les 2*N autres joueurs connus
+    en 2 tours de sélection équilibrés de exactement N joueurs chacun :
+      - Tour 1 (1er tour) : les N meilleurs joueurs non-capitaines
+      - Tour 2 (Dernier tour) : les N derniers joueurs non-capitaines
+    Retourne (groupes_dict, erreur_str_ou_None).
     """
     n_eq = int(nb_equipes or 0)
     if n_eq < 2 or len(participants or []) != 3 * n_eq:
         return None, f"Exactement {3 * n_eq} joueurs participants connus sont requis pour {n_eq} équipes."
 
-    tries = sorted(
-        [dict(p) for p in participants],
+    capitaines = [dict(p) for p in participants if bool(p.get("capitaine", False))]
+    non_capitaines = [dict(p) for p in participants if not bool(p.get("capitaine", False))]
+
+    if len(capitaines) != n_eq or len(non_capitaines) != 2 * n_eq:
+        return None, (
+            f"Répartition invalide : {len(capitaines)} capitaine(s) et {len(non_capitaines)} joueur(s) non-capitaine(s) "
+            f"(requis : {n_eq} capitaines et {2 * n_eq} autres joueurs)."
+        )
+
+    capitaines_tries = sorted(
+        capitaines,
+        key=lambda p: (-float(p.get("moyenne", 0.0)), -int(p.get("points", 0)), str(p.get("nom", "")).lower()),
+    )
+    non_caps_tries = sorted(
+        non_capitaines,
         key=lambda p: (-float(p.get("moyenne", 0.0)), -int(p.get("points", 0)), str(p.get("nom", "")).lower()),
     )
 
-    surch = {str(k).strip().lower(): int(v) for k, v in (surcharges_tiers or {}).items() if int(v) in (1, 2, 3)}
-    tiers_dict = {1: [], 2: [], 3: []}
+    surch = {str(k).strip().lower(): int(v) for k, v in (surcharges_tiers or {}).items() if int(v) in (1, 2)}
+    groupes = {"capitaines": capitaines_tries, 1: [], 2: []}
 
-    for idx, p in enumerate(tries):
-        tiers_auto = 1 if idx < n_eq else (2 if idx < 2 * n_eq else 3)
-        tiers_fin = surch.get(p["nom"].lower(), tiers_auto)
+    for idx, p in enumerate(non_caps_tries):
+        tour_auto = 1 if idx < n_eq else 2
+        tour_fin = surch.get(p["nom"].lower(), tour_auto)
         p["rang_classement"] = idx + 1
-        p["tiers"] = tiers_fin
-        tiers_dict[tiers_fin].append(p)
+        p["tour"] = tour_fin
+        groupes[tour_fin].append(p)
 
-    for t in (1, 2, 3):
-        if len(tiers_dict[t]) != n_eq:
+    for t in (1, 2):
+        lbl_t = "1ᵉʳ tour" if t == 1 else "Dernier tour"
+        if len(groupes[t]) != n_eq:
             return None, (
-                f"Ajustement manuel invalide : le Tiers {t} contient {len(tiers_dict[t])} joueur(s) au lieu de {n_eq}. "
-                f"Chaque tiers doit contenir exactement {n_eq} joueurs."
+                f"Ajustement manuel invalide : le {lbl_t} contient {len(groupes[t])} joueur(s) au lieu de {n_eq}. "
+                f"Chaque tour de sélection doit contenir exactement {n_eq} joueurs non-capitaines."
             )
 
-    return tiers_dict, None
+    return groupes, None
 
 
 def generer_ordre_aleatoire_capitaines(equipes_liste, seed=None):
@@ -9046,62 +9063,54 @@ def generer_ordre_aleatoire_capitaines(equipes_liste, seed=None):
     return ordre
 
 
-def creer_etat_repechage(participants, capitaines_equipes, tiers_dict, mode_ordre_t2="meme", seed=None):
-    """Initialise un nouvel état complet de repêchage en 3 tiers (Tiers 1, Tiers 2, puis re-tirage dédié Tiers 3)."""
+def creer_etat_repechage(participants, capitaines_equipes, groupes_dict, seed=None):
+    """Initialise un nouvel état de repêchage :
+    - Les N capitaines sont déjà placés d'office dans leur équipe (hors choix).
+    - Tour 1 : les N capitaines choisissent à tour de rôle (ordre aléatoire) parmi les N meilleurs non-capitaines.
+    - Dernier tour : re-tirage au sort dédié possible, puis les N capitaines choisissent parmi les N derniers non-capitaines.
+    """
     noms_eq = [c["equipe"] for c in capitaines_equipes]
     ordre_t1 = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed)
-    if mode_ordre_t2 == "inverse":
-        ordre_t2 = list(reversed(ordre_t1))
-    elif mode_ordre_t2 == "aleatoire":
-        seed_t2 = (seed + 101) if seed is not None else None
-        ordre_t2 = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed_t2)
-    else:
-        ordre_t2 = list(ordre_t1)
+    seed_t2 = (seed + 202) if seed is not None else None
+    ordre_t2_init = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed_t2)
 
-    # Indexer chaque joueur par son nom et retrouver le tiers de chaque capitaine
     joueurs_map = {}
-    for t_num in (1, 2, 3):
-        for p in tiers_dict[t_num]:
+    for p in groupes_dict.get("capitaines", []):
+        p_copy = dict(p)
+        p_copy["tour"] = 0
+        joueurs_map[p_copy["nom"]] = p_copy
+    for t_num in (1, 2):
+        for p in groupes_dict[t_num]:
             p_copy = dict(p)
-            p_copy["tiers"] = t_num
+            p_copy["tour"] = t_num
             joueurs_map[p_copy["nom"]] = p_copy
 
     equipes_en_cours = {}
     for c_info in capitaines_equipes:
         eq_nom = c_info["equipe"]
         cap_nom = c_info["capitaine"]
-        t_cap = int(joueurs_map[cap_nom]["tiers"])
         equipes_en_cours[eq_nom] = {
             "equipe": eq_nom,
             "capitaine": cap_nom,
-            "tiers_capitaine": t_cap,
-            "tiers_1": cap_nom if t_cap == 1 else None,
-            "tiers_2": cap_nom if t_cap == 2 else None,
-            "tiers_3": cap_nom if t_cap == 3 else None,
+            "choix_1": None,
+            "choix_2": None,
         }
-
-    # Préparer un premier tirage au sort pour le Tiers 3 (re-tirable autant de fois que voulu avant le 1er choix T3)
-    seed_t3 = (seed + 303) if seed is not None else None
-    ordre_t3_init = generer_ordre_aleatoire_capitaines(noms_eq, seed=seed_t3)
 
     now_str = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
     return {
-        "version": 1,
+        "version": 2,
         "statut": "en_cours",
         "cree_le": now_str,
         "nb_equipes": len(capitaines_equipes),
-        "mode_ordre_t2": mode_ordre_t2,
         "ordre_t1": ordre_t1,
-        "ordre_t2": ordre_t2,
-        "ordre_t3": ordre_t3_init,
+        "ordre_t2": ordre_t2_init,
         "horodatage_tirage_t1": now_str,
-        "horodatage_tirage_t3": now_str,
-        "nb_tirages_t3": 1,
-        "t3_ordre_confirme": False,
-        "tiers": {
-            "1": [p["nom"] for p in tiers_dict[1]],
-            "2": [p["nom"] for p in tiers_dict[2]],
-            "3": [p["nom"] for p in tiers_dict[3]],
+        "horodatage_tirage_t2": now_str,
+        "nb_tirages_t2": 1,
+        "t2_ordre_confirme": False,
+        "tours": {
+            "1": [p["nom"] for p in groupes_dict[1]],
+            "2": [p["nom"] for p in groupes_dict[2]],
         },
         "joueurs_info": joueurs_map,
         "equipes_en_cours": equipes_en_cours,
@@ -9109,64 +9118,60 @@ def creer_etat_repechage(participants, capitaines_equipes, tiers_dict, mode_ordr
     }
 
 
-def obtenir_file_tours_tiers(etat, num_tiers):
-    """Retourne l'ordre des équipes devant choisir dans le tiers demandé (en excluant les capitaines déjà dans ce tiers)."""
-    t = int(num_tiers)
+def obtenir_file_tours_tiers(etat, num_tour):
+    """Retourne l'ordre des N équipes/capitaines devant choisir lors du tour demandé (1 = 1er tour, 2 = Dernier tour)."""
+    t = int(num_tour)
     ordre_base = etat.get(f"ordre_t{t}") or []
     eq_map = etat.get("equipes_en_cours") or {}
-    return [
-        eq_nom for eq_nom in ordre_base
-        if eq_nom in eq_map and int(eq_map[eq_nom].get("tiers_capitaine", 0)) != t
-    ]
+    return [eq_nom for eq_nom in ordre_base if eq_nom in eq_map]
 
 
-def obtenir_joueurs_disponibles_tiers(etat, num_tiers):
-    """Retourne la liste des joueurs encore disponibles (non capitaines et non encore choisis) dans un tiers."""
-    t_str = str(int(num_tiers))
-    noms_tiers = list((etat.get("tiers") or {}).get(t_str, []))
+def obtenir_joueurs_disponibles_tiers(etat, num_tour):
+    """Retourne la liste des joueurs non-capitaines encore disponibles dans le tour demandé (1 ou 2)."""
+    t_str = str(int(num_tour))
+    noms_tour = list((etat.get("tours") or {}).get(t_str, []))
     eq_map = etat.get("equipes_en_cours") or {}
     deja_assignes = set()
     for eq_obj in eq_map.values():
-        for k_t in ("tiers_1", "tiers_2", "tiers_3"):
-            v = eq_obj.get(k_t)
+        for k_c in ("capitaine", "choix_1", "choix_2"):
+            v = eq_obj.get(k_c)
             if v:
                 deja_assignes.add(v)
-    return [n for n in noms_tiers if n not in deja_assignes]
+    return [n for n in noms_tour if n not in deja_assignes]
 
 
 def obtenir_tour_courant_repechage(etat):
-    """Détermine l'étape active du repêchage : choix en cours, attente du re-tirage Tiers 3, ou terminé."""
+    """Détermine l'étape active du repêchage : choix Tour 1, attente du re-tirage Dernier tour, choix Dernier tour, ou terminé."""
     if not isinstance(etat, dict) or not etat.get("equipes_en_cours"):
         return {"etat": "invalide"}
 
     eq_map = etat["equipes_en_cours"]
-    total_choix_attendus = sum(
-        len(obtenir_file_tours_tiers(etat, t)) for t in (1, 2, 3)
-    )
+    file_t1 = obtenir_file_tours_tiers(etat, 1)
+    file_t2 = obtenir_file_tours_tiers(etat, 2)
+    total_choix_attendus = len(file_t1) + len(file_t2)
     nb_faits = len(etat.get("historique_choix") or [])
 
-    for t in (1, 2, 3):
-        file_t = obtenir_file_tours_tiers(etat, t)
-        restants_t = [eq_n for eq_n in file_t if not eq_map[eq_n].get(f"tiers_{t}")]
+    for t, file_t in ((1, file_t1), (2, file_t2)):
+        restants_t = [eq_n for eq_n in file_t if not eq_map[eq_n].get(f"choix_{t}")]
         if restants_t:
-            if t == 3 and not bool(etat.get("t3_ordre_confirme", False)):
+            if t == 2 and not bool(etat.get("t2_ordre_confirme", False)):
                 return {
-                    "etat": "attente_tirage_t3",
-                    "tiers": 3,
-                    "file_tiers": file_t,
-                    "ordre_t3": list(etat.get("ordre_t3") or []),
+                    "etat": "attente_tirage_dernier_tour",
+                    "tour": 2,
+                    "file_tour": file_t,
+                    "ordre_t2": list(etat.get("ordre_t2") or []),
                     "nb_faits": nb_faits,
                     "total_choix": total_choix_attendus,
                 }
             eq_active = restants_t[0]
             return {
                 "etat": "choix_en_cours",
-                "tiers": t,
+                "tour": t,
                 "equipe": eq_active,
                 "capitaine": eq_map[eq_active]["capitaine"],
-                "file_tiers": file_t,
-                "position_tiers": len(file_t) - len(restants_t) + 1,
-                "total_tiers": len(file_t),
+                "file_tour": file_t,
+                "position_tour": len(file_t) - len(restants_t) + 1,
+                "total_tour": len(file_t),
                 "joueurs_disponibles": obtenir_joueurs_disponibles_tiers(etat, t),
                 "nb_faits": nb_faits,
                 "total_choix": total_choix_attendus,
@@ -9180,11 +9185,11 @@ def obtenir_tour_courant_repechage(etat):
 
 
 def retirer_ordre_dernier_tiers(etat, mode="aleatoire", seed=None, confirmer=False):
-    """Tire à nouveau (ou ajuste) l'ordre des capitaines pour le Dernier tiers (Tiers 3) tant qu'aucun choix T3 n'a eu lieu."""
+    """Tire à nouveau (ou ajuste) l'ordre des capitaines pour le Dernier tour tant qu'aucun choix de ce tour n'a eu lieu."""
     if not isinstance(etat, dict):
         return False, "État de repêchage invalide."
-    if any(int(ch.get("tiers", 0)) == 3 for ch in (etat.get("historique_choix") or [])):
-        return False, "Impossible de re-tirer le Dernier tiers : au moins un choix du Tiers 3 a déjà été effectué."
+    if any(int(ch.get("tour", 0)) == 2 for ch in (etat.get("historique_choix") or [])):
+        return False, "Impossible de re-tirer le Dernier tour : au moins un choix du Dernier tour a déjà été effectué."
 
     ordre_t1 = list(etat.get("ordre_t1") or [])
     if mode == "inverse":
@@ -9194,34 +9199,34 @@ def retirer_ordre_dernier_tiers(etat, mode="aleatoire", seed=None, confirmer=Fal
     else:
         nouvel_ordre = generer_ordre_aleatoire_capitaines(ordre_t1, seed=seed)
 
-    etat["ordre_t3"] = nouvel_ordre
-    etat["horodatage_tirage_t3"] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
-    etat["nb_tirages_t3"] = int(etat.get("nb_tirages_t3", 0)) + 1
+    etat["ordre_t2"] = nouvel_ordre
+    etat["horodatage_tirage_t2"] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
+    etat["nb_tirages_t2"] = int(etat.get("nb_tirages_t2", 0)) + 1
     if confirmer:
-        etat["t3_ordre_confirme"] = True
-    return True, "Nouvel ordre du Dernier tiers tiré au sort avec succès."
+        etat["t2_ordre_confirme"] = True
+    return True, "Nouvel ordre du Dernier tour tiré au sort avec succès."
 
 
 def appliquer_choix_repechage(etat, nom_joueur_choisi):
-    """Enregistre le choix du capitaine courant dans le tiers actif."""
-    tour = obtenir_tour_courant_repechage(etat)
-    if tour.get("etat") != "choix_en_cours":
+    """Enregistre le choix du capitaine courant dans le tour actif (1 ou 2)."""
+    tour_info = obtenir_tour_courant_repechage(etat)
+    if tour_info.get("etat") != "choix_en_cours":
         return False, "Aucun choix n'est actuellement attendu."
 
-    dispos = tour.get("joueurs_disponibles") or []
+    dispos = tour_info.get("joueurs_disponibles") or []
     if nom_joueur_choisi not in dispos:
-        return False, f"Le joueur '{nom_joueur_choisi}' n'est pas disponible dans le Tiers {tour['tiers']}."
+        return False, f"Le joueur '{nom_joueur_choisi}' n'est pas disponible dans ce tour."
 
-    t = int(tour["tiers"])
-    eq_nom = tour["equipe"]
-    cap_nom = tour["capitaine"]
+    t = int(tour_info["tour"])
+    eq_nom = tour_info["equipe"]
+    cap_nom = tour_info["capitaine"]
     j_info = (etat.get("joueurs_info") or {}).get(nom_joueur_choisi, {})
 
-    etat["equipes_en_cours"][eq_nom][f"tiers_{t}"] = nom_joueur_choisi
+    etat["equipes_en_cours"][eq_nom][f"choix_{t}"] = nom_joueur_choisi
     hist = etat.setdefault("historique_choix", [])
     hist.append({
         "num_choix": len(hist) + 1,
-        "tiers": t,
+        "tour": t,
         "equipe": eq_nom,
         "capitaine": cap_nom,
         "joueur_choisi": nom_joueur_choisi,
@@ -9231,7 +9236,8 @@ def appliquer_choix_repechage(etat, nom_joueur_choisi):
 
     tour_apres = obtenir_tour_courant_repechage(etat)
     etat["statut"] = "termine" if tour_apres.get("etat") == "termine" else "en_cours"
-    return True, f"{cap_nom} ({eq_nom}) a sélectionné {nom_joueur_choisi} (Tiers {t})."
+    lbl_t = "1ᵉʳ tour" if t == 1 else "Dernier tour"
+    return True, f"{cap_nom} ({eq_nom}) a sélectionné {nom_joueur_choisi} ({lbl_t})."
 
 
 def annuler_dernier_choix_repechage(etat):
@@ -9240,21 +9246,22 @@ def annuler_dernier_choix_repechage(etat):
     if not hist:
         return False, "Aucun choix à annuler."
     dernier = hist.pop()
-    t = int(dernier["tiers"])
+    t = int(dernier["tour"])
     eq_nom = dernier["equipe"]
     if eq_nom in (etat.get("equipes_en_cours") or {}):
-        etat["equipes_en_cours"][eq_nom][f"tiers_{t}"] = None
-    # Si on vient d'annuler le premier choix du Tiers 3, rouvrir la possibilité de re-tirer l'ordre T3
-    if t == 3 and not any(int(c.get("tiers", 0)) == 3 for c in hist):
-        etat["t3_ordre_confirme"] = False
+        etat["equipes_en_cours"][eq_nom][f"choix_{t}"] = None
+    # Si on vient d'annuler le premier choix du Dernier tour, rouvrir la possibilité de re-tirer l'ordre au sort
+    if t == 2 and not any(int(c.get("tour", 0)) == 2 for c in hist):
+        etat["t2_ordre_confirme"] = False
     etat["statut"] = "en_cours"
-    return True, f"Dernier choix annulé : {dernier['joueur_choisi']} est de nouveau disponible dans le Tiers {t}."
+    lbl_t = "1ᵉʳ tour" if t == 1 else "Dernier tour"
+    return True, f"Dernier choix annulé : {dernier['joueur_choisi']} est de nouveau disponible ({lbl_t})."
 
 
 def evaluer_compatibilite_choix_repechage(eq_obj, candidat_nom, joueurs_inscrits):
     """Évalue les jours communs disponibles (Lundi..Jeudi) de l'équipe si elle choisit candidat_nom."""
     noms_eq = [
-        eq_obj.get(k) for k in ("tiers_1", "tiers_2", "tiers_3")
+        eq_obj.get(k) for k in ("capitaine", "choix_1", "choix_2")
         if eq_obj.get(k)
     ]
     if candidat_nom and candidat_nom not in noms_eq:
@@ -9289,18 +9296,13 @@ def construire_bilan_repechage(etat, joueurs_inscrits=None):
     for eq_nom in sorted(eq_map.keys()):
         obj = eq_map[eq_nom]
         cap = obj["capitaine"]
-        t1 = obj.get("tiers_1") or ""
-        t2 = obj.get("tiers_2") or ""
-        t3 = obj.get("tiers_3") or ""
+        c1 = obj.get("choix_1") or ""
+        c2 = obj.get("choix_2") or ""
 
-        # Placer le capitaine en Joueur 1 puis ses deux coéquipiers dans l'ordre des tiers
-        autres = [j for j in (t1, t2, t3) if j and j != cap]
-        alignement = [cap] + autres
-        while len(alignement) < 3:
-            alignement.append(f"Joueur {len(alignement) + 1}")
-        equipes_dict[eq_nom] = alignement[:3]
+        alignement = [cap, c1 or "Joueur 2", c2 or "Joueur 3"]
+        equipes_dict[eq_nom] = alignement
 
-        membres_reels = [j for j in (t1, t2, t3) if j]
+        membres_reels = [j for j in (cap, c1, c2) if j]
         moys = [float((j_info_map.get(j) or {}).get("moyenne", 0.625)) for j in membres_reels]
         moy_eq = round(sum(moys) / len(moys), 3) if moys else 0.0
         if len(membres_reels) == 3:
@@ -9310,10 +9312,9 @@ def construire_bilan_repechage(etat, joueurs_inscrits=None):
 
         lignes_bilan.append({
             "Équipe": eq_nom,
-            "Capitaine": cap,
-            "Tiers 1": f"👑 {t1}" if t1 == cap else (t1 or "—"),
-            "Tiers 2": f"👑 {t2}" if t2 == cap else (t2 or "—"),
-            "Tiers 3": f"👑 {t3}" if t3 == cap else (t3 or "—"),
+            "Capitaine (d'office)": f"👑 {cap}",
+            "1ᵉʳ tour": c1 or "—",
+            "Dernier tour": c2 or "—",
             "Moyenne équipe": moy_eq,
             "Disponibilités (Lun–Jeu)": dispo_lbl,
             "_ok_dispo": ok_dispo,
@@ -9335,20 +9336,19 @@ def generer_html_proces_verbal_repechage(etat, bilan):
     eq_map = etat.get("equipes_en_cours") or {}
     ordre_t1_txt = " → ".join(f"{e} ({eq_map[e]['capitaine']})" for e in (etat.get("ordre_t1") or []) if e in eq_map)
     ordre_t2_txt = " → ".join(f"{e} ({eq_map[e]['capitaine']})" for e in (etat.get("ordre_t2") or []) if e in eq_map)
-    ordre_t3_txt = " → ".join(f"{e} ({eq_map[e]['capitaine']})" for e in (etat.get("ordre_t3") or []) if e in eq_map)
 
     rows_eq = "".join(
         f"<tr><td><strong>{_html.escape(str(r['Équipe']))}</strong></td>"
-        f"<td>{_html.escape(str(r['Tiers 1']))}</td>"
-        f"<td>{_html.escape(str(r['Tiers 2']))}</td>"
-        f"<td>{_html.escape(str(r['Tiers 3']))}</td>"
+        f"<td>{_html.escape(str(r['Capitaine (d\'office)']))}</td>"
+        f"<td>{_html.escape(str(r['1ᵉʳ tour']))}</td>"
+        f"<td>{_html.escape(str(r['Dernier tour']))}</td>"
         f"<td style='text-align:center;'><strong>{r['Moyenne équipe']:.3f}</strong></td>"
         f"<td>{_html.escape(str(r['Disponibilités (Lun–Jeu)']))}</td></tr>"
         for r in (bilan.get("lignes_bilan") or [])
     )
     rows_hist = "".join(
         f"<tr><td style='text-align:center;'>#{c['num_choix']}</td>"
-        f"<td style='text-align:center;'>Tiers {c['tiers']}</td>"
+        f"<td style='text-align:center;'>{'1ᵉʳ tour' if int(c.get('tour', 1)) == 1 else 'Dernier tour'}</td>"
         f"<td><strong>{_html.escape(str(c['equipe']))}</strong> ({_html.escape(str(c['capitaine']))})</td>"
         f"<td>{_html.escape(str(c['joueur_choisi']))}</td>"
         f"<td style='text-align:center;'>{float(c.get('moyenne_joueur', 0)):.3f}</td></tr>"
@@ -9366,16 +9366,15 @@ def generer_html_proces_verbal_repechage(etat, bilan):
         "td{border:1px solid #cbd5e1;padding:7px;}tr:nth-child(even){background:#f8fafc;}"
         ".meta{background:#e0f7fa;border-left:4px solid #0097A7;padding:10px 14px;border-radius:6px;font-size:13px;}"
         "</style></head><body>"
-        "<h1>🎱 Procès-verbal — Sélection officielle des équipes (Repêchage en 3 tiers)</h1>"
+        "<h1>🎱 Procès-verbal — Sélection officielle des équipes</h1>"
         f"<div class='meta'><strong>Date :</strong> {_html.escape(str(etat.get('cree_le', '')))} • "
         f"<strong>Écart de moyennes entre équipes :</strong> {bilan.get('ecart_moyennes', 0):.3f}<br>"
-        f"<strong>Ordre tiré au sort (Tiers 1) :</strong> {_html.escape(ordre_t1_txt)}<br>"
-        f"<strong>Ordre (Tiers 2) :</strong> {_html.escape(ordre_t2_txt)}<br>"
-        f"<strong>Ordre tiré au sort (Dernier tiers — tirage #{etat.get('nb_tirages_t3', 1)}) :</strong> {_html.escape(ordre_t3_txt)}</div>"
+        f"<strong>Ordre tiré au sort (1ᵉʳ tour) :</strong> {_html.escape(ordre_t1_txt)}<br>"
+        f"<strong>Ordre tiré au sort (Dernier tour — tirage #{etat.get('nb_tirages_t2', 1)}) :</strong> {_html.escape(ordre_t2_txt)}</div>"
         "<h2>🛡️ Composition finale des équipes</h2>"
-        f"<table><thead><tr><th>Équipe</th><th>Premier tiers</th><th>Second tiers</th><th>Dernier tiers</th><th>Moyenne</th><th>Disponibilités</th></tr></thead><tbody>{rows_eq}</tbody></table>"
+        f"<table><thead><tr><th>Équipe</th><th>Capitaine (d'office)</th><th>1ᵉʳ tour</th><th>Dernier tour</th><th>Moyenne</th><th>Disponibilités</th></tr></thead><tbody>{rows_eq}</tbody></table>"
         "<h2>📜 Historique complet des choix (tour par tour)</h2>"
-        f"<table><thead><tr><th>#</th><th>Tiers</th><th>Capitaine / Équipe</th><th>Joueur sélectionné</th><th>Moyenne</th></tr></thead><tbody>{rows_hist}</tbody></table>"
+        f"<table><thead><tr><th>#</th><th>Tour</th><th>Capitaine / Équipe</th><th>Joueur sélectionné</th><th>Moyenne</th></tr></thead><tbody>{rows_hist}</tbody></table>"
         "</body></html>"
     )
 
@@ -38511,14 +38510,18 @@ def _synchroniser_equipes_vers_registre(nouv_eq_dict, cfg_s=None, registre_actue
 
 
 def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
-    """Onglet dédié à la sélection / repêchage automatisé des équipes en début de saison (3 tiers + capitaines)."""
+    """Onglet dédié à la sélection / repêchage automatisé des équipes en début de saison :
+    - Les N capitaines sont déjà placés d'office dans leur équipe (hors choix).
+    - Les 2*N autres joueurs connus sont classés en 2 tours de sélection de N joueurs :
+        1er tour (meilleurs non-capitaines) et Dernier tour (derniers non-capitaines, avec re-tirage au sort possible).
+    """
     import html as _html
 
-    st.markdown("#### 🎲 Sélection automatisée des équipes en début de saison (Repêchage en 3 tiers)")
+    st.markdown("#### 🎲 Sélection automatisée des équipes en début de saison")
     st.caption(
-        "Procédure guidée par les statistiques connues des joueurs inscrits : répartition en **Premier tiers**, **Second tiers** "
-        "et **Dernier tiers**, sélection tour par tour par les capitaines selon un **ordre aléatoire**, avec possibilité de "
-        "**tirer à nouveau au sort l'ordre du Dernier tiers**, puis enregistrement officiel des équipes."
+        "Les **capitaines** sont placés d'office dans leur équipe (hors choix). Les autres joueurs connus sont répartis selon "
+        "leurs statistiques en **1ᵉʳ tour** et **Dernier tour** : chaque capitaine choisit à tour de rôle selon un **ordre aléatoire**, "
+        "avec possibilité de **tirer à nouveau au sort l'ordre du Dernier tour**."
     )
 
     registre_actuel = charger_registre_joueurs()
@@ -38529,6 +38532,10 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
     if state_key not in st.session_state:
         st.session_state[state_key] = charger_etat_repechage()
     etat_draft = st.session_state.get(state_key)
+    # Ignorer tout état d'une version antérieure
+    if isinstance(etat_draft, dict) and etat_draft.get("version") != 2:
+        etat_draft = None
+        st.session_state[state_key] = None
 
     def _sauver_et_recharger(nouv_etat):
         st.session_state[state_key] = nouv_etat
@@ -38536,13 +38543,14 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
         st.rerun()
 
     # =========================================================================
-    # PHASE A : PRÉPARATION, VÉRIFICATION DES PARTICIPANTS CONNUS & 3 TIERS
+    # PHASE A : PRÉPARATION, VÉRIFICATION DES PARTICIPANTS CONNUS & GROUPES
     # =========================================================================
     if not isinstance(etat_draft, dict) or not etat_draft.get("equipes_en_cours"):
         st.info(
-            "📋 **Règle d'équilibre des 3 tiers :** Tous les joueurs participants connus sont classés en 3 tiers égaux selon "
-            "leurs statistiques. Chaque capitaine occupe la place de **son propre tiers** et choisit à tour de rôle un joueur "
-            "disponible dans chacun des **2 autres tiers**, garantissant ainsi **1 joueur de chaque tiers par équipe**."
+            "📋 **Fonctionnement de la sélection :** Les **capitaines** sont déjà placés d'office dans leur équipe (ils ne font "
+            "jamais partie des joueurs à choisir). Les autres joueurs connus sont divisés en **2 tours équilibrés** selon leurs "
+            "statistiques connues : chaque capitaine effectue **1 choix au 1ᵉʳ tour** puis **1 choix au Dernier tour** "
+            "(avec re-tirage au sort possible avant le Dernier tour)."
         )
 
         # Pré-vérification sur tous les joueurs actifs connus du registre
@@ -38585,7 +38593,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 st.warning(
                     f"⚠️ **{len(verif_sans_man['joueurs_sans_stats'])} joueur(s) participant(s) sans statistiques connues** "
                     "(absents de `joueurs_stats.csv` et de l'historique). Pour garantir que tous les participants sont connus et "
-                    "correctement classés dans les 3 tiers, saisissez leur moyenne estimée puis cochez la confirmation :"
+                    "correctement classés, saisissez leur moyenne estimée puis cochez la confirmation :"
                 )
                 cols_m = st.columns(min(3, len(verif_sans_man["joueurs_sans_stats"])))
                 valeurs_saisies_man = {}
@@ -38601,7 +38609,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                             key=f"{key_prefix}_moy_man_{nom_ns}",
                         )
                 confirmer_man = st.checkbox(
-                    "✅ Je confirme que ces joueurs sont connus et que leurs moyennes estimées sont validées pour le classement en 3 tiers",
+                    "✅ Je confirme que ces joueurs sont connus et que leurs moyennes estimées sont validées pour le classement",
                     value=False,
                     key=f"{key_prefix}_confirm_moy_man",
                 )
@@ -38621,7 +38629,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
 
         # Indicateurs de prérequis
         c_m1, c_m2, c_m3, c_m4 = st.columns(4)
-        c_m1.metric("👑 Capitaines", f"{verif['nb_capitaines']}", "✅ Prêt" if verif["nb_capitaines"] >= 2 else "⚠️ Min. 2")
+        c_m1.metric("👑 Capitaines (d'office)", f"{verif['nb_capitaines']}", "✅ Prêt" if verif["nb_capitaines"] >= 2 else "⚠️ Min. 2")
         c_m2.metric(
             "👥 Participants connus",
             f"{len(verif['participants'])} / {verif['nb_requis']}",
@@ -38632,27 +38640,16 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             f"{len(verif['participants']) - len(verif['joueurs_sans_stats'])} / {len(verif['participants'])}",
             "✅ Tous connus" if not verif["joueurs_sans_stats"] else f"⚠️ {len(verif['joueurs_sans_stats'])} à confirmer",
         )
-        c_m4.metric("🎯 Format", f"{verif['nb_capitaines']} équipes × 3", "1 joueur / tiers")
+        c_m4.metric("🎯 Format", f"{verif['nb_capitaines']} équipes × 3", "Capitaine + 2 choix")
 
         if verif["erreurs"]:
             for err_v in verif["erreurs"]:
                 st.error(f"❌ {err_v}")
             return
 
-        # Options avancées avant lancement (ordre du 2e tiers, noms d'équipes, ajustement manuel d'un tiers)
-        surcharges_tiers = {}
-        with st.expander("⚙️ Options avant le tirage au sort (ordre du 2ᵉ tiers, noms d'équipes, ajustement des tiers)", expanded=False):
-            mode_t2_lbl = st.radio(
-                "Ordre de sélection pour le **Second tiers** (le Dernier tiers pourra toujours être re-tiré au sort séparément) :",
-                options=[
-                    "Même ordre aléatoire que le 1ᵉʳ tiers",
-                    "Ordre inversé du 1ᵉʳ tiers (serpentin)",
-                    "Tirage aléatoire distinct pour le 2ᵉ tiers",
-                ],
-                index=0,
-                horizontal=True,
-                key=f"{key_prefix}_mode_t2_radio",
-            )
+        # Options avancées avant lancement (noms d'équipes, ajustement manuel 1er tour / Dernier tour des non-capitaines)
+        surcharges_tours = {}
+        with st.expander("⚙️ Options avant le tirage au sort (noms d'équipes, ajustement manuel 1ᵉʳ tour / Dernier tour)", expanded=False):
             st.markdown("###### 🛡️ Noms d'équipes associés aux capitaines")
             noms_eq_edit = {}
             cols_eq_n = st.columns(min(4, len(verif["capitaines"])))
@@ -38665,30 +38662,37 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                     ).strip() or cap_obj["equipe"]
             st.session_state[f"{key_prefix}_noms_eq_surch"] = noms_eq_edit
 
-            st.markdown("###### 🔧 Ajustement manuel optionnel des tiers")
-            st.caption(f"Chaque tiers doit conserver exactement **{verif['nb_capitaines']} joueurs**.")
-            tiers_auto_preview, _ = preparer_tiers_repechage(verif["participants"], verif["nb_capitaines"])
+            st.markdown("###### 🔧 Ajustement manuel optionnel des groupes de choix (non-capitaines uniquement)")
+            st.caption(
+                f"Les capitaines sont placés d'office dans leur équipe. Chaque tour de sélection doit contenir exactement "
+                f"**{verif['nb_capitaines']} joueurs non-capitaines**."
+            )
+            groupes_auto_preview, _ = preparer_tiers_repechage(verif["participants"], verif["nb_capitaines"])
             lignes_adj = []
-            for t_i in (1, 2, 3):
-                for p_t in (tiers_auto_preview or {}).get(t_i, []):
+            for t_i in (1, 2):
+                lbl_t_i = "1ᵉʳ tour" if t_i == 1 else "Dernier tour"
+                for p_t in (groupes_auto_preview or {}).get(t_i, []):
                     lignes_adj.append({
                         "Joueur": p_t["nom"],
-                        "Capitaine": "👑 Oui" if p_t["capitaine"] else "",
                         "Moyenne": p_t["moyenne"],
-                        "Tiers (1, 2 ou 3)": t_i,
+                        "Tour de sélection": lbl_t_i,
                     })
             df_adj = st.data_editor(
                 pd.DataFrame(lignes_adj),
                 hide_index=True,
                 use_container_width=True,
-                disabled=["Joueur", "Capitaine", "Moyenne"],
+                disabled=["Joueur", "Moyenne"],
                 column_config={
-                    "Tiers (1, 2 ou 3)": st.column_config.SelectboxColumn("Tiers", options=[1, 2, 3], required=True),
+                    "Tour de sélection": st.column_config.SelectboxColumn(
+                        "Tour de sélection",
+                        options=["1ᵉʳ tour", "Dernier tour"],
+                        required=True,
+                    ),
                 },
-                key=f"{key_prefix}_editor_adj_tiers",
+                key=f"{key_prefix}_editor_adj_tours_v2",
             )
             for _, r_adj in df_adj.iterrows():
-                surcharges_tiers[str(r_adj["Joueur"])] = int(r_adj["Tiers (1, 2 ou 3)"])
+                surcharges_tours[str(r_adj["Joueur"])] = 1 if str(r_adj["Tour de sélection"]).startswith("1") else 2
 
         # Re-valider avec les éventuels noms d'équipes modifiés
         verif_fin = verifier_prerequis_repechage(
@@ -38699,50 +38703,65 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             moyennes_manuelles=moyennes_manuelles,
             noms_equipes_capitaines=st.session_state.get(f"{key_prefix}_noms_eq_surch", {}),
         )
-        tiers_dict, err_tiers = preparer_tiers_repechage(
+        groupes_dict, err_groupes = preparer_tiers_repechage(
             verif_fin["participants"],
             verif_fin["nb_capitaines"],
-            surcharges_tiers=surcharges_tiers if surcharges_tiers else None,
+            surcharges_tiers=surcharges_tours if surcharges_tours else None,
         )
 
-        if err_tiers:
-            st.error(f"❌ {err_tiers}")
+        if err_groupes:
+            st.error(f"❌ {err_groupes}")
         elif verif_fin["erreurs"]:
             for e_f in verif_fin["erreurs"]:
                 st.error(f"❌ {e_f}")
         else:
-            # Aperçu visuel des 3 tiers côte à côte
-            st.markdown("##### 📊 Répartition automatique des joueurs connus dans les 3 tiers")
-            titres_tiers = {
-                1: "🥇 Premier tiers (Tiers 1)",
-                2: "🥈 Second tiers (Tiers 2)",
-                3: "🥉 Dernier tiers (Tiers 3)",
-            }
-            cols_t = st.columns(3)
-            for idx_t, t_num in enumerate((1, 2, 3)):
-                with cols_t[idx_t]:
-                    liste_t = tiers_dict[t_num]
-                    nb_caps_t = sum(1 for p in liste_t if p["capitaine"])
-                    nb_libres_t = len(liste_t) - nb_caps_t
-                    with st.container(border=True):
-                        st.markdown(f"**{titres_tiers[t_num]}**")
-                        st.caption(f"{nb_caps_t} capitaine(s) déjà placé(s) • **{nb_libres_t} joueur(s) à repêcher**")
-                        df_t = pd.DataFrame([
-                            {
-                                "Joueur": f"👑 {p['nom']}" if p["capitaine"] else p["nom"],
-                                "Moy.": f"{p['moyenne']:.3f}",
-                                "Dispo": p["dispo_txt"],
-                            }
-                            for p in liste_t
-                        ])
-                        st.dataframe(df_t, hide_index=True, use_container_width=True)
+            # Aperçu visuel en 3 colonnes : Capitaines (d'office) | 1er tour (N joueurs) | Dernier tour (N joueurs)
+            st.markdown("##### 📊 Répartition automatique des joueurs connus")
+            cap_to_eq = {c["capitaine"]: c["equipe"] for c in verif_fin["capitaines"]}
+            col_c0, col_c1, col_c2 = st.columns(3)
 
-            mode_t2_code = "meme"
-            lbl_t2_sel = st.session_state.get(f"{key_prefix}_mode_t2_radio", "")
-            if "invers" in lbl_t2_sel.lower():
-                mode_t2_code = "inverse"
-            elif "distinct" in lbl_t2_sel.lower():
-                mode_t2_code = "aleatoire"
+            with col_c0:
+                with st.container(border=True):
+                    st.markdown("**👑 Capitaines (placés d'office)**")
+                    st.caption(f"{len(groupes_dict['capitaines'])} capitaines • *Hors choix de repêchage*")
+                    df_caps = pd.DataFrame([
+                        {
+                            "Équipe": cap_to_eq.get(p["nom"], p.get("equipe_actuelle", "")),
+                            "Capitaine": f"👑 {p['nom']}",
+                            "Moy.": f"{p['moyenne']:.3f}",
+                            "Dispo": p["dispo_txt"],
+                        }
+                        for p in groupes_dict["capitaines"]
+                    ])
+                    st.dataframe(df_caps, hide_index=True, use_container_width=True)
+
+            with col_c1:
+                with st.container(border=True):
+                    st.markdown("**🥇 1ᵉʳ tour (meilleurs disponibles)**")
+                    st.caption(f"**{len(groupes_dict[1])} joueurs** à choisir • 1 par capitaine")
+                    df_t1 = pd.DataFrame([
+                        {
+                            "Joueur": p["nom"],
+                            "Moy.": f"{p['moyenne']:.3f}",
+                            "Dispo": p["dispo_txt"],
+                        }
+                        for p in groupes_dict[1]
+                    ])
+                    st.dataframe(df_t1, hide_index=True, use_container_width=True)
+
+            with col_c2:
+                with st.container(border=True):
+                    st.markdown("**🥉 Dernier tour (derniers disponibles)**")
+                    st.caption(f"**{len(groupes_dict[2])} joueurs** à choisir • *Re-tirage au sort possible*")
+                    df_t2 = pd.DataFrame([
+                        {
+                            "Joueur": p["nom"],
+                            "Moy.": f"{p['moyenne']:.3f}",
+                            "Dispo": p["dispo_txt"],
+                        }
+                        for p in groupes_dict[2]
+                    ])
+                    st.dataframe(df_t2, hide_index=True, use_container_width=True)
 
             st.write("")
             if st.button(
@@ -38754,14 +38773,13 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 nouvel_etat = creer_etat_repechage(
                     verif_fin["participants"],
                     verif_fin["capitaines"],
-                    tiers_dict,
-                    mode_ordre_t2=mode_t2_code,
+                    groupes_dict,
                 )
                 _sauver_et_recharger(nouvel_etat)
         return
 
     # =========================================================================
-    # PHASE B & C : SÉLECTION EN COURS / RE-TIRAGE TIERS 3 / BILAN FINAL
+    # PHASE B & C : SÉLECTION EN COURS / RE-TIRAGE DERNIER TOUR / BILAN FINAL
     # =========================================================================
     tour = obtenir_tour_courant_repechage(etat_draft)
     eq_map = etat_draft.get("equipes_en_cours") or {}
@@ -38772,77 +38790,76 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
     total_ch = max(1, int(tour.get("total_choix", 1)))
     st.progress(min(1.0, nb_faits / total_ch), text=f"Progression du repêchage : {nb_faits} / {total_ch} choix effectués")
 
-    titres_tiers_map = {1: "🥇 Premier tiers", 2: "🥈 Second tiers", 3: "🥉 Dernier tiers"}
+    titres_tours_map = {1: "🥇 1ᵉʳ tour", 2: "🥉 Dernier tour"}
 
-    # --- SOUS-ÉTAPE : TRANSITION & RE-TIRAGE AU SORT DU DERNIER TIERS ---
-    if tour.get("etat") == "attente_tirage_t3":
+    # --- SOUS-ÉTAPE : TRANSITION & RE-TIRAGE AU SORT DU DERNIER TOUR ---
+    if tour.get("etat") == "attente_tirage_dernier_tour":
         with st.container(border=True):
-            st.markdown("#### 🎲 Tirage au sort du Dernier tiers (Tiers 3)")
-            st.success("✅ Les sélections du **Premier tiers** et du **Second tiers** sont terminées !")
+            st.markdown("#### 🎲 Tirage au sort du Dernier tour")
+            st.success("✅ Tous les capitaines ont effectué leur choix du **1ᵉʳ tour** !")
             st.write(
-                "Avant de débuter le **Dernier tiers**, vous pouvez **tirer à nouveau au sort l'ordre de sélection des capitaines** "
-                "autant de fois que souhaité (ou inverser/conserver l'ordre initial), puis confirmer pour lancer le dernier tour."
+                "Avant de débuter le **Dernier tour**, vous pouvez **tirer à nouveau au sort l'ordre de sélection des capitaines** "
+                "autant de fois que souhaité (ou inverser / conserver l'ordre du 1ᵉʳ tour), puis confirmer pour lancer le dernier tour."
             )
 
-            file_t3 = tour.get("file_tiers") or []
-            chips_t3 = " → ".join(
+            file_t2 = tour.get("file_tour") or []
+            chips_t2 = " → ".join(
                 f"**{i+1}. {eq_n}** ({eq_map[eq_n]['capitaine']})"
-                for i, eq_n in enumerate(file_t3) if eq_n in eq_map
+                for i, eq_n in enumerate(file_t2) if eq_n in eq_map
             )
             st.info(
-                f"🎲 **Ordre tiré au sort pour le Dernier tiers** *(tirage #{etat_draft.get('nb_tirages_t3', 1)} • "
-                f"{etat_draft.get('horodatage_tirage_t3', '')})* :\n\n{chips_t3}"
+                f"🎲 **Ordre tiré au sort pour le Dernier tour** *(tirage #{etat_draft.get('nb_tirages_t2', 1)} • "
+                f"{etat_draft.get('horodatage_tirage_t2', '')})* :\n\n{chips_t2}"
             )
 
-            c_rt1, c_rt2, c_rt3 = st.columns([1.4, 1.1, 1.5])
+            c_rt1, c_rt2, c_rt3, c_rt4 = st.columns([1.3, 1.0, 1.0, 1.4])
             with c_rt1:
-                if st.button("🎲 Tirer à nouveau au sort (Hasard)", use_container_width=True, key=f"{key_prefix}_btn_redraw_t3"):
+                if st.button("🎲 Tirer à nouveau au sort (Hasard)", use_container_width=True, key=f"{key_prefix}_btn_redraw_t2"):
                     retirer_ordre_dernier_tiers(etat_draft, mode="aleatoire", confirmer=False)
                     _sauver_et_recharger(etat_draft)
             with c_rt2:
-                if st.button("🔁 Ordre inversé du 1ᵉʳ tiers", use_container_width=True, key=f"{key_prefix}_btn_inv_t3"):
+                if st.button("🔁 Ordre inversé", use_container_width=True, key=f"{key_prefix}_btn_inv_t2"):
                     retirer_ordre_dernier_tiers(etat_draft, mode="inverse", confirmer=False)
                     _sauver_et_recharger(etat_draft)
             with c_rt3:
-                if st.button("▶️ Confirmer cet ordre et lancer le Dernier tiers", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_t3"):
-                    etat_draft["t3_ordre_confirme"] = True
+                if st.button("📋 Même ordre", use_container_width=True, key=f"{key_prefix}_btn_same_t2"):
+                    retirer_ordre_dernier_tiers(etat_draft, mode="meme", confirmer=False)
+                    _sauver_et_recharger(etat_draft)
+            with c_rt4:
+                if st.button("▶️ Confirmer et lancer le Dernier tour", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_t2"):
+                    etat_draft["t2_ordre_confirme"] = True
                     _sauver_et_recharger(etat_draft)
 
     # --- SOUS-ÉTAPE : CHOIX EN COURS (TOUR PAR TOUR) ---
     elif tour.get("etat") == "choix_en_cours":
-        t_actif = int(tour["tiers"])
+        t_actif = int(tour["tour"])
         eq_active = tour["equipe"]
         cap_actif = tour["capitaine"]
-        file_t = tour.get("file_tiers") or []
+        file_t = tour.get("file_tour") or []
         dispos_t = tour.get("joueurs_disponibles") or []
 
-        # Bandeau de l'ordre aléatoire du tiers en cours
+        # Bandeau de l'ordre aléatoire du tour en cours
         badges_ordre = []
         for idx_o, eq_o in enumerate(file_t):
             cap_o = eq_map[eq_o]["capitaine"]
             if eq_o == eq_active:
                 badges_ordre.append(f"👉 **{idx_o+1}. {eq_o} ({cap_o})**")
-            elif eq_map[eq_o].get(f"tiers_{t_actif}"):
+            elif eq_map[eq_o].get(f"choix_{t_actif}"):
                 badges_ordre.append(f"✅ ~~{idx_o+1}. {eq_o}~~")
             else:
                 badges_ordre.append(f"⏳ {idx_o+1}. {eq_o}")
 
-        extra_tirage = ""
-        if t_actif == 3:
-            extra_tirage = f" *(tirage #{etat_draft.get('nb_tirages_t3', 1)} • {etat_draft.get('horodatage_tirage_t3', '')})*"
-        elif t_actif == 1:
-            extra_tirage = f" *(tirage initial • {etat_draft.get('horodatage_tirage_t1', '')})*"
-        st.caption(f"**Ordre aléatoire — {titres_tiers_map[t_actif]}{extra_tirage} :** " + "  →  ".join(badges_ordre))
+        extra_tirage = (
+            f" *(tirage #{etat_draft.get('nb_tirages_t2', 1)} • {etat_draft.get('horodatage_tirage_t2', '')})*"
+            if t_actif == 2
+            else f" *(tirage initial • {etat_draft.get('horodatage_tirage_t1', '')})*"
+        )
+        st.caption(f"**Ordre aléatoire — {titres_tours_map[t_actif]}{extra_tirage} :** " + "  →  ".join(badges_ordre))
 
-        # Si aucun choix n'a encore été fait dans le Tiers 1, permettre un nouveau tirage initial
+        # Si aucun choix n'a encore été fait dans le 1er tour, permettre un nouveau tirage initial
         if nb_faits == 0 and t_actif == 1:
             if st.button("🎲 Tirer à nouveau l'ordre aléatoire initial", key=f"{key_prefix}_btn_redraw_t1"):
-                nouv_ord1 = generer_ordre_aleatoire_capitaines(list(etat_draft["ordre_t1"]))
-                etat_draft["ordre_t1"] = nouv_ord1
-                m_t2 = etat_draft.get("mode_ordre_t2", "meme")
-                etat_draft["ordre_t2"] = list(reversed(nouv_ord1)) if m_t2 == "inverse" else (
-                    generer_ordre_aleatoire_capitaines(nouv_ord1) if m_t2 == "aleatoire" else list(nouv_ord1)
-                )
+                etat_draft["ordre_t1"] = generer_ordre_aleatoire_capitaines(list(etat_draft["ordre_t1"]))
                 etat_draft["horodatage_tirage_t1"] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
                 _sauver_et_recharger(etat_draft)
 
@@ -38852,7 +38869,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             f"<div class='saphir-light-card' style='background:linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%); "
             f"border:2px solid #0097A7; border-left:6px solid #0097A7; border-radius:12px; padding:14px 18px; margin:8px 0 14px 0; color-scheme:light;'>"
             f"<div style='font-size:12px; font-weight:800; color:#006064; text-transform:uppercase; letter-spacing:0.4px;'>"
-            f"{_html.escape(titres_tiers_map[t_actif])} • Tour {tour['position_tiers']} sur {tour['total_tiers']}</div>"
+            f"{_html.escape(titres_tours_map[t_actif])} • Choix {tour['position_tour']} sur {tour['total_tour']}</div>"
             f"<div style='display:flex; align-items:center; gap:10px; margin-top:6px; flex-wrap:wrap;'>"
             f"{logo_eq_act}"
             f"<span style='font-size:19px; font-weight:800; color:#006064;'>Au tour de 👑 {_html.escape(cap_actif)}</span>"
@@ -38861,8 +38878,8 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             unsafe_allow_html=True,
         )
 
-        # Grille des joueurs disponibles dans ce tiers avec stats & compatibilité contraintes L-M-M-J
-        st.markdown(f"##### Joueurs disponibles dans le {titres_tiers_map[t_actif]} ({len(dispos_t)} restant(s))")
+        # Grille des joueurs disponibles (non-capitaines uniquement) avec stats & compatibilité contraintes L-M-M-J
+        st.markdown(f"##### Joueurs disponibles — {titres_tours_map[t_actif]} ({len(dispos_t)} restant(s))")
         cols_disp = st.columns(2)
         eq_obj_actif = eq_map[eq_active]
         for idx_d, nom_cand in enumerate(dispos_t):
@@ -38897,7 +38914,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
 
     # --- SOUS-ÉTAPE : REPÊCHAGE TERMINÉ ---
     else:
-        st.success("🎉 **Sélection des équipes terminée !** Chaque équipe dispose désormais d'exactement 1 joueur de chaque tiers.")
+        st.success("🎉 **Sélection des équipes terminée !** Chaque équipe compte son capitaine + 1 joueur du 1ᵉʳ tour + 1 joueur du Dernier tour.")
         c_b1, c_b2, c_b3 = st.columns(3)
         c_b1.metric("🛡️ Équipes complètes", f"{len(bilan_cur['equipes_dict'])}")
         c_b2.metric("⚖️ Écart de moyennes", f"{bilan_cur['ecart_moyennes']:.3f}", f"Min {bilan_cur['moyenne_min']:.3f} • Max {bilan_cur['moyenne_max']:.3f}")
@@ -38950,7 +38967,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
 
     # --- TABLEAU EN DIRECT DES ÉQUIPES & COMMANDES UTILITAIRES ---
     st.divider()
-    st.markdown("##### 🛡️ Équipes en cours de constitution (par tiers)")
+    st.markdown("##### 🛡️ Équipes en cours de constitution")
     df_bilan = pd.DataFrame([
         {k: v for k, v in r.items() if not str(k).startswith("_")}
         for r in bilan_cur["lignes_bilan"]
@@ -38968,7 +38985,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 pd.DataFrame([
                     {
                         "#": c["num_choix"],
-                        "Tiers": f"Tiers {c['tiers']}",
+                        "Tour": "1ᵉʳ tour" if int(c.get("tour", 1)) == 1 else "Dernier tour",
                         "Équipe": c["equipe"],
                         "Capitaine": c["capitaine"],
                         "Joueur sélectionné": c["joueur_choisi"],
@@ -39000,12 +39017,10 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 key=f"{key_prefix}_btn_auto_complete_draft",
                 help="Simule les choix restants en choisissant la meilleure moyenne compatible pour chaque capitaine.",
             ):
-                if not etat_draft.get("t3_ordre_confirme", False) and obtenir_tour_courant_repechage(etat_draft).get("etat") == "attente_tirage_t3":
-                    etat_draft["t3_ordre_confirme"] = True
                 for _step in range(100):
                     t_step = obtenir_tour_courant_repechage(etat_draft)
-                    if t_step.get("etat") == "attente_tirage_t3":
-                        etat_draft["t3_ordre_confirme"] = True
+                    if t_step.get("etat") == "attente_tirage_dernier_tour":
+                        etat_draft["t2_ordre_confirme"] = True
                         continue
                     if t_step.get("etat") != "choix_en_cours":
                         break
@@ -39013,7 +39028,6 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                     if not dispos_s:
                         break
                     eq_s = eq_map[t_step["equipe"]]
-                    # Préférer un joueur compatible L-M-M-J avec la meilleure moyenne
                     meilleur_cand = max(
                         dispos_s,
                         key=lambda n: (
