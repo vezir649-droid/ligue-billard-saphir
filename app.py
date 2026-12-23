@@ -325,6 +325,178 @@ def charger_armoiries_base64(max_taille=(160, 160)):
             return ""
 
 
+def find_saphir_image_path(rel_path):
+    """Localise une image inspirée du site source saphirbillard.com dans static/saphir/."""
+    rel_clean = str(rel_path or "").replace("\\", "/").lstrip("/")
+    candidats = [
+        os.path.join(BASE_DIR, "static", "saphir", *rel_clean.split("/")),
+        os.path.join(os.getcwd(), "static", "saphir", *rel_clean.split("/")),
+    ]
+    for p in candidats:
+        if os.path.isfile(p):
+            return p
+    return ""
+
+
+@st.cache_data
+def charger_image_saphir_base64(rel_path, max_taille=(1280, 640), fmt="JPEG", qualite=85):
+    """Charge une image Saphir, l'optimise et la retourne en data URI base64."""
+    img_path = find_saphir_image_path(rel_path)
+    if not img_path:
+        return ""
+    ext_lower = os.path.splitext(img_path)[1].lower()
+    fmt_use = "PNG" if (fmt.upper() == "PNG" or ext_lower == ".png") else "JPEG"
+    mime_use = "image/png" if fmt_use == "PNG" else "image/jpeg"
+    try:
+        from PIL import Image
+        import io
+        import base64
+
+        im = Image.open(img_path)
+        resample_filter = getattr(getattr(Image, "Resampling", Image), "LANCZOS", getattr(Image, "ANTIALIAS", 1))
+        im.thumbnail(max_taille, resample_filter)
+        if fmt_use == "JPEG" and im.mode not in ("RGB", "L"):
+            im = im.convert("RGB")
+        buf = io.BytesIO()
+        if fmt_use == "PNG":
+            im.save(buf, format="PNG", optimize=True)
+        else:
+            im.save(buf, format="JPEG", quality=qualite, optimize=True)
+        b64 = base64.b64encode(buf.getvalue()).decode("utf-8")
+        return f"data:{mime_use};base64,{b64}"
+    except Exception:
+        try:
+            import base64
+            with open(img_path, "rb") as f:
+                b64 = base64.b64encode(f.read()).decode("utf-8")
+            return f"data:{mime_use};base64,{b64}"
+        except Exception:
+            return ""
+
+
+_SLUGS_EQUIPES_SAPHIR = ("alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel")
+
+
+def _slug_equipe_saphir(nom_equipe):
+    """Retourne le nom de fichier d'écusson d'équipe correspondant (alpha..hotel) ou ''."""
+    import unicodedata
+    txt = str(nom_equipe or "").strip()
+    if not txt:
+        return ""
+    txt_norm = unicodedata.normalize("NFKD", txt)
+    txt_ascii = "".join(c for c in txt_norm if not unicodedata.combining(c)).lower()
+    mots = re.findall(r"[a-z0-9]+", txt_ascii)
+    for m in mots:
+        if m in _SLUGS_EQUIPES_SAPHIR:
+            return m
+    for slug in _SLUGS_EQUIPES_SAPHIR:
+        if slug in txt_ascii:
+            return slug
+    return ""
+
+
+@st.cache_data
+def charger_logo_equipe_base64(nom_equipe, max_taille=(96, 96)):
+    """Retourne le data URI base64 de l'écusson officiel d'une équipe (Alpha..Hotel)."""
+    slug = _slug_equipe_saphir(nom_equipe)
+    if not slug:
+        return ""
+    return charger_image_saphir_base64(f"equipes/{slug}.png", max_taille=max_taille, fmt="PNG")
+
+
+def html_ecusson_equipe(nom_equipe, taille=28, alt_class=""):
+    """Retourne la balise <img> HTML de l'écusson d'équipe si disponible, sinon ''."""
+    import html as _html
+    b64 = charger_logo_equipe_base64(nom_equipe, max_taille=(max(64, taille * 2), max(64, taille * 2)))
+    if not b64:
+        return ""
+    cls_attr = f' class="{_html.escape(alt_class)}"' if alt_class else ""
+    return (
+        f'<img src="{b64}" alt="{_html.escape(str(nom_equipe))}"{cls_attr} '
+        f'style="width:{int(taille)}px; height:{int(taille)}px; object-fit:contain; '
+        f'vertical-align:middle; filter:drop-shadow(0 2px 4px rgba(0,0,0,0.28)); flex-shrink:0;" />'
+    )
+
+
+def rendre_banniere_saphir(
+    titre,
+    sous_titre="",
+    description="",
+    image_rel="billardv2.jpg",
+    hauteur_min="145px",
+    avec_armoiries=True,
+    avec_ball=True,
+    badge_droit_html="",
+    compact=False,
+):
+    """Affiche une bannière visuelle Saphir inspirée de https://saphirbillard.com (tapis bleu #0097A7, double filet, photo source)."""
+    import html as _html
+    bg_uri = charger_image_saphir_base64(image_rel, max_taille=(1400, 700), fmt="JPEG", qualite=85)
+    arm_uri = charger_armoiries_base64((180, 180)) if avec_armoiries else ""
+    ball_uri = charger_image_saphir_base64("ball.png", max_taille=(120, 120), fmt="PNG") if avec_ball else ""
+
+    bg_style = (
+        f"background: linear-gradient(110deg, rgba(15, 23, 42, 0.92) 0%, rgba(0, 77, 86, 0.80) 58%, rgba(0, 151, 167, 0.56) 100%), url('{bg_uri}') center/cover no-repeat;"
+        if bg_uri
+        else "background: linear-gradient(135deg, #1e293b 0%, #006064 55%, #0097A7 100%);"
+    )
+    pad = "14px 20px" if compact else "20px 26px"
+    min_h = "88px" if compact else hauteur_min
+    titre_sz = "clamp(1.15rem, 2.2vw, 1.55rem)" if compact else "clamp(1.45rem, 2.8vw, 2.15rem)"
+    sub_sz = "13px" if compact else "15px"
+
+    logos_html = ""
+    if arm_uri or ball_uri:
+        arm_sz = 54 if compact else 78
+        ball_sz = 34 if compact else 44
+        arm_tag = (
+            f'<img src="{arm_uri}" alt="Armoiries Saphir" style="width:{arm_sz}px; height:{arm_sz}px; object-fit:contain; '
+            f'border-radius:12px; background:rgba(255,255,255,0.92); padding:4px; box-shadow:0 4px 14px rgba(0,0,0,0.35);" />'
+            if arm_uri else ""
+        )
+        ball_tag = (
+            f'<img src="{ball_uri}" alt="Boule 2 Saphir" style="width:{ball_sz}px; height:{ball_sz}px; object-fit:contain; '
+            f'margin-left:{-14 if arm_uri else 0}px; margin-top:{24 if arm_uri else 0}px; filter:drop-shadow(0 3px 6px rgba(0,0,0,0.45));" />'
+            if ball_uri else ""
+        )
+        logos_html = f'<div style="display:flex; align-items:center; flex-shrink:0;">{arm_tag}{ball_tag}</div>'
+
+    sub_html = (
+        f'<div style="color:#E0F7FA; font-size:{sub_sz}; font-weight:700; margin-top:6px; text-shadow:0 1px 3px rgba(0,0,0,0.5);">{_html.escape(sous_titre)}</div>'
+        if sous_titre else ""
+    )
+    desc_html = (
+        f'<div style="color:#cbd5e1; font-size:12.5px; font-style:italic; margin-top:3px; text-shadow:0 1px 2px rgba(0,0,0,0.5);">{_html.escape(description)}</div>'
+        if description else ""
+    )
+    bars_html = (
+        '<div style="margin-top:6px; display:flex; align-items:center; gap:0;">'
+        '<span style="display:inline-block; width:140px; height:6px; background:#0097A7; border-radius:3px;"></span>'
+        '<span style="display:inline-block; width:90px; height:4px; background:#E0F7FA; opacity:0.85; border-radius:2px; margin-left:-12px;"></span>'
+        '</div>'
+    ) if not compact else (
+        '<div style="margin-top:5px; width:95px; height:4px; background:#0097A7; border-radius:2px;"></div>'
+    )
+
+    right_html = f'<div style="flex-shrink:0;">{badge_droit_html}</div>' if badge_droit_html else ""
+
+    html_banner = f"""
+    <div class="saphir-hero-banner" style="{bg_style} min-height:{min_h}; padding:{pad}; border-radius:14px; border:1px solid rgba(0, 151, 167, 0.45); border-bottom:4px solid #0097A7; box-shadow:0 6px 20px rgba(0, 60, 70, 0.28); display:flex; align-items:center; justify-content:space-between; gap:18px; flex-wrap:wrap; margin-bottom:14px;">
+        <div style="display:flex; align-items:center; gap:16px; flex:1; min-width:240px;">
+            {logos_html}
+            <div>
+                <div style="font-family:'Karla','Open Sans',sans-serif; font-size:{titre_sz}; font-weight:800; color:#ffffff; line-height:1.15; letter-spacing:0.2px; text-shadow:0 2px 6px rgba(0,0,0,0.55);">{_html.escape(titre)}</div>
+                {bars_html}
+                {sub_html}
+                {desc_html}
+            </div>
+        </div>
+        {right_html}
+    </div>
+    """
+    st.markdown(html_banner, unsafe_allow_html=True)
+
+
 
 def injecter_meta_icones_mobiles():
 
@@ -475,21 +647,35 @@ def injecter_script_remonter_haut_de_page():
 
 
 def injecter_theme_css_saphir():
-    """Injecte le thème visuel global 'Ligue Saphir' compatible à 100% avec les modes Clair (Light) et Sombre (Dark)."""
+    """Injecte le thème visuel global 'Ligue Saphir' inspiré de https://saphirbillard.com (#0097A7, #E0F7FA, #263238) compatible Clair & Sombre."""
     st.markdown(
         """<style>
+@import url('https://fonts.googleapis.com/css2?family=Karla:wght@600;700;800&family=Open+Sans:wght@400;600;700&display=swap');
+
+:root {
+    --saphir-teal: #0097A7;
+    --saphir-teal-dark: #007c8a;
+    --saphir-teal-deep: #006064;
+    --saphir-cyan-pale: #E0F7FA;
+    --saphir-cyan-hover: #B2EBF2;
+    --saphir-border-teal: #B2DFDB;
+    --saphir-charcoal: #263238;
+    --saphir-gold: #f59e0b;
+}
+
 div[data-baseweb="tab-list"] {
     gap: 8px;
-    background-color: var(--secondary-background-color, rgba(128, 128, 128, 0.12));
-    padding: 6px 8px;
+    background-color: #263238 !important;
+    padding: 7px 10px;
     border-radius: 10px;
-    border: 1px solid rgba(128, 128, 128, 0.25);
+    border: 1px solid #37474f;
+    border-bottom: 4px solid #0097A7 !important;
 }
 button[data-baseweb="tab"] {
     border-radius: 8px !important;
     padding: 8px 16px !important;
     font-weight: 600 !important;
-    color: var(--text-color, inherit) !important;
+    color: #e2e8f0 !important;
     background-color: transparent !important;
     transition: all 0.2s ease-in-out !important;
 }
@@ -499,9 +685,9 @@ button[data-baseweb="tab"] div {
     color: inherit !important;
 }
 button[data-baseweb="tab"][aria-selected="true"] {
-    background: linear-gradient(135deg, #0b3c5d 0%, #16527a 100%) !important;
+    background: linear-gradient(135deg, #0097A7 0%, #007c8a 100%) !important;
     color: #ffffff !important;
-    box-shadow: 0 2px 6px rgba(11, 60, 93, 0.35) !important;
+    box-shadow: 0 2px 8px rgba(0, 151, 167, 0.45) !important;
     border-bottom: 3px solid #f59e0b !important;
 }
 button[data-baseweb="tab"][aria-selected="true"] p,
@@ -510,9 +696,10 @@ button[data-baseweb="tab"][aria-selected="true"] div {
     color: #ffffff !important;
 }
 button[data-baseweb="tab"]:hover:not([aria-selected="true"]) {
-    background-color: rgba(22, 82, 122, 0.15) !important;
+    background-color: rgba(0, 151, 167, 0.28) !important;
+    color: #ffffff !important;
 }
-/* Barre d'onglets sélective (visuellement identique à st.tabs, rendu actif uniquement) */
+/* Barre d'onglets sélective inspirée du menu #menu de saphirbillard.com */
 .st-key-nav_onglet_principal div[role="radiogroup"],
 div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] {
     display: flex !important;
@@ -520,12 +707,13 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
     flex-wrap: nowrap !important;
     overflow-x: auto !important;
     gap: 8px !important;
-    background-color: var(--secondary-background-color, rgba(128, 128, 128, 0.12)) !important;
-    padding: 6px 8px !important;
+    background-color: #263238 !important;
+    padding: 7px 10px !important;
     border-radius: 10px !important;
-    border: 1px solid rgba(128, 128, 128, 0.25) !important;
-    border-bottom: 2px solid rgba(128, 128, 128, 0.25) !important;
-    margin-bottom: 8px !important;
+    border: 1px solid #37474f !important;
+    border-bottom: 4px solid #0097A7 !important;
+    margin-bottom: 10px !important;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16) !important;
     scrollbar-width: thin;
 }
 .st-key-nav_onglet_principal div[role="radiogroup"] > label,
@@ -533,7 +721,7 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
     border-radius: 8px !important;
     padding: 8px 16px !important;
     font-weight: 600 !important;
-    color: var(--text-color, inherit) !important;
+    color: #e2e8f0 !important;
     background-color: transparent !important;
     transition: all 0.2s ease-in-out !important;
     margin: 0 !important;
@@ -553,9 +741,9 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
 }
 .st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked),
 div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:has(input:checked) {
-    background: linear-gradient(135deg, #0b3c5d 0%, #16527a 100%) !important;
+    background: linear-gradient(135deg, #0097A7 0%, #007c8a 100%) !important;
     color: #ffffff !important;
-    box-shadow: 0 2px 6px rgba(11, 60, 93, 0.35) !important;
+    box-shadow: 0 2px 8px rgba(0, 151, 167, 0.45) !important;
     border-bottom: 3px solid #f59e0b !important;
 }
 .st-key-nav_onglet_principal div[role="radiogroup"] > label:has(input:checked) p,
@@ -565,16 +753,32 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
 }
 .st-key-nav_onglet_principal div[role="radiogroup"] > label:hover:not(:has(input:checked)),
 div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] > label:hover:not(:has(input:checked)) {
-    background-color: rgba(22, 82, 122, 0.15) !important;
+    background-color: rgba(0, 151, 167, 0.28) !important;
+    color: #ffffff !important;
+}
+/* Boutons principaux aux couleurs Saphir (#0097A7) */
+button[kind="primary"],
+div.stButton > button[kind="primary"],
+div[data-testid="stFormSubmitButton"] > button[kind="primary"] {
+    background: linear-gradient(135deg, #0097A7 0%, #007c8a 100%) !important;
+    border: 1px solid #006064 !important;
+    color: #ffffff !important;
+    box-shadow: 0 2px 6px rgba(0, 151, 167, 0.28) !important;
+}
+button[kind="primary"]:hover,
+div.stButton > button[kind="primary"]:hover,
+div[data-testid="stFormSubmitButton"] > button[kind="primary"]:hover {
+    background: linear-gradient(135deg, #00acc1 0%, #0097A7 100%) !important;
+    border-color: #007c8a !important;
 }
 div[data-testid="stMetric"] {
-    background-color: #f8fafc !important;
+    background: linear-gradient(135deg, #ffffff 0%, #f0fdfa 100%) !important;
     color: #0f172a !important;
-    border: 1.5px solid #cbd5e1 !important;
-    border-left: 5px solid #0b3c5d !important;
+    border: 1.5px solid #B2DFDB !important;
+    border-left: 5px solid #0097A7 !important;
     border-radius: 10px !important;
     padding: 10px 14px !important;
-    box-shadow: 0 2px 5px rgba(15, 23, 42, 0.08) !important;
+    box-shadow: 0 2px 5px rgba(0, 96, 100, 0.08) !important;
     color-scheme: light !important;
 }
 div[data-testid="stMetricLabel"],
@@ -587,13 +791,13 @@ div[data-testid="stMetricLabel"] div {
 }
 div[data-testid="stMetricValue"],
 div[data-testid="stMetricValue"] div {
-    color: #0b3c5d !important;
+    color: #006064 !important;
     font-weight: 800 !important;
 }
 div[data-testid="stExpander"] {
     border-radius: 10px !important;
-    border: 1px solid rgba(128, 128, 128, 0.28) !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    border: 1px solid rgba(0, 151, 167, 0.30) !important;
+    box-shadow: 0 1px 4px rgba(0, 96, 100, 0.07);
     margin-bottom: 8px;
 }
 div.stButton > button {
@@ -615,7 +819,7 @@ div.stButton > button:active {
     color: #0f172a !important;
 }
 .saphir-light-card .saphir-primary {
-    color: #0b3c5d !important;
+    color: #007c8a !important;
 }
 .saphir-light-card .saphir-muted {
     color: #475569 !important;
@@ -623,14 +827,15 @@ div.stButton > button:active {
 .saphir-light-card .saphir-gold-title {
     color: #b45309 !important;
 }
+/* Tableaux Saphir fidèles au style .tx-billard de saphirbillard.com */
 .saphir-table-wrap {
     width: 100% !important;
     overflow-x: auto !important;
     -webkit-overflow-scrolling: touch !important;
-    border: 1.5px solid #94a3b8 !important;
+    border: 1.5px solid #0097A7 !important;
     border-radius: 10px !important;
     margin: 8px 0 16px 0 !important;
-    box-shadow: 0 2px 6px rgba(15, 23, 42, 0.08) !important;
+    box-shadow: 0 3px 10px rgba(0, 96, 100, 0.10) !important;
     background-color: #ffffff !important;
     color-scheme: light !important;
 }
@@ -644,8 +849,8 @@ div.stButton > button:active {
 .saphir-table-wrap thead tr,
 .saphir-table-wrap thead th,
 .saphir-table-wrap th {
-    background-color: #0b3c5d !important;
-    background: #0b3c5d !important;
+    background: linear-gradient(135deg, #007c8a 0%, #0097A7 100%) !important;
+    background-color: #0097A7 !important;
     color: #ffffff !important;
     padding: 10px 12px !important;
     font-weight: 800 !important;
@@ -666,23 +871,28 @@ div.stButton > button:active {
 .saphir-table-wrap tbody td,
 .saphir-table-wrap td {
     padding: 9px 12px !important;
-    border-bottom: 1px solid #cbd5e1 !important;
-    border-right: 1px solid #e2e8f0 !important;
+    border-bottom: 1px solid #B2DFDB !important;
+    border-right: 1px solid #B2DFDB !important;
     color: #0f172a !important;
     font-size: 13.5px !important;
     font-weight: 600 !important;
     vertical-align: middle !important;
     white-space: nowrap !important;
 }
+.saphir-table-wrap tbody tr:hover td {
+    background-color: #B2EBF2 !important;
+    transition: background-color 0.15s ease;
+}
 .saphir-table-wrap td .saphir-td-txt {
     color: #0f172a !important;
     font-size: 13.5px !important;
 }
 .saphir-table-wrap td .saphir-td-primary {
-    color: #0b3c5d !important;
+    color: #006064 !important;
     font-weight: 800 !important;
     font-size: 14px !important;
 }
+/* Podium Saphir Top 3 */
 .saphir-podium-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
@@ -690,11 +900,12 @@ div.stButton > button:active {
     margin: 10px 0 18px 0;
 }
 .saphir-podium-card {
-    border-radius: 10px;
-    padding: 12px 14px;
+    border-radius: 12px;
+    padding: 14px 16px;
     text-align: center;
-    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    box-shadow: 0 3px 10px rgba(0, 96, 100, 0.14);
     color: #0f172a !important;
+    color-scheme: light !important;
 }
 .saphir-podium-card div,
 .saphir-podium-card strong,
@@ -703,7 +914,7 @@ div.stButton > button:active {
     color: #0f172a !important;
 }
 .saphir-podium-card .podium-title {
-    color: #0b3c5d !important;
+    color: #006064 !important;
 }
 .saphir-podium-card .podium-sub {
     color: #334155 !important;
@@ -713,12 +924,67 @@ div.stButton > button:active {
     border: 2px solid #f59e0b !important;
 }
 .saphir-podium-2 {
-    background: linear-gradient(135deg, #f8fafc 0%, #e2e8f0 100%) !important;
-    border: 2px solid #94a3b8 !important;
+    background: linear-gradient(135deg, #f0fdfa 0%, #E0F7FA 100%) !important;
+    border: 2px solid #0097A7 !important;
 }
 .saphir-podium-3 {
     background: linear-gradient(135deg, #fff7ed 0%, #ffedd5 100%) !important;
     border: 2px solid #d97706 !important;
+}
+/* Cartes visuelles inspirées de #zone-centrale de saphirbillard.com */
+.saphir-photo-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+    gap: 12px;
+    margin: 10px 0 14px 0;
+}
+.saphir-photo-card {
+    position: relative;
+    height: 118px;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 2px solid #0097A7;
+    box-shadow: 0 4px 12px rgba(0, 96, 100, 0.22);
+    background-size: cover;
+    background-position: center;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.saphir-photo-card::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(135deg, rgba(0, 96, 100, 0.56), rgba(0, 151, 167, 0.36));
+    transition: background 0.2s ease;
+}
+.saphir-photo-card:hover::before {
+    background: linear-gradient(135deg, rgba(0, 96, 100, 0.38), rgba(0, 151, 167, 0.22));
+}
+.saphir-photo-pill {
+    position: relative;
+    z-index: 1;
+    background: rgba(255, 255, 255, 0.94);
+    color: #006064 !important;
+    border: 2px solid #263238;
+    border-radius: 999px;
+    padding: 6px 14px;
+    font-family: 'Karla', 'Open Sans', sans-serif;
+    font-weight: 800;
+    font-size: 13px;
+    box-shadow: 0 3px 8px rgba(0,0,0,0.22);
+    text-align: center;
+}
+/* Titres de section soulignés à la manière de saphirbillard.com */
+.saphir-section-title {
+    font-family: 'Karla', 'Open Sans', sans-serif;
+    font-size: 1.25rem;
+    font-weight: 800;
+    display: inline-block;
+    border-bottom: 4px solid #0097A7;
+    padding-right: 22px;
+    padding-bottom: 3px;
+    margin: 4px 0 10px 0;
 }
 </style>""",
         unsafe_allow_html=True
@@ -965,12 +1231,13 @@ def afficher_tableau_html_compatible(data):
 
 
     cols_gauche = {"Équipe", "Joueur", "Joueurs", "Nom des joueurs", "Nom du joueur", "Adversaire", "Nom", "Capitaine", "Statut", "Perf.", "Performance", "Forme", "Semaine"}
+    cols_equipe_logo = {"Équipe", "Receveur", "Visiteur", "Gagnant"}
 
     ths = []
     for col in colonnes:
         align_th = "left" if col in cols_gauche else "center"
         ths.append(
-            f"<th style='background-color:#0b3c5d !important; color:#ffffff !important; padding:9px 10px !important; text-align:{align_th} !important; font-weight:800 !important; font-size:13px !important; border-bottom:2px solid #072a42 !important; border-right:1px solid #1e4e6f !important; white-space:nowrap !important; letter-spacing:0.15px !important;'>"
+            f"<th style='background-color:#0097A7 !important; color:#ffffff !important; padding:9px 10px !important; text-align:{align_th} !important; font-weight:800 !important; font-size:13px !important; border-bottom:2.5px solid #f59e0b !important; border-right:1px solid rgba(255,255,255,0.22) !important; white-space:nowrap !important; letter-spacing:0.15px !important;'>"
             f"<span class='saphir-th-txt' style='color:#ffffff !important; font-weight:800 !important; font-size:13px !important;'>{html_lib.escape(str(col))}</span>"
             f"</th>"
         )
@@ -978,7 +1245,7 @@ def afficher_tableau_html_compatible(data):
 
     trs = []
     for idx, row in enumerate(lignes):
-        bg = "#ffffff" if idx % 2 == 0 else "#f1f5f9"
+        bg = "#ffffff" if idx % 2 == 0 else "#E0F7FA"
         tds = []
         for c_idx, col in enumerate(colonnes):
             val = row.get(col, "")
@@ -989,33 +1256,44 @@ def afficher_tableau_html_compatible(data):
             is_primary = (col in {"Équipe", "Joueur", "Nom du joueur", "Nom"} or c_idx <= 1)
             align_td = "left" if (col in cols_gauche or c_idx <= 1) else "center"
             fw_td = "700" if is_primary else "600"
-            col_td = "#0b3c5d" if is_primary else "#0f172a"
+            col_td = "#006064" if is_primary else "#0f172a"
             cls_span = "saphir-td-primary" if is_primary else "saphir-td-txt"
             if "\n" in val_str:
                 parts_lines = val_str.split("\n", 1)
-                main_line = html_lib.escape(parts_lines[0].strip())
+                main_raw = parts_lines[0].strip()
+                main_line = html_lib.escape(main_raw)
                 sub_line = html_lib.escape(parts_lines[1].strip())
-                cell_inner = (
+                logo_img = html_ecusson_equipe(main_raw, taille=36) if col in cols_equipe_logo else ""
+                txt_block = (
                     f"<div style='line-height:1.25 !important;'>"
                     f"<span class='{cls_span}' style='color:{col_td} !important; font-weight:800 !important; font-size:14px !important;'>{main_line}</span>"
                     f"<div style='color:#475569 !important; font-weight:500 !important; font-size:11.5px !important; margin-top:2px !important; white-space:normal !important;'>{sub_line}</div>"
                     f"</div>"
                 )
+                if logo_img:
+                    cell_inner = f"<div style='display:flex; align-items:center; gap:9px;'>{logo_img}{txt_block}</div>"
+                else:
+                    cell_inner = txt_block
                 ws_td = "normal"
             else:
-                cell_inner = f"<span class='{cls_span}' style='color:{col_td} !important; font-weight:{fw_td} !important; font-size:13px !important;'>{html_lib.escape(val_str)}</span>"
+                logo_img = html_ecusson_equipe(val_str.strip(), taille=24) if col in cols_equipe_logo else ""
+                span_html = f"<span class='{cls_span}' style='color:{col_td} !important; font-weight:{fw_td} !important; font-size:13px !important;'>{html_lib.escape(val_str)}</span>"
+                if logo_img:
+                    cell_inner = f"<div style='display:inline-flex; align-items:center; gap:7px;'>{logo_img}{span_html}</div>"
+                else:
+                    cell_inner = span_html
                 ws_td = "normal" if col in {"Joueurs", "Nom des joueurs", "Équipe"} else "nowrap"
             tds.append(
-                f"<td style='background-color:{bg} !important; padding:8px 10px !important; border-bottom:1px solid #cbd5e1 !important; border-right:1px solid #e2e8f0 !important; color:{col_td} !important; font-size:13px !important; font-weight:{fw_td} !important; text-align:{align_td} !important; vertical-align:middle !important; white-space:{ws_td} !important;'>"
+                f"<td style='background-color:{bg} !important; padding:8px 10px !important; border-bottom:1px solid #B2DFDB !important; border-right:1px solid #B2DFDB !important; color:{col_td} !important; font-size:13px !important; font-weight:{fw_td} !important; text-align:{align_td} !important; vertical-align:middle !important; white-space:{ws_td} !important;'>"
                 f"{cell_inner}"
                 f"</td>"
             )
         trs.append(f"<tr style='background-color:{bg} !important;'>{''.join(tds)}</tr>")
 
     table_html = (
-        "<div class='saphir-table-wrap' style='width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; border:2px solid #94a3b8; border-radius:10px; margin:8px 0 16px 0; box-shadow:0 2px 6px rgba(15,23,42,0.08); background-color:#ffffff !important;'>"
-        "<table style='width:100%; border-collapse:collapse; background-color:#ffffff !important; font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'>"
-        f"<thead style='background-color:#0b3c5d !important;'><tr style='background-color:#0b3c5d !important;'>{ths_str}</tr></thead>"
+        "<div class='saphir-table-wrap' style='width:100%; overflow-x:auto; -webkit-overflow-scrolling:touch; border:1.5px solid #0097A7; border-radius:10px; margin:8px 0 16px 0; box-shadow:0 3px 10px rgba(0,96,100,0.10); background-color:#ffffff !important;'>"
+        "<table style='width:100%; border-collapse:collapse; background-color:#ffffff !important; font-family:\"Open Sans\",-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;'>"
+        f"<thead style='background-color:#0097A7 !important;'><tr style='background-color:#0097A7 !important;'>{ths_str}</tr></thead>"
         f"<tbody style='background-color:#ffffff !important;'>{''.join(trs)}</tbody>"
         "</table></div>"
     )
@@ -12927,25 +13205,25 @@ def generer_page_html_saphir(donnees):
 
     :root {{
 
-        --primary: #0f172a;
+        --primary: #006064;
 
-        --secondary: #0284c7;
+        --secondary: #0097A7;
 
-        --accent: #d97706;
+        --accent: #f59e0b;
 
-        --bg: #f8fafc;
+        --bg: #f0fdfa;
 
         --card-bg: #ffffff;
 
-        --border: #e2e8f0;
+        --border: #B2DFDB;
 
-        --text: #1e293b;
+        --text: #0f172a;
 
-        --text-muted: #64748b;
+        --text-muted: #475569;
 
     }}
 
-    * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; font-family: "Open Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }}
 
     body {{ background: var(--bg); color: var(--text); padding: 20px; }}
 
@@ -12953,7 +13231,7 @@ def generer_page_html_saphir(donnees):
 
     .header {{
 
-        background: linear-gradient(135deg, #0b3c5d 0%, #1e293b 100%);
+        background: linear-gradient(135deg, #263238 0%, #006064 55%, #0097A7 100%);
 
         color: #ffffff;
 
@@ -12961,9 +13239,11 @@ def generer_page_html_saphir(donnees):
 
         border-radius: 12px;
 
+        border-bottom: 4px solid #0097A7;
+
         margin-bottom: 24px;
 
-        box-shadow: 0 4px 15px rgba(0,0,0,0.1);
+        box-shadow: 0 4px 15px rgba(0,96,100,0.18);
 
         display: flex;
 
@@ -12977,11 +13257,11 @@ def generer_page_html_saphir(donnees):
 
     }}
 
-    .header h1 {{ font-size: 24px; color: #fbbf24; margin-bottom: 6px; }}
+    .header h1 {{ font-size: 24px; color: #ffffff; margin-bottom: 6px; }}
 
-    .header p {{ color: #cbd5e1; font-size: 14px; }}
+    .header p {{ color: #E0F7FA; font-size: 14px; }}
 
-    .meta-tag {{ background: rgba(255,255,255,0.15); padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; color: #f1f5f9; }}
+    .meta-tag {{ background: rgba(255,255,255,0.18); padding: 6px 12px; border-radius: 99px; font-size: 13px; font-weight: 600; color: #ffffff; border: 1px solid rgba(255,255,255,0.28); }}
 
     
 
@@ -12991,19 +13271,21 @@ def generer_page_html_saphir(donnees):
 
         font-weight: 700;
 
-        color: #0b3c5d;
+        color: #006064;
 
         margin: 28px 0 14px 0;
 
-        display: flex;
+        display: inline-flex;
 
         align-items: center;
 
         gap: 8px;
 
-        border-bottom: 2px solid #e2e8f0;
+        border-bottom: 4px solid #0097A7;
 
-        padding-bottom: 8px;
+        padding-right: 24px;
+
+        padding-bottom: 6px;
 
     }}
 
@@ -13019,9 +13301,9 @@ def generer_page_html_saphir(donnees):
 
         overflow: hidden;
 
-        box-shadow: 0 2px 8px rgba(0,0,0,0.06);
+        box-shadow: 0 2px 8px rgba(0,96,100,0.08);
 
-        border: 1px solid var(--border);
+        border: 1.5px solid #0097A7;
 
         margin-bottom: 24px;
 
@@ -13029,11 +13311,13 @@ def generer_page_html_saphir(donnees):
 
     table {{ width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }}
 
-    th {{ background: #f1f5f9; color: #475569; font-weight: 700; padding: 12px 14px; border-bottom: 2px solid var(--border); }}
+    th {{ background: #0097A7; color: #ffffff; font-weight: 700; padding: 12px 14px; border-bottom: 2.5px solid #f59e0b; }}
 
-    td {{ padding: 11px 14px; border-bottom: 1px solid #f1f5f9; }}
+    td {{ padding: 11px 14px; border-bottom: 1px solid #B2DFDB; }}
 
-    tr:hover {{ background: #f8fafc; }}
+    tr:nth-child(odd) td {{ background: #E0F7FA; }}
+
+    tr:hover td {{ background: #B2EBF2; }}
 
     .badge {{ display: inline-block; padding: 3px 8px; border-radius: 6px; font-size: 12px; font-weight: 700; }}
 
@@ -32830,6 +33114,15 @@ def afficher_onglet_tournois(entree_volet=False):
 
     """Onglet principal Tournois avec bandeau de verrou, prise/cession de main, Création de nouveau tournoi, Simple, Double et Historique."""
 
+    rendre_banniere_saphir(
+        titre="Tournois officiels — Salle Le Saphir",
+        sous_titre="Simple (1v1), Double (2v2), mode Téléviseur et archives",
+        image_rel="billard4.jpg",
+        avec_armoiries=False,
+        avec_ball=True,
+        compact=True,
+    )
+
     if entree_volet:
         _preparer_entree_volet_tournois()
 
@@ -34423,13 +34716,13 @@ def _afficher_graphique_14_semaines(chart, height=340):
             titleFontSize=13.5,
             titleFontWeight="bold",
             labelColor="#0f172a",
-            titleColor="#0b3c5d",
+            titleColor="#006064",
             labelLimit=240,
             titlePadding=10,
             labelPadding=6,
-            gridColor="#e2e8f0",
-            domainColor="#94a3b8",
-            tickColor="#94a3b8"
+            gridColor="#E0F7FA",
+            domainColor="#0097A7",
+            tickColor="#0097A7"
         )
         .configure_legend(
             labelFontSize=12.5,
@@ -34437,12 +34730,12 @@ def _afficher_graphique_14_semaines(chart, height=340):
             titleFontSize=12.5,
             titleFontWeight="bold",
             labelColor="#0f172a",
-            titleColor="#0b3c5d",
+            titleColor="#006064",
             labelLimit=240,
             symbolSize=130,
             padding=8,
-            fillColor="#f8fafc",
-            strokeColor="#cbd5e1",
+            fillColor="#f0fdfa",
+            strokeColor="#B2DFDB",
             cornerRadius=6
         )
     )
@@ -34455,7 +34748,14 @@ def afficher_tableau_de_bord_progression(historique):
     1. Classement des Équipes (nom des joueurs sous le nom de l'équipe) + Graphique 14 semaines (Max 72 pts / semaine)
     2. Classement des Joueurs + Graphique 14 semaines (Max 24 pts / match)
     """
-    st.markdown("### 📈 Statistiques — Classement & Pointage sur 14 Semaines")
+    rendre_banniere_saphir(
+        titre="Statistiques — Classement & Progression sur 14 Semaines",
+        sous_titre="Classements officiels des équipes (/72 pts) et des joueurs (/24 pts)",
+        image_rel="billard5.jpg",
+        avec_armoiries=False,
+        avec_ball=True,
+        compact=True,
+    )
 
     stats_equipes, df_prog_equipes, stats_joueurs, meta_global = calculer_statistiques_et_progression(historique)
     equipes_toutes = list(stats_equipes.values())
@@ -34502,6 +34802,24 @@ def afficher_tableau_de_bord_progression(historique):
                 key=lambda x: (x["pour"], x["v"], -x["d"], x["nom"]),
                 reverse=True
             )
+
+        # Podium visuel Top 3 avec écussons officiels
+        import html as _html_pod
+        top3_eq = classement_equipes[:3]
+        if top3_eq and any(e.get("semaines_jouees", 0) > 0 for e in top3_eq):
+            podium_cards = []
+            for p_idx, eq_p in enumerate(top3_eq, start=1):
+                logo_p = html_ecusson_equipe(eq_p["nom"], taille=54)
+                med_p = {1: "🥇 1re place", 2: "🥈 2e place", 3: "🥉 3e place"}.get(p_idx, f"#{p_idx}")
+                podium_cards.append(
+                    f"<div class='saphir-podium-card saphir-podium-{p_idx}'>"
+                    f"<div style='font-size:12px; font-weight:800; text-transform:uppercase; letter-spacing:0.4px; margin-bottom:6px;'>{med_p}</div>"
+                    f"<div style='display:flex; justify-content:center; margin:4px 0 6px 0;'>{logo_p}</div>"
+                    f"<div class='podium-title' style='font-size:18px; font-weight:800;'>{_html_pod.escape(str(eq_p['nom']))}</div>"
+                    f"<div class='podium-sub' style='font-size:12.5px; font-weight:600; margin-top:3px;'>{eq_p['pour']} pts • {eq_p['v']}V - {eq_p['d']}D</div>"
+                    f"</div>"
+                )
+            st.markdown(f"<div class='saphir-podium-grid'>{''.join(podium_cards)}</div>", unsafe_allow_html=True)
 
         lignes_tab_eq = []
         for rang, eq_data in enumerate(classement_equipes, start=1):
@@ -35436,43 +35754,37 @@ est_spectateur = st.session_state.get("est_spectateur", False)
 
 if not est_connecte and not est_spectateur:
 
-    col_l1, col_l2, col_l3 = st.columns([1, 1.4, 1])
+    col_l1, col_l2, col_l3 = st.columns([0.45, 2.2, 0.45])
 
     with col_l2:
 
-        arm_p = find_armoiries_path()
+        rendre_banniere_saphir(
+            titre="Ligue de billard du Saphir — Boule en main",
+            sous_titre="Accès à l'horaire, à la feuille de match et aux classements officiels",
+            description="On ne garantit pas les victoires, mais on garantit les horaires.",
+            image_rel="billardv2.jpg",
+            hauteur_min="165px",
+            avec_armoiries=True,
+            avec_ball=True,
+        )
 
-        if arm_p and os.path.isfile(arm_p):
-
-            col_img1, col_img2, col_img3 = st.columns([1, 1.2, 1])
-
-            with col_img2:
-
-                st.image(arm_p, width=130)
-
-        else:
-
-            b64_logo_login = charger_armoiries_base64((220, 220))
-
-            if b64_logo_login:
-
-                col_img1, col_img2, col_img3 = st.columns([1, 1.2, 1])
-
-                with col_img2:
-
-                    st.image(b64_logo_login, width=130)
-
-
-
-        st.markdown("<div style='text-align: center; margin-top: 5px;'>", unsafe_allow_html=True)
-
-        st.title("🎱 Ligue de billard Boule en main")
-
-        st.subheader("Accès à la feuille de match et aux résultats")
-
-        st.markdown("Veuillez choisir votre mode d'accès ci-dessous.")
-
-        st.markdown("</div>", unsafe_allow_html=True)
+        # Galerie 4 cartes visuelles inspirées de #zone-centrale sur saphirbillard.com
+        _img_c1 = charger_image_saphir_base64("billard3.jpg", (520, 260), "JPEG", 82)
+        _img_c2 = charger_image_saphir_base64("billard2.jpg", (520, 260), "JPEG", 82)
+        _img_c3 = charger_image_saphir_base64("billard5.jpg", (520, 260), "JPEG", 82)
+        _img_c4 = charger_image_saphir_base64("billard4.jpg", (520, 260), "JPEG", 82)
+        _cards_data = [
+            (_img_c1, "📅 Horaire"),
+            (_img_c2, "🎱 Feuille 3v3"),
+            (_img_c3, "📈 Classements"),
+            (_img_c4, "🏆 Tournois"),
+        ]
+        _cards_html = "".join(
+            f'<div class="saphir-photo-card" style="background-image:url(\'{u}\');"><span class="saphir-photo-pill">{lbl}</span></div>'
+            for u, lbl in _cards_data if u
+        )
+        if _cards_html:
+            st.markdown(f'<div class="saphir-photo-grid">{_cards_html}</div>', unsafe_allow_html=True)
 
         with st.container(border=True):
 
@@ -35780,35 +36092,27 @@ noms_equipes = list(equipes_disponibles.keys())
 
 # --- ENTÊTE DU SITE WEB DE RÉFÉRENCE ---
 
-arm_path_header = find_armoiries_path()
-has_arm = bool(arm_path_header and os.path.isfile(arm_path_header))
-
-if has_arm or charger_armoiries_base64((140, 140)):
-
-    col_hd_logo, col_hd_txt = st.columns([0.10, 0.90])
-
-    with col_hd_logo:
-
-        if has_arm:
-            st.image(arm_path_header, width=75)
-        else:
-            st.image(charger_armoiries_base64((140, 140)), width=75)
-
-    with col_hd_txt:
-
-        st.title("🎱 Ligue de billard Boule en main")
-
-        st.subheader("Application de saisie des résultats - Format 3 contre 3")
-
-        st.markdown("*Plateforme officielle de gestion des matchs, de la cédule et des présences.*")
-
-else:
-
-    st.title("🎱 Ligue de billard Boule en main")
-
-    st.subheader("Application de saisie des résultats - Format 3 contre 3")
-
-    st.markdown("*Plateforme officielle de gestion des matchs, de la cédule et des présences.*")
+_rencontre_hd = determiner_match_du_jour()
+_d_hd = _rencontre_hd.get("date_match") if _rencontre_hd else datetime.today().date()
+_no_sais_hd, _type_sais_hd = calculer_numero_saison(_d_hd)
+_sem_hd = (_rencontre_hd.get("semaine") if _rencontre_hd else "") or f"Semaine {calculer_semaine_saison(_d_hd)}"
+_role_hd = "🛡️ Administrateur" if st.session_state.get("est_admin", False) else "👁️ Spectateur"
+_badge_hd_html = (
+    "<div style='display:flex; flex-direction:column; gap:6px; align-items:flex-end;'>"
+    f"<span style='background:rgba(0,151,167,0.88); color:#ffffff; padding:5px 12px; border-radius:999px; font-size:12.5px; font-weight:800; border:1px solid rgba(255,255,255,0.35);'>🏆 Saison {_no_sais_hd} • {_sem_hd}</span>"
+    f"<span style='background:rgba(15,23,42,0.75); color:#E0F7FA; padding:4px 11px; border-radius:999px; font-size:12px; font-weight:700; border:1px solid rgba(178,235,242,0.4);'>{_role_hd}</span>"
+    "</div>"
+)
+rendre_banniere_saphir(
+    titre="Ligue de billard du Saphir — Boule en main",
+    sous_titre="Feuille de match 3 contre 3, horaire officiel, classements & tournois",
+    description="Identité visuelle inspirée de saphirbillard.com • Salle Le Saphir",
+    image_rel="billardv2.jpg",
+    hauteur_min="126px",
+    avec_armoiries=True,
+    avec_ball=True,
+    badge_droit_html=_badge_hd_html,
+)
 
 
 
@@ -36652,27 +36956,43 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
             if equipe_vacante_semaine:
                 break
 
-    st.markdown("### 📅 Horaire officiel de la saison")
+    rendre_banniere_saphir(
+        titre="Horaire officiel de la saison",
+        sous_titre=f"Début : {d_deb_horaire.day} {mois_fr_map.get(d_deb_horaire.month, '')} {d_deb_horaire.year} • Fin prévue : {d_fin_horaire.day} {mois_fr_map.get(d_fin_horaire.month, '')} {d_fin_horaire.year}",
+        image_rel="billard3.jpg",
+        avec_armoiries=False,
+        avec_ball=True,
+        badge_droit_html=f"<span style='background:rgba(0,151,167,0.9); color:#ffffff; padding:6px 13px; border-radius:999px; font-size:12.5px; font-weight:800; border:1px solid rgba(255,255,255,0.4);'>📅 {_html.escape(semaine_courante)}</span>",
+        compact=True,
+    )
     txt_vac_cap = f" • ⏸️ **Semaine vacante :** `{equipe_vacante_semaine}`" if equipe_vacante_semaine else ""
     st.caption(
-        f"🗓️ **Début de la saison :** {d_deb_horaire.day} {mois_fr_map.get(d_deb_horaire.month, '')} {d_deb_horaire.year} • "
-        f"**Fin prévue :** {d_fin_horaire.day} {mois_fr_map.get(d_fin_horaire.month, '')} {d_fin_horaire.year} • "
-        f"**Semaine courante :** `{semaine_courante}`{txt_vac_cap} *(La création et l'édition de l'horaire s'effectuent dans **⚙️ Administration → 🗓️ Saison**)*"
+        f"🗓️ **Semaine courante :** `{semaine_courante}`{txt_vac_cap} *(La création et l'édition de l'horaire s'effectuent dans **⚙️ Administration → 🗓️ Saison**)*"
     )
 
     if rencontre_jour:
-        statut_j = "🟢 **Match programmé aujourd'hui**" if rencontre_jour.get("est_aujourdhui") else "🔜 **Prochain match au calendrier**"
-        info_vac_txt = f" • ⏸️ *Équipe vacante (exemptée) :* **{equipe_vacante_semaine}**" if equipe_vacante_semaine else ""
-        st.info(
-            f"{statut_j} (**{semaine_courante}** — {rencontre_jour.get('date_texte', '')}) : "
-            f"**{rencontre_jour.get('receveur', '')}** (Receveur) vs **{rencontre_jour.get('visiteur', '')}** (Visiteur){info_vac_txt}"
+        statut_lbl = "🟢 Match programmé aujourd'hui" if rencontre_jour.get("est_aujourdhui") else "🔜 Prochain match au calendrier"
+        rec_j = str(rencontre_jour.get("receveur", "") or "")
+        vis_j = str(rencontre_jour.get("visiteur", "") or "")
+        logo_rec_j = html_ecusson_equipe(rec_j, taille=42)
+        logo_vis_j = html_ecusson_equipe(vis_j, taille=42)
+        vac_badge_j = f"<div style='margin-top:6px; font-size:12px; color:#b45309; font-weight:700;'>⏸️ Équipe vacante (exemptée) : {_html.escape(equipe_vacante_semaine)}</div>" if equipe_vacante_semaine else ""
+        st.markdown(
+            f"<div class='saphir-light-card' style='background:linear-gradient(135deg, #ffffff 0%, #E0F7FA 100%); border:1.5px solid #0097A7; border-left:5px solid #0097A7; border-radius:12px; padding:12px 16px; margin:6px 0 12px 0; box-shadow:0 3px 10px rgba(0,96,100,0.10); color-scheme:light;'>"
+            f"<div style='font-size:12.5px; font-weight:800; color:#006064; text-transform:uppercase; letter-spacing:0.3px; margin-bottom:6px;'>{_html.escape(statut_lbl)} • {_html.escape(semaine_courante)} ({_html.escape(str(rencontre_jour.get('date_texte', '')))})</div>"
+            f"<div style='display:flex; align-items:center; gap:12px; flex-wrap:wrap;'>"
+            f"<span style='display:inline-flex; align-items:center; gap:7px; font-size:16px; font-weight:800; color:#006064;'>{logo_rec_j}{_html.escape(rec_j)} <span style='font-size:11.5px; color:#475569; font-weight:600;'>(Receveur)</span></span>"
+            f"<span style='background:#0097A7; color:#ffffff !important; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:800;'>VS</span>"
+            f"<span style='display:inline-flex; align-items:center; gap:7px; font-size:16px; font-weight:800; color:#006064;'>{logo_vis_j}{_html.escape(vis_j)} <span style='font-size:11.5px; color:#475569; font-weight:600;'>(Visiteur)</span></span>"
+            f"</div>{vac_badge_j}</div>",
+            unsafe_allow_html=True,
         )
 
     if not lignes_horaire:
         st.warning("Aucune semaine n'est actuellement définie dans l'horaire de la saison.")
         return
 
-    # Construction du tableau HTML avec soulignement et mise en évidence de la semaine courante
+    # Construction du tableau HTML aux couleurs Saphir (#0097A7, #E0F7FA, #B2DFDB) avec mise en évidence de la semaine courante
     a_match_5 = any(isinstance(r, list) and len(r) > 5 and str(r[5]).strip() not in ("", "—", "-") for r in lignes_horaire)
     a_match_6 = any(isinstance(r, list) and len(r) > 6 and str(r[6]).strip() not in ("", "—", "-") for r in lignes_horaire)
 
@@ -36692,7 +37012,7 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
         colonnes_h.append("Match 6")
 
     ths_html = "".join(
-        f'<th style="background-color:#0b3c5d; color:#ffffff; font-weight:700; padding:9px 10px; border:1px solid #334155; text-align:left; font-size:13.5px;">{_html.escape(c)}</th>'
+        f'<th style="background-color:#0097A7 !important; color:#ffffff !important; font-weight:800; padding:10px 10px; border-bottom:2.5px solid #f59e0b; border-right:1px solid rgba(255,255,255,0.22); text-align:left; font-size:13.5px;">{_html.escape(c)}</th>'
         for c in colonnes_h
     )
 
@@ -36703,8 +37023,8 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
         sem_lbl = str(row[0]).strip() if len(row) > 0 else f"Semaine {idx_r + 1}"
         est_sem_courante = (sem_lbl.strip().lower() == semaine_courante.strip().lower())
 
-        bg_row = "linear-gradient(90deg, rgba(14,165,233,0.30), rgba(30,58,138,0.45))" if est_sem_courante else ("#0f172a" if idx_r % 2 == 0 else "#1e293b")
-        border_row = "2px solid #38bdf8" if est_sem_courante else "1px solid #334155"
+        bg_row = "linear-gradient(90deg, #B2EBF2 0%, #E0F7FA 100%)" if est_sem_courante else ("#ffffff" if idx_r % 2 == 0 else "#E0F7FA")
+        border_row = "2.5px solid #0097A7" if est_sem_courante else "1px solid #B2DFDB"
 
         valeurs_cells = [
             sem_lbl,
@@ -36724,12 +37044,12 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
             if c_i == 0:
                 if est_sem_courante:
                     contenu_td = (
-                        f'<div style="text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; font-weight:800; color:#7dd3fc;">'
+                        f'<div style="text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px; font-weight:800; color:#006064;">'
                         f'👉 {val_esc}</div>'
-                        f'<div style="margin-top:4px;"><span style="display:inline-block; background:#0284c7; color:#ffffff; font-size:11px; font-weight:700; padding:1px 6px; border-radius:99px;">En cours</span></div>'
+                        f'<div style="margin-top:4px;"><span style="display:inline-block; background:#0097A7; color:#ffffff; font-size:11px; font-weight:800; padding:2px 7px; border-radius:99px;">En cours</span></div>'
                     )
                 else:
-                    contenu_td = f'<div style="font-weight:700; color:#e2e8f0; font-size:13.5px;">{val_esc}</div>'
+                    contenu_td = f'<div style="font-weight:800; color:#006064; font-size:13.5px;">{val_esc}</div>'
             else:
                 # Séparer la date et les équipes si la cellule correspond à un match
                 parsed_cell = parser_ligne_horaire_match(val_c)
@@ -36742,21 +37062,21 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
 
                     if est_sem_courante:
                         est_match_jour = bool(match_courant_txt and val_c.strip().lower() == match_courant_txt.lower())
-                        couleur_eq = "#fde047" if est_match_jour else "#38bdf8"
-                        couleur_dt = "#fef08a" if est_match_jour else "#e2e8f0"
-                        badge_direct = ' <span style="background:#eab308; color:#0f172a; font-size:10.5px; font-weight:800; padding:1px 5px; border-radius:4px; margin-left:3px;">Aujourd\'hui</span>' if est_match_jour else ''
+                        couleur_eq = "#92400e" if est_match_jour else "#006064"
+                        couleur_dt = "#b45309" if est_match_jour else "#0f172a"
+                        badge_direct = ' <span style="background:#f59e0b; color:#0f172a; font-size:10.5px; font-weight:800; padding:1px 6px; border-radius:4px; margin-left:3px;">Aujourd\'hui</span>' if est_match_jour else ''
                         contenu_td = (
                             f'<div style="font-size:12.5px; font-weight:700; color:{couleur_dt}; margin-bottom:3px; text-decoration:underline; text-decoration-thickness:1.5px; text-underline-offset:2px;">'
                             f'📅 { _html.escape(date_part) }{badge_direct}</div>'
                             f'<div style="font-size:13.5px; font-weight:800; color:{couleur_eq}; text-decoration:underline; text-decoration-thickness:2px; text-underline-offset:3px;">'
-                            f'{_html.escape(rec_nom)} <span style="font-size:11px; font-weight:600; color:#94a3b8; text-decoration:none;">vs</span> {_html.escape(vis_nom)}</div>'
+                            f'{_html.escape(rec_nom)} <span style="font-size:11px; font-weight:700; color:#475569; text-decoration:none;">vs</span> {_html.escape(vis_nom)}</div>'
                         )
                     else:
                         contenu_td = (
-                            f'<div style="font-size:12px; font-weight:600; color:#94a3b8; margin-bottom:2px;">'
+                            f'<div style="font-size:12px; font-weight:600; color:#475569; margin-bottom:2px;">'
                             f'📅 {_html.escape(date_part)}</div>'
-                            f'<div style="font-size:13.5px; font-weight:700; color:#f8fafc;">'
-                            f'{_html.escape(rec_nom)} <span style="font-size:11px; font-weight:500; color:#64748b;">vs</span> {_html.escape(vis_nom)}</div>'
+                            f'<div style="font-size:13.5px; font-weight:700; color:#0f172a;">'
+                            f'{_html.escape(rec_nom)} <span style="font-size:11px; font-weight:600; color:#64748b;">vs</span> {_html.escape(vis_nom)}</div>'
                         )
                 elif "vacant" in val_c.lower() or "exempt" in val_c.lower() or "bye" in val_c.lower():
                     # Semaine vacante / équipe exemptée
@@ -36764,33 +37084,33 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                     nom_vac_cell = m_eq_val.group(1).strip() if m_eq_val else val_c.replace("Semaine vacante", "").replace(":", "").strip()
                     if est_sem_courante:
                         contenu_td = (
-                            f'<div style="font-size:12px; font-weight:700; color:#fde047; background:rgba(234,179,8,0.20); border:1.5px solid #eab308; border-radius:6px; padding:4px 6px; text-align:center;">'
-                            f'⏸️ Semaine vacante en cours<br><span style="color:#ffffff; font-weight:800; font-size:13.5px;">{_html.escape(nom_vac_cell)}</span></div>'
+                            f'<div style="font-size:12px; font-weight:700; color:#92400e; background:rgba(245,158,11,0.22); border:1.5px solid #f59e0b; border-radius:6px; padding:4px 6px; text-align:center;">'
+                            f'⏸️ Semaine vacante en cours<br><span style="color:#0f172a; font-weight:800; font-size:13.5px;">{_html.escape(nom_vac_cell)}</span></div>'
                         )
                     else:
                         contenu_td = (
-                            f'<div style="font-size:12px; font-weight:600; color:#fbbf24; background:rgba(245,158,11,0.10); border:1px dashed #d97706; border-radius:6px; padding:4px 6px; text-align:center;">'
-                            f'⏸️ Semaine vacante<br><span style="color:#e2e8f0; font-weight:700; font-size:13px;">{_html.escape(nom_vac_cell)}</span></div>'
+                            f'<div style="font-size:12px; font-weight:600; color:#b45309; background:rgba(245,158,11,0.12); border:1px dashed #d97706; border-radius:6px; padding:4px 6px; text-align:center;">'
+                            f'⏸️ Semaine vacante<br><span style="color:#0f172a; font-weight:700; font-size:13px;">{_html.escape(nom_vac_cell)}</span></div>'
                         )
                 elif val_c in ("—", "-", ""):
                     contenu_td = '<div style="color:#64748b; font-size:13px; text-align:center;">—</div>'
                 else:
-                    contenu_td = f'<div style="font-size:13px; color:#cbd5e1;">{val_esc}</div>'
+                    contenu_td = f'<div style="font-size:13px; color:#0f172a;">{val_esc}</div>'
 
             if est_sem_courante:
                 tds_row.append(
-                    f'<td style="padding:9px 10px; border-top:{border_row}; border-bottom:{border_row}; border-left:1px solid #38bdf8; border-right:1px solid #38bdf8; vertical-align:middle;">{contenu_td}</td>'
+                    f'<td style="padding:9px 10px; border-top:{border_row}; border-bottom:{border_row}; border-left:1px solid #0097A7; border-right:1px solid #0097A7; vertical-align:middle;">{contenu_td}</td>'
                 )
             else:
                 tds_row.append(
-                    f'<td style="padding:8px 10px; border:1px solid #334155; vertical-align:middle;">{contenu_td}</td>'
+                    f'<td style="padding:8px 10px; border:1px solid #B2DFDB; vertical-align:middle;">{contenu_td}</td>'
                 )
 
         trs_html.append(f'<tr style="background:{bg_row};">{"".join(tds_row)}</tr>')
 
     html_table_horaire = (
-        '<div style="width:100%; overflow-x:auto; margin:6px 0 12px 0;">'
-        '<table style="width:100%; border-collapse:collapse; font-family:inherit; background-color:#0f172a; border-radius:8px; overflow:hidden;">'
+        '<div class="saphir-table-wrap" style="width:100%; overflow-x:auto; margin:6px 0 12px 0; border:1.5px solid #0097A7; border-radius:10px; background-color:#ffffff !important; color-scheme:light !important;">'
+        '<table style="width:100%; border-collapse:collapse; font-family:inherit; background-color:#ffffff !important; border-radius:8px; overflow:hidden;">'
         f'<thead><tr>{ths_html}</tr></thead>'
         f'<tbody>{"".join(trs_html)}</tbody>'
         '</table></div>'
@@ -37097,7 +37417,17 @@ def _restaurer_etat_widgets_feuille():
 
 def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_session_id, noms_equipes, equipes_disponibles):
     """Affiche la barre latérale permanente (Paramètres du Match, Jukebox, Déconnexion) et prépare les données d alignement."""
-    # --- BARRE LATÉRALE : SÉLECTION DU MATCH ET JOUEURS ---
+    # --- BARRE LATÉRALE : EN-TÊTE SAPHIR & SÉLECTION DU MATCH ---
+    _sb_ball_uri = charger_image_saphir_base64("ball.png", (72, 72), "PNG")
+    _sb_ball_tag = f"<img src='{_sb_ball_uri}' style='width:28px; height:28px; object-fit:contain;' />" if _sb_ball_uri else "🎱"
+    st.sidebar.markdown(
+        f"<div style='display:flex; align-items:center; gap:9px; background:linear-gradient(135deg, #263238 0%, #006064 100%); padding:9px 12px; border-radius:10px; border-bottom:3px solid #0097A7; margin-bottom:10px;'>"
+        f"{_sb_ball_tag}"
+        f"<div><div style='color:#ffffff; font-weight:800; font-size:14px; line-height:1.1;'>Ligue du Saphir</div>"
+        f"<div style='color:#B2EBF2; font-size:11px; font-weight:600;'>saphirbillard.com</div></div>"
+        f"</div>",
+        unsafe_allow_html=True,
+    )
 
     st.sidebar.header("📋 Paramètres du Match")
 
@@ -38545,6 +38875,14 @@ _onglet_principal_precedent = st.session_state.get("_dernier_onglet_principal_vu
 st.session_state["_dernier_onglet_principal_vu"] = onglet_actif
 
 if onglet_actif == "🎱 Feuille de match & Consultation":
+    rendre_banniere_saphir(
+        titre="Feuille de match officielle & Consultation",
+        sous_titre=f"{equipe_receveur} vs {equipe_visiteur} • Format 3 contre 3 — Jeu au 8",
+        image_rel="billard2.jpg",
+        avec_armoiries=False,
+        avec_ball=True,
+        compact=True,
+    )
     _restaurer_etat_widgets_feuille()
     if absents_detectes:
         st.warning(f"⚠️ **Joueur(s) absent(s) :** {', '.join(absents_detectes)}. Leurs scores de défaut sont automatiquement appliqués dans leurs manches respectives.")
@@ -40369,7 +40707,12 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                         st.caption("🔵 ÉQUIPE RECEVEUSE (🏠)")
 
-                        st.subheader(equipe_receveur)
+                        import html as _html_sb
+                        _logo_rec_sb = html_ecusson_equipe(equipe_receveur, taille=42)
+                        if _logo_rec_sb:
+                            st.markdown(f"<div style='display:flex; align-items:center; gap:9px; margin:2px 0 6px 0;'>{_logo_rec_sb}<span style='font-size:1.35rem; font-weight:800;'>{_html_sb.escape(str(equipe_receveur))}</span></div>", unsafe_allow_html=True)
+                        else:
+                            st.subheader(equipe_receveur)
 
                         st.metric("Total", f"{total_pts_receveur} pts")
 
@@ -40385,7 +40728,11 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                         st.caption("🟠 ÉQUIPE VISITEUSE (🚗)")
 
-                        st.subheader(equipe_visiteur)
+                        _logo_vis_sb = html_ecusson_equipe(equipe_visiteur, taille=42)
+                        if _logo_vis_sb:
+                            st.markdown(f"<div style='display:flex; align-items:center; gap:9px; margin:2px 0 6px 0;'>{_logo_vis_sb}<span style='font-size:1.35rem; font-weight:800;'>{_html_sb.escape(str(equipe_visiteur))}</span></div>", unsafe_allow_html=True)
+                        else:
+                            st.subheader(equipe_visiteur)
 
                         st.metric("Total", f"{total_pts_visiteur} pts")
 

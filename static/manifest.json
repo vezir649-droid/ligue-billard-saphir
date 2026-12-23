@@ -4,8 +4,8 @@
   "description": "Application officielle de gestion des matchs et tournois de billard",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0b3c5d",
-  "theme_color": "#0b3c5d",
+  "background_color": "#263238",
+  "theme_color": "#0097A7",
   "icons": [
     {
       "src": "app/static/icon-192.png",
