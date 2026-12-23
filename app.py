@@ -480,20 +480,23 @@ def rendre_banniere_saphir(
 
     right_html = f'<div style="flex-shrink:0;">{badge_droit_html}</div>' if badge_droit_html else ""
 
-    html_banner = f"""
-    <div class="saphir-hero-banner" style="{bg_style} min-height:{min_h}; padding:{pad}; border-radius:14px; border:1px solid rgba(0, 151, 167, 0.45); border-bottom:4px solid #0097A7; box-shadow:0 6px 20px rgba(0, 60, 70, 0.28); display:flex; align-items:center; justify-content:space-between; gap:18px; flex-wrap:wrap; margin-bottom:14px;">
-        <div style="display:flex; align-items:center; gap:16px; flex:1; min-width:240px;">
-            {logos_html}
-            <div>
-                <div style="font-family:'Karla','Open Sans',sans-serif; font-size:{titre_sz}; font-weight:800; color:#ffffff; line-height:1.15; letter-spacing:0.2px; text-shadow:0 2px 6px rgba(0,0,0,0.55);">{_html.escape(titre)}</div>
-                {bars_html}
-                {sub_html}
-                {desc_html}
-            </div>
-        </div>
-        {right_html}
-    </div>
-    """
+    html_banner = (
+        f'<div class="saphir-hero-banner" style="{bg_style} min-height:{min_h}; padding:{pad}; border-radius:14px; '
+        f'border:1px solid rgba(0, 151, 167, 0.45); border-bottom:4px solid #0097A7; '
+        f'box-shadow:0 6px 20px rgba(0, 60, 70, 0.28); display:flex; align-items:center; '
+        f'justify-content:space-between; gap:18px; flex-wrap:wrap; margin-bottom:14px;">'
+        f'<div style="display:flex; align-items:center; gap:16px; flex:1; min-width:240px;">'
+        f'{logos_html}'
+        f'<div>'
+        f'<div style="font-family:\'Karla\',\'Open Sans\',sans-serif; font-size:{titre_sz}; font-weight:800; color:#ffffff; line-height:1.15; letter-spacing:0.2px; text-shadow:0 2px 6px rgba(0,0,0,0.55);">{_html.escape(titre)}</div>'
+        f'{bars_html}'
+        f'{sub_html}'
+        f'{desc_html}'
+        f'</div>'
+        f'</div>'
+        f'{right_html}'
+        f'</div>'
+    )
     st.markdown(html_banner, unsafe_allow_html=True)
 
 
