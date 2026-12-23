@@ -7262,7 +7262,9 @@ def charger_horaire_json(num_saison=None):
 
 
 def sauvegarder_horaire_json(lignes_horaire, num_saison=None, ecraser_principal=True):
-    """Enregistre le calendrier des rencontres dans horaire_saison_X.json et optionnellement horaire_saphir.json (saison active), et synchronise sur GitHub."""
+    """Enregistre le calendrier des rencontres dans horaire_saison_X.json et optionnellement horaire_saphir.json (saison active),
+    met à jour la saison active en session, et synchronise avec PostgreSQL local / GitHub.
+    """
     if not lignes_horaire:
         return False
 
@@ -7278,6 +7280,11 @@ def sauvegarder_horaire_json(lignes_horaire, num_saison=None, ecraser_principal=
         except Exception:
             num_saison = 1
 
+    try:
+        num_saison = int(num_saison)
+    except Exception:
+        num_saison = 1
+
     fichier_saison = obtenir_chemin_horaire_saison(num_saison)
     fichiers_a_ecrire = []
     if ecraser_principal:
@@ -7285,29 +7292,49 @@ def sauvegarder_horaire_json(lignes_horaire, num_saison=None, ecraser_principal=
     if fichier_saison not in fichiers_a_ecrire:
         fichiers_a_ecrire.append(fichier_saison)
 
-    succes = True
     try:
+        mode_h = obtenir_mode_stockage()
         for f_p in fichiers_a_ecrire:
             with open(f_p, "w", encoding="utf-8") as f:
                 json.dump(lignes_horaire, f, indent=2, ensure_ascii=False)
             cle_cache = f"horaire_json_{os.path.basename(f_p)}"
             _ecrire_cache_fichier(cle_cache, f_p, lignes_horaire)
-            declencher_sync_github_arriere_plan(
-                delai=1.0,
-                commit_prefix=f"Sauvegarde {os.path.basename(f_p)} ({len(lignes_horaire)} rencontres - Saison {num_saison})",
-                filepath=f_p
-            )
+            commit_msg_h = f"Sauvegarde {os.path.basename(f_p)} ({len(lignes_horaire)} rencontres - Saison {num_saison})"
+            if mode_h in ("postgres_local", "postgres_github"):
+                try:
+                    synchroniser_fichier_postgres_local(f_p, commit_msg_h)
+                except Exception:
+                    pass
+            if mode_h in ("postgres_github", "github"):
+                declencher_sync_github_arriere_plan(
+                    delai=1.0,
+                    commit_prefix=commit_msg_h,
+                    filepath=f_p,
+                )
+        # Synchroniser immédiatement la saison active en session pour éviter d'afficher un ancien fichier horaire_saison_X.json
+        if ecraser_principal:
+            try:
+                st.session_state["saison_active_selectionnee"] = num_saison
+            except Exception:
+                pass
         return True
     except Exception:
         return False
 
+
+def _premier_lundi_du_mois(annee, mois):
+    """Retourne la date du premier lundi d'un mois donné."""
+    d1 = date(int(annee), int(mois), 1)
+    decal = (0 - d1.weekday()) % 7
+    return d1 + timedelta(days=decal)
 
 
 def deduire_date_debut_saison_depuis_horaire(lignes_horaire=None):
     """Déduit la date de début de la saison (Lundi de la Semaine 1) à partir de horaire_saphir.json."""
     if not lignes_horaire:
         lignes_horaire = charger_horaire_json()
-    annee_courante = datetime.today().year
+    today_d = datetime.today().date()
+    annee_courante = today_d.year
     for idx_r, row in enumerate(lignes_horaire or []):
         if not isinstance(row, list) or len(row) < 2:
             continue
@@ -7323,9 +7350,12 @@ def deduire_date_debut_saison_depuis_horaire(lignes_horaire=None):
                     return d_sem1
                 except Exception:
                     pass
-    if datetime.today().month >= 7:
-        return date(annee_courante, 9, 7)
-    return date(annee_courante, 1, 5)
+    # Fallback intelligent vers la saison pertinente (jamais janvier passé si on est au printemps/été)
+    if today_d.month <= 2:
+        return _premier_lundi_du_mois(annee_courante, 1)
+    if today_d.month <= 10:
+        return _premier_lundi_du_mois(annee_courante, 9)
+    return _premier_lundi_du_mois(annee_courante + 1, 1)
 
 
 def _normaliser_registre_joueurs(items):
@@ -7678,14 +7708,21 @@ def charger_config_saison():
 
 
 def sauvegarder_config_saison(cfg):
-    """Sauvegarde la configuration de saison dans config_saison.json et synchronise sur GitHub."""
+    """Sauvegarde la configuration de saison dans config_saison.json et synchronise sur PostgreSQL local / GitHub."""
     if not isinstance(cfg, dict):
         return False
     try:
         with open(CONFIG_SAISON_FILE, "w", encoding="utf-8") as f:
             json.dump(cfg, f, indent=2, ensure_ascii=False)
         _ecrire_cache_fichier("config_saison", CONFIG_SAISON_FILE, cfg)
-        declencher_sync_github_arriere_plan(delai=1.0, commit_prefix="Sauvegarde config_saison.json", filepath=CONFIG_SAISON_FILE)
+        mode_cfg = obtenir_mode_stockage()
+        if mode_cfg in ("postgres_local", "postgres_github"):
+            try:
+                synchroniser_fichier_postgres_local(CONFIG_SAISON_FILE, "Sauvegarde config_saison.json")
+            except Exception:
+                pass
+        if mode_cfg in ("postgres_github", "github"):
+            declencher_sync_github_arriere_plan(delai=1.0, commit_prefix="Sauvegarde config_saison.json", filepath=CONFIG_SAISON_FILE)
         return True
     except Exception:
         return False
@@ -8196,6 +8233,8 @@ def generer_horaire_saison_selon_prerequis(
     import itertools
     import random
 
+    if isinstance(date_debut_saison, (list, tuple)) and date_debut_saison:
+        date_debut_saison = date_debut_saison[0]
     if isinstance(date_debut_saison, str):
         try:
             date_debut_saison = datetime.strptime(date_debut_saison.strip(), "%Y-%m-%d").date()
@@ -39614,20 +39653,33 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             step=1,
             key=f"{key_prefix}_nb_sem_input"
         )
+
+    # Normaliser la date courante sélectionnée dans le sélecteur pour l'utiliser de manière fiable partout ci-dessous
+    d_sel_live = nouv_date_deb[0] if isinstance(nouv_date_deb, (list, tuple)) and nouv_date_deb else nouv_date_deb
+    if isinstance(d_sel_live, datetime):
+        d_sel_live = d_sel_live.date()
+    elif not isinstance(d_sel_live, date):
+        d_sel_live = date_deb_init
+    d_sel_lundi = d_sel_live - timedelta(days=d_sel_live.weekday()) if d_sel_live.weekday() != 0 else d_sel_live
+    txt_sel_live_fr = f"{d_sel_lundi.day} {mois_fr_map.get(d_sel_lundi.month, '')} {d_sel_lundi.year}"
+
     with col_d3:
         st.write("")
         if st.button("💾 Enregistrer le début de saison & recalculer les dates", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_date_deb"):
-            date_deb_save = nouv_date_deb
-            if date_deb_save.weekday() != 0:
-                date_deb_save = date_deb_save - timedelta(days=date_deb_save.weekday())
+            date_deb_save = d_sel_lundi
+            num_s_save, _ = calculer_numero_saison(date_deb_save)
             cfg_s["date_debut_saison"] = date_deb_save.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = int(nouv_nb_sem)
             sauvegarder_config_saison(cfg_s)
             lignes_recalc = recalculer_dates_horaire_depuis_debut(date_deb_save, charger_horaire_json(), int(nouv_nb_sem))
-            sauvegarder_horaire_json(lignes_recalc)
+            sauvegarder_horaire_json(lignes_recalc, num_saison=num_s_save, ecraser_principal=True)
+            st.session_state.pop(f"{key_prefix}_date_debut_input", None)
             st.success(f"✅ Date de début enregistrée ({date_deb_save.strftime('%d/%m/%Y')}) et dates de l'horaire mises à jour sur {int(nouv_nb_sem)} semaines !")
             time.sleep(0.7)
             st.rerun()
+
+    if d_sel_live.weekday() != 0:
+        st.caption(f"ℹ️ Le {d_sel_live.day} {mois_fr_map.get(d_sel_live.month, '')} n'est pas un lundi : la Semaine 1 sera alignée sur le **lundi {txt_sel_live_fr}**.")
 
     st.divider()
     if len(equipes_actuelles) % 2 == 1:
@@ -39641,13 +39693,13 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     col_sim, col_gen1, col_gen2 = st.columns([1.3, 1.4, 1.3] if afficher_reset_historique else [1.2, 1.5, 0.01])
     with col_sim:
         if st.button(
-            "🧪 Simuler l'horaire (sans enregistrer)",
+            f"🧪 Simuler l'horaire (dès le {txt_sel_live_fr})",
             use_container_width=True,
             key=f"{key_prefix}_btn_simuler_horaire",
             disabled=not (ok_date and ok_joueurs and ok_equipes)
         ):
-            d_cible = st.session_state.get(f"{key_prefix}_date_debut_input", date_deb_init)
-            n_sem_cible = int(st.session_state.get(f"{key_prefix}_nb_sem_input", nb_sem_init))
+            d_cible = d_sel_lundi
+            n_sem_cible = int(nouv_nb_sem)
             sim_lignes, sim_conflits, sim_rapport = generer_horaire_saison_selon_prerequis(
                 d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
             )
@@ -39666,28 +39718,30 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
 
     with col_gen1:
         if st.button(
-            f"⚡ Générer l'horaire officiel ({int(nouv_nb_sem)} sem.)",
+            f"⚡ Générer l'horaire officiel ({txt_sel_live_fr} • {int(nouv_nb_sem)} sem.)",
             type="primary",
             use_container_width=True,
             key=f"{key_prefix}_btn_gen_horaire_complet",
             disabled=not (ok_date and ok_joueurs and ok_equipes)
         ):
-            d_cible = st.session_state.get(f"{key_prefix}_date_debut_input", date_deb_init)
-            n_sem_cible = int(st.session_state.get(f"{key_prefix}_nb_sem_input", nb_sem_init))
+            d_cible = d_sel_lundi
+            n_sem_cible = int(nouv_nb_sem)
             nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
                 d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
             )
             n_sem_reelles = len(nouvelles_lignes_gen)
             d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
+            num_s_gen, _ = calculer_numero_saison(d_alignee)
             cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = n_sem_reelles
             sauvegarder_config_saison(cfg_s)
-            if sauvegarder_horaire_json(nouvelles_lignes_gen, ecraser_principal=True):
+            if sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True):
+                st.session_state.pop(f"{key_prefix}_date_debut_input", None)
                 st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
                     "rapport": rapport_gen,
                     "conflits": conflits_gen,
                     "nb_semaines": n_sem_reelles,
-                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines généré et enregistré avec succès !",
+                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines généré à partir du **{txt_sel_live_fr}** (Saison {num_s_gen}) et enregistré avec succès !",
                 }
                 st.rerun()
 
@@ -39696,27 +39750,29 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             with st.popover("🚨 Démarrer une nouvelle saison (Générer + Reset)", use_container_width=True):
                 st.markdown("### ⚠️ Démarrer une nouvelle saison officielle")
                 if not (ok_date and ok_joueurs and ok_equipes):
-                    st.error("❌ Veuillez d'abord compléter les 3 prérequis (Date de début, Liste des joueurs inscrits, Liste des équipes).")
+                    st.error("❌ Veuillez d'abord compléter les prérequis (Joueurs inscrits, Équipes, Date de début).")
                 else:
                     st.write(
                         f"Cette action va :\n"
-                        f"1. Enregistrer la date de début de saison (**{txt_deb_fr}**)\n"
+                        f"1. Enregistrer la date de début de saison (**{txt_sel_live_fr}**)\n"
                         f"2. Générer le nouvel horaire officiel de **{int(nouv_nb_sem)} semaines**\n"
                         f"3. Archiver l'historique complet des matchs précédents dans `historique_matchs_saison_X.json`\n"
                         f"4. Réinitialiser l'historique des matchs (`historique_matchs.json`) à zéro pour la nouvelle saison."
                     )
                     if st.button("🔴 Confirmer et démarrer la nouvelle saison", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_new_season"):
-                        d_cible = st.session_state.get(f"{key_prefix}_date_debut_input", date_deb_init)
-                        n_sem_cible = int(st.session_state.get(f"{key_prefix}_nb_sem_input", nb_sem_init))
+                        d_cible = d_sel_lundi
+                        n_sem_cible = int(nouv_nb_sem)
                         nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
                             d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
                         )
                         n_sem_reelles = len(nouvelles_lignes_gen)
                         d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
+                        num_s_gen, _ = calculer_numero_saison(d_alignee)
                         cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
                         cfg_s["nb_semaines"] = n_sem_reelles
                         sauvegarder_config_saison(cfg_s)
-                        sauvegarder_horaire_json(nouvelles_lignes_gen, ecraser_principal=True)
+                        sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True)
+                        st.session_state.pop(f"{key_prefix}_date_debut_input", None)
                         ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison()
                         if not ok_arch:
                             sauvegarder_historique_matchs([], forcer_reset=True)
@@ -39724,7 +39780,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                             "rapport": rapport_gen,
                             "conflits": conflits_gen,
                             "nb_semaines": n_sem_reelles,
-                            "message_succes": f"✅ {msg_arch} — Horaire officiel généré ({n_sem_reelles} semaines).",
+                            "message_succes": f"✅ {msg_arch} — Horaire officiel généré à partir du **{txt_sel_live_fr}** ({n_sem_reelles} semaines).",
                         }
                         st.rerun()
 
@@ -39860,7 +39916,7 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
     st.caption(
         f"🗓️ **Début de la saison :** {d_deb_horaire.day} {mois_fr_map.get(d_deb_horaire.month, '')} {d_deb_horaire.year} • "
         f"**Fin prévue :** {d_fin_horaire.day} {mois_fr_map.get(d_fin_horaire.month, '')} {d_fin_horaire.year} • "
-        f"**Semaine courante :** `{semaine_courante}`{txt_vac_cap} *(La création et l'édition de l'horaire s'effectuent dans **⚙️ Administration → 🗓️ Saison**)*"
+        f"**Semaine courante :** `{semaine_courante}`{txt_vac_cap} *(La création et l'édition de l'horaire s'effectuent dans **⚙️ Administration → 4️⃣ Début de saison & Horaire**)*"
     )
 
     if rencontre_jour:
