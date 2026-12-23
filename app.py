@@ -7688,56 +7688,434 @@ def sauvegarder_config_saison(cfg):
         return False
 
 
-def obtenir_jours_disponibles_equipes(equipes_dict, joueurs_inscrits):
-    """Calcule pour chaque équipe les jours disponibles (0=Lundi, 1=Mardi, 2=Mercredi, 3=Jeudi) selon les contraintes de ses joueurs."""
-    dispo_eq = {eq: {0, 1, 2, 3} for eq in (equipes_dict or {}).keys()}
+def _normaliser_texte_contraintes(texte):
+    """Normalise une chaîne de contraintes en minuscules sans accents."""
+    s = str(texte or "").strip()
+    if not s:
+        return ""
+    s = "".join(
+        c for c in unicodedata.normalize("NFD", s)
+        if unicodedata.category(c) != "Mn"
+    )
+    return s.lower()
+
+
+def _resoudre_date_contrainte_saison(jour_int, mois_int, annee_explicite=None, date_ref=None):
+    """Résout une date (jour, mois) en objet date cohérent avec l'année de début de saison."""
+    if annee_explicite is not None:
+        try:
+            return date(int(annee_explicite), int(mois_int), int(jour_int))
+        except Exception:
+            return None
+    if isinstance(date_ref, datetime):
+        date_ref = date_ref.date()
+    if not isinstance(date_ref, date):
+        date_ref = datetime.today().date()
+    # Choisir l'année la plus proche dans la fenêtre [date_ref - 30j, date_ref + 335j]
+    for y_cand in (date_ref.year, date_ref.year + 1, date_ref.year - 1):
+        try:
+            d_cand = date(y_cand, int(mois_int), int(jour_int))
+            if (date_ref - timedelta(days=30)) <= d_cand <= (date_ref + timedelta(days=335)):
+                return d_cand
+        except Exception:
+            continue
+    try:
+        return date(date_ref.year, int(mois_int), int(jour_int))
+    except Exception:
+        return None
+
+
+def _analyser_contraintes_joueur(j_info, date_ref=None):
+    """Analyse les disponibilités et contraintes (cases L-M-M-J + texte libre) d'un joueur.
+    Ne gère pas les jours fériés : uniquement les contraintes déclarées des joueurs.
+    Retourne un dict : {
+        'jours_indispo': set[int],        # 0=Lundi, 1=Mardi, 2=Mercredi, 3=Jeudi
+        'semaines_indispo': set[int],     # numéros de semaine (1..N)
+        'plages_dates_indispo': list[tuple[date, date]],
+    }
+    """
+    jours_indispo = set()
+    semaines_indispo = set()
+    plages_dates_indispo = []
+
+    if not isinstance(j_info, dict):
+        return {
+            "jours_indispo": jours_indispo,
+            "semaines_indispo": semaines_indispo,
+            "plages_dates_indispo": plages_dates_indispo,
+        }
+
+    # 1. Cases à cocher Lundi..Jeudi
+    for idx_j, cle_j in enumerate(("lundi", "mardi", "mercredi", "jeudi")):
+        if not bool(j_info.get(cle_j, True)):
+            jours_indispo.add(idx_j)
+
+    note_norm = _normaliser_texte_contraintes(j_info.get("contraintes", ""))
+    if not note_norm:
+        return {
+            "jours_indispo": jours_indispo,
+            "semaines_indispo": semaines_indispo,
+            "plages_dates_indispo": plages_dates_indispo,
+        }
+
+    # Patrons de jours de la semaine (attention : 'mar' ne doit pas matcher 'mars')
+    jour_patterns = [
+        (0, r"\b(?:lundis?|lun)\b"),
+        (1, r"\b(?:mardis?|mar)\b"),
+        (2, r"\b(?:mercredis?|mer)\b"),
+        (3, r"\b(?:jeudis?|jeu)\b"),
+    ]
+    jour_any_pat = r"(?:lundis?|lun|mardis?|mar|mercredis?|mer|jeudis?|jeu)"
+
+    def _extraire_jours_dans_segment(seg):
+        trouves = set()
+        for j_idx, pat in jour_patterns:
+            if re.search(pat, seg):
+                trouves.add(j_idx)
+        return trouves
+
+    # Découper en clauses logiques (;, saut de ligne, |, ou point suivi d'espace hors abréviation)
+    clauses = [c.strip() for c in re.split(r"[;\n|]+|(?<!\bsem)\.\s+", note_norm) if c.strip()]
+    for clause in clauses:
+        # 2a. Contraintes positives exclusives ("seulement mardi", "uniquement mardi et jeudi", "mardi seulement", "que le mercredi")
+        m_pos_avant = re.search(
+            rf"\b(?:seulement|uniquement|que(?:\s+les?)?)\s+(?:(?:le|la|les)\s+)?({jour_any_pat}(?:\s*(?:,|/|et|ou)\s*(?:(?:le|la|les)\s+)?{jour_any_pat})*)\b",
+            clause,
+        )
+        m_pos_apres = re.search(
+            rf"\b({jour_any_pat}(?:\s*(?:,|/|et|ou)\s*(?:(?:le|la|les)\s+)?{jour_any_pat})*)\s+(?:seulement|uniquement)\b",
+            clause,
+        )
+        if m_pos_avant:
+            j_autorises = _extraire_jours_dans_segment(m_pos_avant.group(1))
+            if j_autorises:
+                jours_indispo.update({0, 1, 2, 3} - j_autorises)
+        if m_pos_apres:
+            j_autorises = _extraire_jours_dans_segment(m_pos_apres.group(1))
+            if j_autorises:
+                jours_indispo.update({0, 1, 2, 3} - j_autorises)
+
+        # 2b. Contraintes négatives sur les jours ("pas lundi", "pas le lundi et mercredi", "indispo mardi/jeudi", "sauf jeudi", "absent le mardi")
+        for m_neg in re.finditer(
+            rf"\b(?:pas|non|sauf|jamais|indispo(?:nible)?s?|absent(?:e|s)?|impossible|hors)\b"
+            rf"(?:\s+(?:de|du|des|le|la|les|d'|disponible|dispo|les?))*"
+            rf"\s+({jour_any_pat}(?:\s*(?:,|/|et|ou|-)\s*(?:(?:le|la|les|de|du|des|d')\s+)?{jour_any_pat})*)\b",
+            clause,
+        ):
+            jours_indispo.update(_extraire_jours_dans_segment(m_neg.group(1)))
+
+        for m_neg_post in re.finditer(
+            rf"\b({jour_any_pat}(?:\s*(?:,|/|et|ou)\s*(?:(?:le|la|les)\s+)?{jour_any_pat})*)\s+"
+            rf"(?:impossible|indispo(?:nible)?s?|non|absent(?:e|s)?)\b",
+            clause,
+        ):
+            jours_indispo.update(_extraire_jours_dans_segment(m_neg_post.group(1)))
+
+        # 2c. Semaines spécifiques d'absence ("absent semaine 3", "pas semaines 4 et 5", "vacances sem. 3-5")
+        if re.search(r"\b(?:absent|pas|indispo|vacance|conge|sauf|non|hors)\b", clause) or clause.startswith("sem"):
+            # Éviter un faux positif du type "dispo semaine 4"
+            if not re.search(r"\b(?:dispo(?:nible)?|present(?:e)?)\s+sem(?:aine)?s?\b", clause):
+                for m_sem_plage in re.finditer(r"\bsem(?:aine)?s?\.?\s*(\d{1,2})\s*(?:a|-|au)\s*(\d{1,2})\b", clause):
+                    s1, s2 = int(m_sem_plage.group(1)), int(m_sem_plage.group(2))
+                    if s1 <= s2 and s2 - s1 <= 30:
+                        semaines_indispo.update(range(s1, s2 + 1))
+                for m_sem_list in re.finditer(r"\bsem(?:aine)?s?\.?\s*(\d{1,2}(?:\s*(?:,|et|/)\s*\d{1,2})*)\b", clause):
+                    for n_str in re.findall(r"\d{1,2}", m_sem_list.group(1)):
+                        semaines_indispo.add(int(n_str))
+
+        # 2d. Dates et plages de dates d'absence ("absent le 15 octobre", "vacances du 5 au 19 octobre", "du 12/10 au 26/10", "2026-10-15")
+        mois_map = {
+            "janvier": 1, "janv": 1, "jan": 1,
+            "fevrier": 2, "fevr": 2, "fev": 2,
+            "mars": 3,
+            "avril": 4, "avr": 4,
+            "mai": 5,
+            "juin": 6,
+            "juillet": 7, "juil": 7,
+            "aout": 8,
+            "septembre": 9, "sept": 9, "sep": 9,
+            "octobre": 10, "oct": 10,
+            "novembre": 11, "nov": 11,
+            "decembre": 12, "dec": 12,
+        }
+        mois_pat = "|".join(sorted(mois_map.keys(), key=len, reverse=True))
+        clause_sans_plages = clause
+
+        # Plage française : "du 5 (octobre) au 19 octobre (2026)"
+        for m_pfr in re.finditer(
+            rf"\b(?:du|de)\s+(\d{{1,2}})(?:\s+({mois_pat})\.?)?\s+(?:au|a|-)\s+(\d{{1,2}})\s+({mois_pat})\.?(?:\s+(\d{{4}}))?\b",
+            clause,
+        ):
+            j1 = int(m_pfr.group(1))
+            m1_str = m_pfr.group(2)
+            j2 = int(m_pfr.group(3))
+            m2_str = m_pfr.group(4)
+            y_exp = m_pfr.group(5)
+            m2_num = mois_map.get(m2_str)
+            m1_num = mois_map.get(m1_str) if m1_str else m2_num
+            d1 = _resoudre_date_contrainte_saison(j1, m1_num, y_exp, date_ref=date_ref)
+            d2 = _resoudre_date_contrainte_saison(j2, m2_num, y_exp, date_ref=date_ref)
+            if d1 and d2:
+                if d2 < d1:
+                    d1, d2 = d2, d1
+                plages_dates_indispo.append((d1, d2))
+                clause_sans_plages = clause_sans_plages.replace(m_pfr.group(0), " ")
+
+        # Plage numérique : "du 12/10 au 26/10" ou "2026-10-12 au 2026-10-26"
+        for m_pnum in re.finditer(
+            r"\b(?:du|de)?\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\s+(?:au|a|-)\s+(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b",
+            clause_sans_plages,
+        ):
+            d1 = _resoudre_date_contrainte_saison(int(m_pnum.group(1)), int(m_pnum.group(2)), m_pnum.group(3), date_ref=date_ref)
+            d2 = _resoudre_date_contrainte_saison(int(m_pnum.group(4)), int(m_pnum.group(5)), m_pnum.group(6) or m_pnum.group(3), date_ref=date_ref)
+            if d1 and d2:
+                if d2 < d1:
+                    d1, d2 = d2, d1
+                plages_dates_indispo.append((d1, d2))
+                clause_sans_plages = clause_sans_plages.replace(m_pnum.group(0), " ")
+
+        # Dates ponctuelles ISO : YYYY-MM-DD
+        for m_iso in re.finditer(r"\b(\d{4})-(\d{2})-(\d{2})\b", clause_sans_plages):
+            d_iso = _resoudre_date_contrainte_saison(int(m_iso.group(3)), int(m_iso.group(2)), int(m_iso.group(1)), date_ref=date_ref)
+            if d_iso:
+                plages_dates_indispo.append((d_iso, d_iso))
+
+        # Dates ponctuelles françaises : "15 octobre" / "15 oct"
+        for m_dfr in re.finditer(rf"\b(\d{{1,2}})\s+({mois_pat})\.?(?:\s+(\d{{4}}))?\b", clause_sans_plages):
+            m_num = mois_map.get(m_dfr.group(2))
+            d_fr = _resoudre_date_contrainte_saison(int(m_dfr.group(1)), m_num, m_dfr.group(3), date_ref=date_ref)
+            if d_fr:
+                plages_dates_indispo.append((d_fr, d_fr))
+
+        # Dates ponctuelles DD/MM(/YYYY)
+        for m_dnum in re.finditer(r"\b(\d{1,2})/(\d{1,2})(?:/(\d{4}))?\b", clause_sans_plages):
+            j_n, m_n = int(m_dnum.group(1)), int(m_dnum.group(2))
+            if 1 <= m_n <= 12 and 1 <= j_n <= 31:
+                d_n = _resoudre_date_contrainte_saison(j_n, m_n, m_dnum.group(3), date_ref=date_ref)
+                if d_n:
+                    plages_dates_indispo.append((d_n, d_n))
+
+    return {
+        "jours_indispo": jours_indispo,
+        "semaines_indispo": semaines_indispo,
+        "plages_dates_indispo": plages_dates_indispo,
+    }
+
+
+def _est_nom_joueur_placeholder(nom):
+    """Retourne True si le nom correspond à un espace réservé (Joueur 1, À déterminer, etc.)."""
+    s = str(nom or "").strip()
+    if not s:
+        return True
+    s_low = s.lower()
+    if s_low in ("nan", "none", "null", "undefined", "(à déterminer)", "(a determiner)", "à déterminer", "a determiner", "—", "-"):
+        return True
+    if s_low.startswith("joueur ") and len(s) <= 9 and s[7:].isdigit():
+        return True
+    return False
+
+
+def _construire_membres_equipes_actifs(equipes_dict, joueurs_inscrits):
+    """Associe à chaque équipe la liste consolidée de ses joueurs ACTIFS en croisant equipes_dict et joueurs_inscrits."""
+    index_joueurs = {}
     for j_info in (joueurs_inscrits or []):
         if not isinstance(j_info, dict):
             continue
-        if not bool(j_info.get("actif", True)):
+        nom_j = str(j_info.get("nom") or j_info.get("joueur") or "").strip()
+        if _est_nom_joueur_placeholder(nom_j):
             continue
-        eq = str(j_info.get("equipe", "")).strip()
-        if not eq:
+        index_joueurs[nom_j.lower()] = j_info
+
+    membres_par_eq = {}
+    equipes_noms_map = {}
+
+    for eq_nom, j_liste in (equipes_dict or {}).items():
+        eq_clean = str(eq_nom or "").strip()
+        if not eq_clean:
             continue
+        equipes_noms_map[eq_clean.lower()] = eq_clean
+        membres = []
+        vus_eq = set()
+        for j_nom in (j_liste or []):
+            j_str = str(j_nom or "").strip()
+            if _est_nom_joueur_placeholder(j_str):
+                continue
+            cle_j = j_str.lower()
+            if cle_j in vus_eq:
+                continue
+            info_reg = index_joueurs.get(cle_j)
+            if info_reg is not None:
+                if not bool(info_reg.get("actif", True)):
+                    continue
+                membres.append(info_reg)
+            else:
+                membres.append({
+                    "nom": j_str,
+                    "joueur": j_str,
+                    "equipe": eq_clean,
+                    "actif": True,
+                    "capitaine": False,
+                    "lundi": True,
+                    "mardi": True,
+                    "mercredi": True,
+                    "jeudi": True,
+                    "contraintes": "",
+                })
+            vus_eq.add(cle_j)
+        membres_par_eq[eq_clean] = membres
+
+    # Compléter avec les joueurs actifs de joueurs_inscrits assignés à une équipe (si non déjà inclus)
+    for j_info in (joueurs_inscrits or []):
+        if not isinstance(j_info, dict) or not bool(j_info.get("actif", True)):
+            continue
+        nom_j = str(j_info.get("nom") or j_info.get("joueur") or "").strip()
+        if _est_nom_joueur_placeholder(nom_j):
+            continue
+        eq_raw = str(j_info.get("equipe", "") or "").strip()
+        if not eq_raw:
+            continue
+        eq_canon = equipes_noms_map.get(eq_raw.lower(), eq_raw)
+        if eq_canon not in membres_par_eq:
+            # Ne pas recréer une équipe absente d'equipes_dict si equipes_dict est déjà fourni
+            if equipes_dict:
+                continue
+            membres_par_eq[eq_canon] = []
+        vus_noms = {str(m.get("nom") or m.get("joueur") or "").strip().lower() for m in membres_par_eq[eq_canon]}
+        if nom_j.lower() not in vus_noms:
+            membres_par_eq[eq_canon].append(j_info)
+
+    return membres_par_eq
+
+
+def _trouver_capitaines_par_equipe(equipes_dict, joueurs_inscrits):
+    """Retourne un dict {equipe: {'nom': str, 'telephone': str, 'courriel': str, 'est_capitaine_officiel': bool}}."""
+    membres_par_eq = _construire_membres_equipes_actifs(equipes_dict, joueurs_inscrits)
+    caps = {}
+    for eq, membres in membres_par_eq.items():
+        cap_obj = next((m for m in membres if bool(m.get("capitaine", False))), None)
+        if cap_obj:
+            caps[eq] = {
+                "nom": str(cap_obj.get("nom") or cap_obj.get("joueur") or f"Capitaine {eq}").strip(),
+                "telephone": str(cap_obj.get("telephone", "") or "").strip(),
+                "courriel": str(cap_obj.get("courriel", "") or "").strip(),
+                "est_capitaine_officiel": True,
+            }
+        elif membres:
+            m0 = membres[0]
+            caps[eq] = {
+                "nom": str(m0.get("nom") or m0.get("joueur") or f"Capitaine {eq}").strip(),
+                "telephone": str(m0.get("telephone", "") or "").strip(),
+                "courriel": str(m0.get("courriel", "") or "").strip(),
+                "est_capitaine_officiel": False,
+            }
+        else:
+            caps[eq] = {
+                "nom": f"Capitaine {eq}",
+                "telephone": "",
+                "courriel": "",
+                "est_capitaine_officiel": False,
+            }
+    return caps
+
+
+def _formater_contact_capitaine(cap_info, nom_eq):
+    """Formate lisiblement le nom et les coordonnées d'un capitaine pour les suggestions d'accommodement."""
+    if not isinstance(cap_info, dict):
+        return f"Capitaine {nom_eq}"
+    nom = str(cap_info.get("nom") or f"Capitaine {nom_eq}").strip()
+    tel = str(cap_info.get("telephone", "") or "").strip()
+    if len(tel) == 10 and tel.isdigit():
+        tel = f"{tel[:3]}-{tel[3:6]}-{tel[6:]}"
+    if tel:
+        return f"{nom} ({nom_eq}, tél. {tel})"
+    return f"{nom} ({nom_eq})"
+
+
+def obtenir_jours_disponibles_equipes(equipes_dict, joueurs_inscrits, date_ref=None):
+    """Calcule pour chaque équipe les jours disponibles (0=Lundi, 1=Mardi, 2=Mercredi, 3=Jeudi) selon les contraintes de ses joueurs actifs."""
+    membres_par_eq = _construire_membres_equipes_actifs(equipes_dict, joueurs_inscrits)
+    dispo_eq = {eq: {0, 1, 2, 3} for eq in (equipes_dict or {}).keys()}
+    for eq, membres in membres_par_eq.items():
         if eq not in dispo_eq:
             dispo_eq[eq] = {0, 1, 2, 3}
-        note_c = str(j_info.get("contraintes", "") or "").lower()
-        if not bool(j_info.get("lundi", True)) or "pas lundi" in note_c or "indispo lundi" in note_c or "sauf lundi" in note_c:
-            dispo_eq[eq].discard(0)
-        if not bool(j_info.get("mardi", True)) or "pas mardi" in note_c or "indispo mardi" in note_c or "sauf mardi" in note_c:
-            dispo_eq[eq].discard(1)
-        if not bool(j_info.get("mercredi", True)) or "pas mercredi" in note_c or "indispo mercredi" in note_c or "sauf mercredi" in note_c:
-            dispo_eq[eq].discard(2)
-        if not bool(j_info.get("jeudi", True)) or "pas jeudi" in note_c or "indispo jeudi" in note_c or "sauf jeudi" in note_c:
-            dispo_eq[eq].discard(3)
+        for j_info in membres:
+            c_parsed = _analyser_contraintes_joueur(j_info, date_ref=date_ref)
+            dispo_eq[eq] -= c_parsed["jours_indispo"]
     return dispo_eq
 
 
-def calculer_absences_joueurs_pour_match(rec, vis, jour_semaine, joueurs_inscrits, equipes_dict):
+def _est_joueur_absent_creneau(contraintes_parsed, jour_semaine, date_match=None, num_sem=None):
+    """Vérifie si un joueur est absent sur un créneau (jour_semaine 0..3, date_match, num_sem)."""
+    if jour_semaine in contraintes_parsed["jours_indispo"]:
+        return True
+    if num_sem is not None and int(num_sem) in contraintes_parsed["semaines_indispo"]:
+        return True
+    if date_match is not None:
+        d_m = date_match.date() if isinstance(date_match, datetime) else date_match
+        for d_deb, d_fin in contraintes_parsed["plages_dates_indispo"]:
+            if d_deb <= d_m <= d_fin:
+                return True
+    return False
+
+
+def analyser_absences_match_detail(
+    rec,
+    vis,
+    jour_semaine,
+    joueurs_inscrits,
+    equipes_dict,
+    date_match=None,
+    num_sem=None,
+    membres_par_eq=None,
+    cache_contraintes=None,
+    date_ref=None,
+):
+    """Analyse en détail les absences d'une rencontre pour un créneau donné (par équipe, capitaines, liste)."""
+    if membres_par_eq is None:
+        membres_par_eq = _construire_membres_equipes_actifs(equipes_dict, joueurs_inscrits)
+
+    rec_s = str(rec).strip()
+    vis_s = str(vis).strip()
+    abs_rec = []
+    abs_vis = []
+    nb_cap_abs = 0
+
+    for eq_nom, cible_liste in ((rec_s, abs_rec), (vis_s, abs_vis)):
+        for j_info in membres_par_eq.get(eq_nom, []):
+            nom_j = str(j_info.get("nom") or j_info.get("joueur") or "").strip()
+            cle_cache = nom_j.lower()
+            if cache_contraintes is not None and cle_cache in cache_contraintes:
+                c_parsed = cache_contraintes[cle_cache]
+            else:
+                c_parsed = _analyser_contraintes_joueur(j_info, date_ref=date_ref or date_match)
+                if cache_contraintes is not None:
+                    cache_contraintes[cle_cache] = c_parsed
+            if _est_joueur_absent_creneau(c_parsed, jour_semaine, date_match=date_match, num_sem=num_sem):
+                cible_liste.append(nom_j)
+                if bool(j_info.get("capitaine", False)):
+                    nb_cap_abs += 1
+
+    liste_noms = [f"{n} ({rec_s})" for n in abs_rec] + [f"{n} ({vis_s})" for n in abs_vis]
+    return {
+        "total": len(abs_rec) + len(abs_vis),
+        "abs_rec": abs_rec,
+        "abs_vis": abs_vis,
+        "nb_rec": len(abs_rec),
+        "nb_vis": len(abs_vis),
+        "nb_cap_abs": nb_cap_abs,
+        "liste_noms": liste_noms,
+    }
+
+
+def calculer_absences_joueurs_pour_match(rec, vis, jour_semaine, joueurs_inscrits, equipes_dict, date_match=None, num_sem=None):
     """Calcule le nombre de joueurs absents/indisponibles pour une rencontre donnée un jour précis (0=Lundi, 1=Mardi, 2=Mercredi, 3=Jeudi).
     Retourne (nb_absents_total, liste_noms_absents).
     """
-    cles_jours = ["lundi", "mardi", "mercredi", "jeudi"]
-    cle_j = cles_jours[jour_semaine] if 0 <= jour_semaine < 4 else "lundi"
-    eq_match = {str(rec).strip(), str(vis).strip()}
-    absents = []
-
-    for j_info in (joueurs_inscrits or []):
-        if not isinstance(j_info, dict):
-            continue
-        if not bool(j_info.get("actif", True)):
-            continue
-        eq_j = str(j_info.get("equipe", "")).strip()
-        if eq_j in eq_match:
-            nom_j = str(j_info.get("joueur", "")).strip()
-            note_c = str(j_info.get("contraintes", "") or "").lower()
-            dispo = bool(j_info.get(cle_j, True))
-            if f"pas {cle_j}" in note_c or f"indispo {cle_j}" in note_c or f"sauf {cle_j}" in note_c:
-                dispo = False
-            if not dispo:
-                absents.append(f"{nom_j} ({eq_j})")
-
-    return len(absents), absents
+    det = analyser_absences_match_detail(
+        rec, vis, jour_semaine, joueurs_inscrits, equipes_dict,
+        date_match=date_match, num_sem=num_sem
+    )
+    return det["total"], det["liste_noms"]
 
 
 def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None, nb_semaines=14):
@@ -7749,6 +8127,10 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
             date_debut_saison = deduire_date_debut_saison_depuis_horaire(lignes_horaire)
     elif isinstance(date_debut_saison, datetime):
         date_debut_saison = date_debut_saison.date()
+
+    # Aligner sur le lundi de la semaine si la date choisie n'est pas un lundi
+    if isinstance(date_debut_saison, date) and date_debut_saison.weekday() != 0:
+        date_debut_saison = date_debut_saison - timedelta(days=date_debut_saison.weekday())
 
     mois_fr_map = {
         1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
@@ -7780,7 +8162,8 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
             date_str_fr = f"{d_slot.day} {mois_fr_map.get(d_slot.month, 'janvier')}"
             parsed = parser_ligne_horaire_match(cell_orig)
             if parsed and parsed.get("receveur") and parsed.get("visiteur"):
-                nouv_row.append(f"{date_str_fr} {parsed['receveur']} {parsed['visiteur']}")
+                suffixe_adet = " (À déterminer)" if "determiner" in _normaliser_texte_contraintes(cell_orig) else ""
+                nouv_row.append(f"{date_str_fr} {parsed['receveur']} {parsed['visiteur']}{suffixe_adet}")
             else:
                 nouv_row.append(cell_orig if cell_orig else "—")
         nouv_row.append(str(row_orig[5] or "—"))
@@ -7789,14 +8172,27 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
     return nouvelles_lignes
 
 
-def generer_horaire_saison_selon_prerequis(date_debut_saison, equipes_dict, joueurs_inscrits, nb_semaines=14):
-    """Génère un horaire complet en respectant la date de début et les équipes.
-    Dans le cas d'un nombre impair d'équipes, génère un calendrier équilibré incluant
-    des semaines vacantes (BYE) réparties de manière à ce que TOUTES les équipes
-    jouent exactement le même nombre de matchs.
-    En cas de conflits de calendrier, optimise l'affectation des soirs (Lundi à Jeudi)
-    pour minimiser strictement le nombre total d'absences de joueurs.
+def generer_horaire_saison_selon_prerequis(
+    date_debut_saison,
+    equipes_dict,
+    joueurs_inscrits,
+    nb_semaines=14,
+    retourner_rapport=False,
+):
+    """Génère un horaire complet optimisé globalement selon les équipes et toutes les contraintes joueurs.
+    - Aligne la semaine 1 sur le lundi pour garantir la correspondance exacte Lundi..Jeudi (sans gestion des jours fériés).
+    - Équilibre les matchs et semaines vacantes (BYE) pour un nombre impair d'équipes.
+    - Optimise globalement (ordre des rondes + affectation des soirs) afin de :
+        1. Éviter les matchs avec >= 2 absents dans une même équipe ;
+        2. Éviter qu'une même équipe accumule > 2 absences sur la saison ;
+        3. Minimiser le nombre total d'absences de joueurs ;
+        4. Répartir équitablement les soirs (Lundi, Mardi, Mercredi, Jeudi) entre toutes les équipes.
+    - Signale explicitement les équipes ayant trop de contraintes (> 2 absences sur la saison ou >= 2 absents sur un match)
+      et suggère des accommodements entre capitaines pour un « Horaire à déterminer entre équipes ».
     """
+    import itertools
+    import random
+
     if isinstance(date_debut_saison, str):
         try:
             date_debut_saison = datetime.strptime(date_debut_saison.strip(), "%Y-%m-%d").date()
@@ -7809,6 +8205,22 @@ def generer_horaire_saison_selon_prerequis(date_debut_saison, equipes_dict, joue
         1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
         7: "juillet", 8: "août", 9: "septembre", 10: "octobre", 11: "novembre", 12: "décembre"
     }
+    jours_noms = ["Lundi", "Mardi", "Mercredi", "Jeudi"]
+
+    conflits = []
+    notes_info = []
+
+    # Aligner la date de début sur le lundi de la semaine 1
+    if date_debut_saison.weekday() != 0:
+        lundi_aligne = date_debut_saison - timedelta(days=date_debut_saison.weekday())
+        msg_align = (
+            f"ℹ️ Date de début alignée sur le lundi {lundi_aligne.day} {mois_fr_map.get(lundi_aligne.month, '')} {lundi_aligne.year} "
+            f"(au lieu du {date_debut_saison.day} {mois_fr_map.get(date_debut_saison.month, '')}) afin que les créneaux "
+            f"Lundi–Jeudi correspondent exactement aux contraintes des joueurs."
+        )
+        conflits.append(msg_align)
+        notes_info.append(msg_align)
+        date_debut_saison = lundi_aligne
 
     noms_equipes = [str(e).strip() for e in (equipes_dict or {}).keys() if str(e).strip()]
     if len(noms_equipes) < 2:
@@ -7817,115 +8229,398 @@ def generer_horaire_saison_selon_prerequis(date_debut_saison, equipes_dict, joue
     est_nb_impair = (len(noms_equipes) % 2 == 1)
     n_eq_reel = len(noms_equipes)
 
-    conflits = []
-
-    # Si nombre impair d'équipes : calibrer le nombre de semaines pour compléter des cycles entiers
-    # de sorte que chaque équipe reçoive exactement le même nombre de semaines vacantes et joue le même nombre de matchs.
+    # Calibrage pour nombre impair d'équipes (cycles complets = même nombre de matchs et de BYE)
     if est_nb_impair:
         if nb_semaines % n_eq_reel != 0:
             nb_cycles = max(1, round(nb_semaines / n_eq_reel))
             nb_semaines_ajuste = nb_cycles * n_eq_reel
-            conflits.append(
+            msg_imp = (
                 f"ℹ️ Saison à nombre impair d'équipes ({n_eq_reel}) : l'horaire a été calibré sur {nb_semaines_ajuste} semaines "
                 f"({nb_cycles} cycles complets de {n_eq_reel} semaines) pour garantir que chaque équipe joue exactement "
                 f"{nb_cycles * (n_eq_reel - 1)} matchs et bénéficie d'exactement {nb_cycles} semaine(s) vacante(s)."
             )
+            conflits.append(msg_imp)
+            notes_info.append(msg_imp)
         else:
             nb_cycles = max(1, nb_semaines // n_eq_reel)
             nb_semaines_ajuste = nb_semaines
-            conflits.append(
+            msg_imp = (
                 f"ℹ️ Calendrier équilibré ({n_eq_reel} équipes, {nb_semaines_ajuste} semaines) : chaque équipe joue "
                 f"exactement {nb_cycles * (n_eq_reel - 1)} matchs et bénéficie de {nb_cycles} semaine(s) vacante(s) équitablement réparties."
             )
+            conflits.append(msg_imp)
+            notes_info.append(msg_imp)
     else:
-        nb_semaines_ajuste = nb_semaines
+        nb_semaines_ajuste = max(1, int(nb_semaines))
 
-    # Algorithme Round-Robin (méthode du cercle)
-    eq_rr = list(noms_equipes)
-    if est_nb_impair:
-        eq_rr.append("BYE")
-    n_eq = len(eq_rr)
-    nb_rondes_cycle = max(1, n_eq - 1)
+    # Pré-calcul consolidé des joueurs actifs, contraintes et capitaines
+    membres_par_eq = _construire_membres_equipes_actifs(equipes_dict, joueurs_inscrits)
+    cache_contraintes = {}
+    a_contraintes_temporelles = False
+    for eq_m, liste_m in membres_par_eq.items():
+        for j_m in liste_m:
+            nom_m = str(j_m.get("nom") or j_m.get("joueur") or "").strip().lower()
+            c_p = _analyser_contraintes_joueur(j_m, date_ref=date_debut_saison)
+            cache_contraintes[nom_m] = c_p
+            if c_p["semaines_indispo"] or c_p["plages_dates_indispo"]:
+                a_contraintes_temporelles = True
 
-    rondes_base = []
-    byes_base = []
-    rotation = list(eq_rr)
-    for r_idx in range(nb_rondes_cycle):
-        matchs_ronde = []
-        bye_team = None
-        for i in range(n_eq // 2):
-            e1 = rotation[i]
-            e2 = rotation[n_eq - 1 - i]
-            if e1 == "BYE":
-                bye_team = e2
-            elif e2 == "BYE":
-                bye_team = e1
-            else:
-                if (r_idx + i) % 2 == 0:
-                    matchs_ronde.append((e1, e2))
+    dispo_par_eq = obtenir_jours_disponibles_equipes(equipes_dict, joueurs_inscrits, date_ref=date_debut_saison)
+    capitaines_par_eq = _trouver_capitaines_par_equipe(equipes_dict, joueurs_inscrits)
+
+    def _construire_rondes_cercle(ordre_equipes):
+        eq_rr = list(ordre_equipes)
+        if est_nb_impair:
+            eq_rr.append("BYE")
+        n_rr = len(eq_rr)
+        nb_r_cycle = max(1, n_rr - 1)
+        rondes = []
+        byes = []
+        rot = list(eq_rr)
+        for r_idx in range(nb_r_cycle):
+            m_ronde = []
+            bye_t = None
+            for i in range(n_rr // 2):
+                e1 = rot[i]
+                e2 = rot[n_rr - 1 - i]
+                if e1 == "BYE":
+                    bye_t = e2
+                elif e2 == "BYE":
+                    bye_t = e1
                 else:
-                    matchs_ronde.append((e2, e1))
-        rondes_base.append(matchs_ronde)
-        byes_base.append(bye_team)
-        rotation = [rotation[0]] + [rotation[-1]] + rotation[1:-1]
+                    if (r_idx + i) % 2 == 0:
+                        m_ronde.append((e1, e2))
+                    else:
+                        m_ronde.append((e2, e1))
+            rondes.append(m_ronde)
+            byes.append(bye_t)
+            rot = [rot[0]] + [rot[-1]] + rot[1:-1]
+        return rondes, byes, nb_r_cycle
 
+    def _detail_match_semaine(rec_m, vis_m, jour_slot, sem_idx):
+        d_match = date_debut_saison + timedelta(days=sem_idx * 7 + jour_slot)
+        return analyser_absences_match_detail(
+            rec_m,
+            vis_m,
+            jour_slot,
+            joueurs_inscrits,
+            equipes_dict,
+            date_match=d_match,
+            num_sem=sem_idx + 1,
+            membres_par_eq=membres_par_eq,
+            cache_contraintes=cache_contraintes,
+            date_ref=date_debut_saison,
+        )
+
+    def _cout_assignation_semaine(matchs_sem, slots_matchs, sem_idx, compt_jours, abs_cumul, dernier_jour):
+        score = 0
+        for m_i, (rec_m, vis_m) in enumerate(matchs_sem):
+            j_slot = slots_matchs[m_i]
+            det = _detail_match_semaine(rec_m, vis_m, j_slot, sem_idx)
+            nb_r = det["nb_rec"]
+            nb_v = det["nb_vis"]
+            # 1. Pénalité critique : >= 2 absents dans la même équipe sur un même match
+            if nb_r >= 2:
+                score += 12000 * (nb_r - 1)
+            if nb_v >= 2:
+                score += 12000 * (nb_v - 1)
+            # 2. Pénalité de dépassement du seuil > 2 absences sur la saison pour une même équipe
+            if nb_r > 0:
+                dep_r = max(0, (abs_cumul[rec_m] + nb_r) - 2) - max(0, abs_cumul[rec_m] - 2)
+                score += 2500 * dep_r
+            if nb_v > 0:
+                dep_v = max(0, (abs_cumul[vis_m] + nb_v) - 2) - max(0, abs_cumul[vis_m] - 2)
+                score += 2500 * dep_v
+            # 3. Minimiser le nombre total d'absences
+            score += 200 * det["total"]
+            # 4. Léger bris d'égalité en faveur des capitaines présents
+            score += 15 * det["nb_cap_abs"]
+            # 5. Équilibre équitable des soirs (Lundi..Jeudi) pour chaque équipe
+            c_r = compt_jours[rec_m][j_slot]
+            c_v = compt_jours[vis_m][j_slot]
+            score += 6 * (c_r * c_r + c_v * c_v)
+            if dernier_jour.get(rec_m) == j_slot:
+                score += 3
+            if dernier_jour.get(vis_m) == j_slot:
+                score += 3
+        return score
+
+    def _meilleurs_slots_semaine(matchs_sem, sem_idx, compt_jours, abs_cumul, dernier_jour):
+        nb_m = len(matchs_sem)
+        if nb_m == 0:
+            return []
+        nb_base = min(4, nb_m)
+        best_base_slots = None
+        best_base_score = None
+        # Évaluer toutes les permutations sur les 4 soirs (Lundi..Jeudi)
+        for perm in itertools.permutations(range(4), nb_base):
+            sc = _cout_assignation_semaine(matchs_sem[:nb_base], perm, sem_idx, compt_jours, abs_cumul, dernier_jour)
+            if best_base_score is None or sc < best_base_score:
+                best_base_score = sc
+                best_base_slots = list(perm)
+        slots_fin = list(best_base_slots or list(range(nb_base)))
+        # Si plus de 8 équipes (> 4 matchs/semaine), placer les matchs excédentaires sur le meilleur soir (colonnes 5/6)
+        for m_extra in range(nb_base, nb_m):
+            rec_e, vis_e = matchs_sem[m_extra]
+            meilleur_j_e = 0
+            meilleur_sc_e = None
+            for j_cand in range(4):
+                sc_e = _cout_assignation_semaine([(rec_e, vis_e)], [j_cand], sem_idx, compt_jours, abs_cumul, dernier_jour)
+                if meilleur_sc_e is None or sc_e < meilleur_sc_e:
+                    meilleur_sc_e = sc_e
+                    meilleur_j_e = j_cand
+            slots_fin.append(meilleur_j_e)
+        return slots_fin
+
+    def _evaluer_plan_global(semaines_matchs, semaines_slots):
+        abs_eq = {e: 0 for e in noms_equipes}
+        compt_j = {e: [0, 0, 0, 0] for e in noms_equipes}
+        critiques_match = 0
+        total_abs = 0
+        total_cap = 0
+        for s_i, (m_list, s_list) in enumerate(zip(semaines_matchs, semaines_slots)):
+            for (rec_m, vis_m), j_slot in zip(m_list, s_list):
+                det = _detail_match_semaine(rec_m, vis_m, j_slot, s_i)
+                if det["nb_rec"] >= 2:
+                    critiques_match += (det["nb_rec"] - 1)
+                if det["nb_vis"] >= 2:
+                    critiques_match += (det["nb_vis"] - 1)
+                abs_eq[rec_m] += det["nb_rec"]
+                abs_eq[vis_m] += det["nb_vis"]
+                total_abs += det["total"]
+                total_cap += det["nb_cap_abs"]
+                compt_j[rec_m][j_slot] += 1
+                compt_j[vis_m][j_slot] += 1
+        depassements_seuil_2 = sum(max(0, v - 2) for v in abs_eq.values())
+        nb_eq_seuil_depasse = sum(1 for v in abs_eq.values() if v > 2)
+        desequilibre_jours = sum(c * c for eq_c in compt_j.values() for c in eq_c)
+        return (
+            critiques_match,
+            nb_eq_seuil_depasse,
+            depassements_seuil_2,
+            total_abs,
+            total_cap,
+            desequilibre_jours,
+        )
+
+    def _construire_solution_depuis_ordre(ordre_equipes):
+        rondes_base, byes_base, nb_r_cycle = _construire_rondes_cercle(ordre_equipes)
+
+        # Construire les semaines cycle par cycle
+        semaines_matchs = []
+        semaines_byes = []
+        for sem_idx in range(nb_semaines_ajuste):
+            cycle_num = sem_idx // nb_r_cycle
+            r_idx = sem_idx % nb_r_cycle
+            m_sem = [
+                (vis, rec) if cycle_num % 2 == 1 else (rec, vis)
+                for rec, vis in rondes_base[r_idx]
+            ]
+            semaines_matchs.append(m_sem)
+            semaines_byes.append(byes_base[r_idx] if est_nb_impair else None)
+
+        # Si des contraintes spécifiques à des semaines/dates existent, réordonner les rondes dans chaque cycle
+        # (ex. aligner une semaine vacante BYE ou un meilleur appariement sur une semaine d'absence)
+        if a_contraintes_temporelles:
+            nb_cyc_tot = (nb_semaines_ajuste + nb_r_cycle - 1) // nb_r_cycle
+            for c_i in range(nb_cyc_tot):
+                deb_c = c_i * nb_r_cycle
+                fin_c = min(nb_semaines_ajuste, deb_c + nb_r_cycle)
+                if fin_c - deb_c <= 1:
+                    continue
+                # Recherche locale par échanges de semaines dans le cycle
+                ameliore = True
+                passes = 0
+                while ameliore and passes < 4:
+                    ameliore = False
+                    passes += 1
+                    for a in range(deb_c, fin_c):
+                        for b in range(a + 1, fin_c):
+                            # Calculer coût minimal sur les semaines a et b avant/après échange
+                            def _min_abs_sem(m_list, s_idx_c):
+                                nb_b = min(4, len(m_list))
+                                best_c = 999999
+                                for perm in itertools.permutations(range(4), nb_b):
+                                    c_v = 0
+                                    for k_i in range(nb_b):
+                                        d_k = _detail_match_semaine(m_list[k_i][0], m_list[k_i][1], perm[k_i], s_idx_c)
+                                        c_v += d_k["total"] * 100
+                                        if d_k["nb_rec"] >= 2:
+                                            c_v += 5000
+                                        if d_k["nb_vis"] >= 2:
+                                            c_v += 5000
+                                    if c_v < best_c:
+                                        best_c = c_v
+                                        if c_v == 0:
+                                            break
+                                return best_c
+
+                            avant = _min_abs_sem(semaines_matchs[a], a) + _min_abs_sem(semaines_matchs[b], b)
+                            apres = _min_abs_sem(semaines_matchs[b], a) + _min_abs_sem(semaines_matchs[a], b)
+                            if apres < avant:
+                                semaines_matchs[a], semaines_matchs[b] = semaines_matchs[b], semaines_matchs[a]
+                                semaines_byes[a], semaines_byes[b] = semaines_byes[b], semaines_byes[a]
+                                ameliore = True
+
+        # Affectation gloutonne équilibrée semaine par semaine
+        compt_jours = {e: [0, 0, 0, 0] for e in noms_equipes}
+        abs_cumul = {e: 0 for e in noms_equipes}
+        dernier_jour = {}
+        semaines_slots = []
+        for s_i, m_sem in enumerate(semaines_matchs):
+            slots_s = _meilleurs_slots_semaine(m_sem, s_i, compt_jours, abs_cumul, dernier_jour)
+            semaines_slots.append(slots_s)
+            for (rec_m, vis_m), j_slot in zip(m_sem, slots_s):
+                det = _detail_match_semaine(rec_m, vis_m, j_slot, s_i)
+                compt_jours[rec_m][j_slot] += 1
+                compt_jours[vis_m][j_slot] += 1
+                abs_cumul[rec_m] += det["nb_rec"]
+                abs_cumul[vis_m] += det["nb_vis"]
+                dernier_jour[rec_m] = j_slot
+                dernier_jour[vis_m] = j_slot
+
+        return semaines_matchs, semaines_byes, semaines_slots, _evaluer_plan_global(semaines_matchs, semaines_slots)
+
+    # Générer plusieurs ordres candidats (déterministes) pour trouver l'optimum global
+    candidats_ordres = [list(noms_equipes)]
+    # Tri par niveau de contrainte (équipes les plus contraintes d'abord / regroupées)
+    par_contrainte_asc = sorted(noms_equipes, key=lambda e: (len(dispo_par_eq.get(e, {0, 1, 2, 3})), e))
+    par_contrainte_desc = list(reversed(par_contrainte_asc))
+    for cand in (par_contrainte_asc, par_contrainte_desc):
+        if cand not in candidats_ordres:
+            candidats_ordres.append(cand)
+
+    rng = random.Random(20260907)
+    nb_shuffles = 20 if len(noms_equipes) <= 10 else 8
+    for _ in range(nb_shuffles):
+        shuf = list(noms_equipes)
+        rng.shuffle(shuf)
+        if shuf not in candidats_ordres:
+            candidats_ordres.append(shuf)
+
+    meilleur_plan = None
+    meilleur_score_global = None
+    for ordre_cand in candidats_ordres:
+        plan_cand = _construire_solution_depuis_ordre(ordre_cand)
+        sc_cand = plan_cand[3]
+        if meilleur_score_global is None or sc_cand < meilleur_score_global:
+            meilleur_score_global = sc_cand
+            meilleur_plan = plan_cand
+
+    semaines_matchs, semaines_byes, semaines_slots, _ = meilleur_plan
+
+    # Passe de raffinement local sur les soirs de chaque semaine pour perfectionner l'équilibre global
+    for _passe in range(2):
+        changement = False
+        score_ref = _evaluer_plan_global(semaines_matchs, semaines_slots)
+        for s_i, m_sem in enumerate(semaines_matchs):
+            nb_base = min(4, len(m_sem))
+            if nb_base <= 1:
+                continue
+            slots_courants = list(semaines_slots[s_i])
+            meilleur_s = slots_courants
+            for perm in itertools.permutations(range(4), nb_base):
+                cand_slots = list(perm) + slots_courants[nb_base:]
+                if cand_slots == meilleur_s:
+                    continue
+                semaines_slots[s_i] = cand_slots
+                sc_test = _evaluer_plan_global(semaines_matchs, semaines_slots)
+                if sc_test < score_ref:
+                    score_ref = sc_test
+                    meilleur_s = cand_slots
+                    changement = True
+            semaines_slots[s_i] = meilleur_s
+        if not changement:
+            break
+
+    # Construction finale des lignes d'horaire + bilan détaillé par équipe & suggestions entre capitaines
     nouvelles_lignes = []
-    jours_noms = ["Lundi", "Mardi", "Mercredi", "Jeudi"]
-    import itertools
+    absences_par_equipe = {
+        e: {"total": 0, "matchs_touches": 0, "max_par_match": 0, "details": []}
+        for e in noms_equipes
+    }
+    equilibre_equipes = {
+        e: {"matchs": 0, "lundi": 0, "mardi": 0, "mercredi": 0, "jeudi": 0, "receveur": 0, "visiteur": 0, "vacantes": 0, "absences": 0}
+        for e in noms_equipes
+    }
+    matchs_avec_conflits = []
+    conflits_matchs_txt = []
 
     for sem_idx in range(nb_semaines_ajuste):
         num_sem = sem_idx + 1
-        cycle_num = sem_idx // nb_rondes_cycle
-        ronde_base_idx = sem_idx % nb_rondes_cycle
-        matchs_sem = []
-        for rec, vis in rondes_base[ronde_base_idx]:
-            if cycle_num % 2 == 1:
-                matchs_sem.append((vis, rec))
-            else:
-                matchs_sem.append((rec, vis))
-
-        bye_team_sem = byes_base[ronde_base_idx] if est_nb_impair else None
-        nb_m = min(4, len(matchs_sem))
-
-        # Évaluer toutes les permutations de créneaux (0..3) pour minimiser les absences
-        meilleure_perm = None
-        min_absences = 999999
-        detail_meilleure_perm = []
-
-        if nb_m > 0:
-            for perm_slots in itertools.permutations(range(4), nb_m):
-                total_abs_perm = 0
-                detail_abs_perm = []
-                for m_i in range(nb_m):
-                    rec_m, vis_m = matchs_sem[m_i]
-                    jour_slot = perm_slots[m_i]
-                    nb_abs, liste_abs = calculer_absences_joueurs_pour_match(
-                        rec_m, vis_m, jour_slot, joueurs_inscrits, equipes_dict
-                    )
-                    total_abs_perm += nb_abs
-                    if nb_abs > 0:
-                        detail_abs_perm.append(
-                            f"Semaine {num_sem} ({jours_noms[jour_slot]}) : {rec_m} vs {vis_m} ({', '.join(liste_abs)})"
-                        )
-
-                if total_abs_perm < min_absences:
-                    min_absences = total_abs_perm
-                    meilleure_perm = perm_slots
-                    detail_meilleure_perm = detail_abs_perm
-                    if total_abs_perm == 0:
-                        break
+        m_sem = semaines_matchs[sem_idx]
+        s_sem = semaines_slots[sem_idx]
+        bye_team_sem = semaines_byes[sem_idx]
+        if bye_team_sem and bye_team_sem in equilibre_equipes:
+            equilibre_equipes[bye_team_sem]["vacantes"] += 1
 
         slots_assignes = ["—", "—", "—", "—"]
-        for m_i in range(nb_m):
-            rec_m, vis_m = matchs_sem[m_i]
-            jour_slot = meilleure_perm[m_i] if meilleure_perm else m_i
+        extras_cells = []
+
+        for m_i, (rec_m, vis_m) in enumerate(m_sem):
+            jour_slot = s_sem[m_i]
             d_match = date_debut_saison + timedelta(days=sem_idx * 7 + jour_slot)
-            slots_assignes[jour_slot] = f"{d_match.day} {mois_fr_map.get(d_match.month, 'janvier')} {rec_m} {vis_m}"
+            date_txt_fr = f"{d_match.day} {mois_fr_map.get(d_match.month, 'janvier')}"
+            cell_txt = f"{date_txt_fr} {rec_m} {vis_m}"
+            if m_i < 4 and slots_assignes[jour_slot] == "—":
+                slots_assignes[jour_slot] = cell_txt
+            else:
+                extras_cells.append(cell_txt)
 
-        if detail_meilleure_perm:
-            conflits.extend(detail_meilleure_perm)
+            # Statistiques d'équilibre
+            cles_j = ("lundi", "mardi", "mercredi", "jeudi")
+            equilibre_equipes[rec_m]["matchs"] += 1
+            equilibre_equipes[vis_m]["matchs"] += 1
+            equilibre_equipes[rec_m][cles_j[jour_slot]] += 1
+            equilibre_equipes[vis_m][cles_j[jour_slot]] += 1
+            equilibre_equipes[rec_m]["receveur"] += 1
+            equilibre_equipes[vis_m]["visiteur"] += 1
 
-        col_vacante = f"Semaine vacante : {bye_team_sem}" if bye_team_sem else "—"
+            det = _detail_match_semaine(rec_m, vis_m, jour_slot, sem_idx)
+            if det["total"] > 0:
+                equilibre_equipes[rec_m]["absences"] += det["nb_rec"]
+                equilibre_equipes[vis_m]["absences"] += det["nb_vis"]
+
+                for eq_c, nb_c, abs_list_c in ((rec_m, det["nb_rec"], det["abs_rec"]), (vis_m, det["nb_vis"], det["abs_vis"])):
+                    if nb_c > 0:
+                        st_e = absences_par_equipe[eq_c]
+                        st_e["total"] += nb_c
+                        st_e["matchs_touches"] += 1
+                        st_e["max_par_match"] = max(st_e["max_par_match"], nb_c)
+                        st_e["details"].append(
+                            f"Sem. {num_sem} ({jours_noms[jour_slot]} {date_txt_fr}) vs {vis_m if eq_c == rec_m else rec_m} : {', '.join(abs_list_c)}"
+                        )
+
+                # Vérifier les autres soirs possibles (Lundi..Jeudi) pour ce duel précis afin d'aider les capitaines
+                soirs_alternatifs = []
+                for j_alt in range(4):
+                    if j_alt == jour_slot:
+                        continue
+                    det_alt = _detail_match_semaine(rec_m, vis_m, j_alt, sem_idx)
+                    if det_alt["total"] == 0:
+                        soirs_alternatifs.append(jours_noms[j_alt])
+
+                matchs_avec_conflits.append({
+                    "semaine": num_sem,
+                    "jour_slot": jour_slot,
+                    "jour_nom": jours_noms[jour_slot],
+                    "date_txt": date_txt_fr,
+                    "receveur": rec_m,
+                    "visiteur": vis_m,
+                    "abs_rec": det["abs_rec"],
+                    "abs_vis": det["abs_vis"],
+                    "nb_rec": det["nb_rec"],
+                    "nb_vis": det["nb_vis"],
+                    "total_abs": det["total"],
+                    "liste_noms": det["liste_noms"],
+                    "soirs_alternatifs_sans_conflit": soirs_alternatifs,
+                })
+                conflits_matchs_txt.append(
+                    f"Semaine {num_sem} ({jours_noms[jour_slot]} {date_txt_fr}) : {rec_m} vs {vis_m} ({', '.join(det['liste_noms'])})"
+                )
+
+        col_5 = f"Semaine vacante : {bye_team_sem}" if bye_team_sem else (extras_cells[0] if len(extras_cells) >= 1 else "—")
+        col_6 = extras_cells[0] if (bye_team_sem and len(extras_cells) >= 1) else (extras_cells[1] if len(extras_cells) >= 2 else "—")
 
         nouvelles_lignes.append([
             f"Semaine {num_sem}",
@@ -7933,10 +8628,108 @@ def generer_horaire_saison_selon_prerequis(date_debut_saison, equipes_dict, joue
             slots_assignes[1],
             slots_assignes[2],
             slots_assignes[3],
-            col_vacante,
-            "—",
+            col_5,
+            col_6,
         ])
 
+    # Détection des équipes avec TROP NOMBREUSES CONTRAINTES :
+    # > 2 absences sur la saison pour une même équipe OU >= 2 absents dans la même équipe sur un même match
+    equipes_trop_contraintes = []
+    noms_eq_signalees = set()
+    for eq in noms_equipes:
+        st_e = absences_par_equipe[eq]
+        jours_libres = sorted(list(dispo_par_eq.get(eq, {0, 1, 2, 3})))
+        if st_e["total"] > 2 or st_e["max_par_match"] >= 2:
+            noms_eq_signalees.add(eq)
+            cap_eq = capitaines_par_eq.get(eq, {})
+            raisons = []
+            if st_e["total"] > 2:
+                raisons.append(f"{st_e['total']} absences générées sur la saison (> 2)")
+            if st_e["max_par_match"] >= 2:
+                raisons.append(f"jusqu'à {st_e['max_par_match']} joueurs absents simultanément sur un même match")
+            if not jours_libres:
+                raisons.append("aucun soir (Lun–Jeu) libre pour tous les joueurs")
+            equipes_trop_contraintes.append({
+                "equipe": eq,
+                "total_absences": st_e["total"],
+                "matchs_touches": st_e["matchs_touches"],
+                "max_par_match": st_e["max_par_match"],
+                "jours_disponibles": [jours_noms[j] for j in jours_libres],
+                "capitaine": cap_eq,
+                "capitaine_label": _formater_contact_capitaine(cap_eq, eq),
+                "motif": " ; ".join(raisons),
+                "details": st_e["details"],
+            })
+
+    # Générer les suggestions d'accommodement entre capitaines (« Horaire à déterminer entre équipes »)
+    accommodements_capitaines = []
+    for mc in matchs_avec_conflits:
+        rec_m = mc["receveur"]
+        vis_m = mc["visiteur"]
+        est_critique_match = (mc["nb_rec"] >= 2 or mc["nb_vis"] >= 2)
+        touche_eq_trop_contrainte = (
+            (rec_m in noms_eq_signalees and mc["nb_rec"] > 0)
+            or (vis_m in noms_eq_signalees and mc["nb_vis"] > 0)
+        )
+        if est_critique_match or touche_eq_trop_contrainte:
+            cap_r = capitaines_par_eq.get(rec_m, {})
+            cap_v = capitaines_par_eq.get(vis_m, {})
+            cap_r_lbl = _formater_contact_capitaine(cap_r, rec_m)
+            cap_v_lbl = _formater_contact_capitaine(cap_v, vis_m)
+
+            motifs_m = []
+            if mc["nb_rec"] >= 2:
+                motifs_m.append(f"{mc['nb_rec']} absents chez {rec_m}")
+            elif rec_m in noms_eq_signalees and mc["nb_rec"] > 0:
+                motifs_m.append(f"trop de contraintes chez {rec_m} ({absences_par_equipe[rec_m]['total']} abs. sur la saison)")
+            if mc["nb_vis"] >= 2:
+                motifs_m.append(f"{mc['nb_vis']} absents chez {vis_m}")
+            elif vis_m in noms_eq_signalees and mc["nb_vis"] > 0:
+                motifs_m.append(f"trop de contraintes chez {vis_m} ({absences_par_equipe[vis_m]['total']} abs. sur la saison)")
+
+            alts = mc["soirs_alternatifs_sans_conflit"]
+            if alts:
+                piste_alt = f" (soir(s) sans conflit pour ces 2 équipes : {', '.join(alts)} — ou autre plage convenue)"
+            else:
+                piste_alt = " (aucun soir Lun–Jeu sans conflit pour ce duel : entente directe requise)"
+
+            accommodements_capitaines.append({
+                "semaine": mc["semaine"],
+                "jour_nom": mc["jour_nom"],
+                "date_txt": mc["date_txt"],
+                "receveur": rec_m,
+                "visiteur": vis_m,
+                "absents_txt": ", ".join(mc["liste_noms"]),
+                "est_critique_match": est_critique_match,
+                "capitaine_rec": cap_r_lbl,
+                "capitaine_vis": cap_v_lbl,
+                "motif": " • ".join(motifs_m),
+                "suggestion": f"Horaire à déterminer entre équipes — Accommodement suggéré entre {cap_r_lbl} et {cap_v_lbl}{piste_alt}.",
+            })
+
+    # Alimenter la liste `conflits` (rétrocompatible) en plaçant d'abord les alertes prioritaires
+    for eq_al in equipes_trop_contraintes:
+        conflits.append(
+            f"🚨 Trop nombreuses contraintes pour {eq_al['equipe']} ({eq_al['motif']}) : "
+            f"accommodement recommandé entre capitaines pour un horaire à déterminer entre équipes."
+        )
+    if conflits_matchs_txt:
+        conflits.extend(conflits_matchs_txt)
+
+    rapport = {
+        "date_debut_alignee": date_debut_saison,
+        "nb_semaines": nb_semaines_ajuste,
+        "notes_info": notes_info,
+        "total_absences": sum(st_e["total"] for st_e in absences_par_equipe.values()),
+        "absences_par_equipe": absences_par_equipe,
+        "equipes_trop_contraintes": equipes_trop_contraintes,
+        "accommodements_capitaines": accommodements_capitaines,
+        "matchs_avec_conflits": matchs_avec_conflits,
+        "equilibre_equipes": equilibre_equipes,
+    }
+
+    if retourner_rapport:
+        return nouvelles_lignes, conflits, rapport
     return nouvelles_lignes, conflits
 
 
@@ -36975,7 +37768,7 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
             "Dispo Mardi": st.column_config.CheckboxColumn("Mardi", default=True, width="small"),
             "Dispo Mercredi": st.column_config.CheckboxColumn("Mercredi", default=True, width="small"),
             "Dispo Jeudi": st.column_config.CheckboxColumn("Jeudi", default=True, width="small"),
-            "Contraintes / Notes": st.column_config.TextColumn("Contraintes particulières (ex: Pas lundi)", width="medium"),
+            "Contraintes / Notes": st.column_config.TextColumn("Contraintes (ex: Pas le lundi, absent sem. 4, du 5 au 19 oct)", width="medium"),
         }
     )
 
@@ -37026,6 +37819,50 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs"):
         st.rerun()
 
 
+def _synchroniser_equipes_vers_registre(nouv_eq_dict, cfg_s=None, registre_actuel=None):
+    """Synchronise equipes-saphir.csv vers config_saison.json et joueurs.json (y compris nouveaux joueurs)."""
+    if cfg_s is None:
+        cfg_s = charger_config_saison()
+    if registre_actuel is None:
+        registre_actuel = charger_registre_joueurs()
+
+    cfg_s["equipes"] = nouv_eq_dict
+    sauvegarder_config_saison(cfg_s)
+
+    index_reg = {str(j.get("nom", "")).strip().lower(): j for j in registre_actuel if isinstance(j, dict)}
+    for j_it in registre_actuel:
+        nom_c = str(j_it.get("nom", "")).strip().lower()
+        j_it["equipe"] = next(
+            (eq_k for eq_k, jl_k in nouv_eq_dict.items() if any(str(p or "").strip().lower() == nom_c for p in jl_k)),
+            ""
+        )
+
+    # Ajouter au registre tout joueur non-placeholder présent dans les équipes mais absent de joueurs.json
+    for eq_k, jl_k in nouv_eq_dict.items():
+        for p in (jl_k or []):
+            p_clean = str(p or "").strip()
+            if _est_nom_joueur_placeholder(p_clean):
+                continue
+            if p_clean.lower() not in index_reg:
+                nouv_j = {
+                    "nom": p_clean,
+                    "telephone": "",
+                    "courriel": "",
+                    "actif": True,
+                    "capitaine": False,
+                    "lundi": True,
+                    "mardi": True,
+                    "mercredi": True,
+                    "jeudi": True,
+                    "contraintes": "",
+                    "equipe": eq_k,
+                }
+                registre_actuel.append(nouv_j)
+                index_reg[p_clean.lower()] = nouv_j
+
+    sauvegarder_registre_joueurs(registre_actuel)
+
+
 def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
     """Onglet dédié à la composition officielle des équipes de la saison (`equipes-saphir.csv`)."""
     ver_key = f"{key_prefix}_joueurs_editor_ver"
@@ -37046,6 +37883,14 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
 
     dispo_par_eq = obtenir_jours_disponibles_equipes(equipes_actuelles, joueurs_inscrits)
     noms_jours_map = {0: "Lun", 1: "Mar", 2: "Mer", 3: "Jeu"}
+    eq_sans_jour = [eq for eq, j_set in dispo_par_eq.items() if not j_set]
+    if eq_sans_jour:
+        st.warning(
+            f"⚠️ **Contraintes très serrées détectées** pour **{', '.join(eq_sans_jour)}** : "
+            "aucun soir du lundi au jeudi ne permet d'avoir l'équipe au complet. "
+            "Lors de la génération de l'horaire, des accommodements entre capitaines seront automatiquement suggérés."
+        )
+
     lignes_eq_df = []
     for eq_nom, j_liste in (equipes_actuelles or {}).items():
         jours_ok = sorted(list(dispo_par_eq.get(eq_nom, {0, 1, 2, 3})))
@@ -37096,15 +37941,7 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
                 st.error("❌ Aucune équipe valide à enregistrer.")
             else:
                 sauvegarder_equipes_csv(nouv_eq_dict)
-                cfg_s["equipes"] = nouv_eq_dict
-                sauvegarder_config_saison(cfg_s)
-                for j_it in registre_actuel:
-                    nom_c = j_it["nom"].strip().lower()
-                    j_it["equipe"] = next(
-                        (eq_k for eq_k, jl_k in nouv_eq_dict.items() if any(p.strip().lower() == nom_c for p in jl_k)),
-                        ""
-                    )
-                sauvegarder_registre_joueurs(registre_actuel)
+                _synchroniser_equipes_vers_registre(nouv_eq_dict, cfg_s=cfg_s, registre_actuel=registre_actuel)
                 _bump_editeur_joueurs(key_prefix, "editor_equipes_saison", "editor_joueurs_registre")
                 st.success(f"✅ {len(nouv_eq_dict)} équipe(s) enregistrée(s) et synchronisée(s) !")
                 time.sleep(0.7)
@@ -37147,8 +37984,9 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
                         if eq_importees:
                             ok_imp, msg_imp = sauvegarder_equipes_csv(eq_importees)
                             if ok_imp:
+                                _synchroniser_equipes_vers_registre(eq_importees, cfg_s=cfg_s, registre_actuel=registre_actuel)
                                 _bump_editeur_joueurs(key_prefix, "editor_equipes_saison", "editor_joueurs_registre")
-                                st.success(f"✅ {len(eq_importees)} équipe(s) importée(s) avec succès !")
+                                st.success(f"✅ {len(eq_importees)} équipe(s) importée(s) et synchronisée(s) avec succès !")
                                 time.sleep(0.8)
                                 st.rerun()
                             else:
@@ -37184,8 +38022,9 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
                     ]
                     succes_add, msg_add = sauvegarder_equipes_csv(equipes_actuelles)
                     if succes_add:
+                        _synchroniser_equipes_vers_registre(equipes_actuelles, cfg_s=cfg_s, registre_actuel=registre_actuel)
                         _bump_editeur_joueurs(key_prefix, "editor_equipes_saison", "editor_joueurs_registre")
-                        st.success(f"✅ L'équipe '{nom_clean}' a été ajoutée avec succès !")
+                        st.success(f"✅ L'équipe '{nom_clean}' a été ajoutée et synchronisée avec succès !")
                         time.sleep(0.8)
                         st.rerun()
                     else:
@@ -37193,6 +38032,137 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
 
     if equipes_actuelles:
         rendre_bandeau_equipes_saphir(equipes_actuelles, titre="🛡️ Aperçu visuel des équipes de la saison & écussons")
+
+
+def _marquer_matchs_a_determiner_dans_horaire(lignes_horaire, accommodements):
+    """Ajoute la mention '(À déterminer)' aux cellules de l'horaire correspondant aux matchs signalés."""
+    if not lignes_horaire or not accommodements:
+        return lignes_horaire, 0
+    cibles = {
+        (int(ac["semaine"]), str(ac["receveur"]).strip().lower(), str(ac["visiteur"]).strip().lower())
+        for ac in accommodements
+    }
+    nouvelles = []
+    nb_mod = 0
+    for idx_r, row in enumerate(lignes_horaire):
+        if not isinstance(row, list) or not row:
+            nouvelles.append(row)
+            continue
+        r_copy = list(row)
+        m_s = re.search(r"(\d+)", str(r_copy[0]))
+        num_s = int(m_s.group(1)) if m_s else (idx_r + 1)
+        for col_i in range(1, len(r_copy)):
+            cell_s = str(r_copy[col_i] or "").strip()
+            parsed = parser_ligne_horaire_match(cell_s)
+            if parsed and (num_s, parsed["receveur"].strip().lower(), parsed["visiteur"].strip().lower()) in cibles:
+                if "determiner" not in _normaliser_texte_contraintes(cell_s):
+                    r_copy[col_i] = f"{cell_s} (À déterminer)"
+                    nb_mod += 1
+        nouvelles.append(r_copy)
+    return nouvelles, nb_mod
+
+
+def _afficher_rapport_generation_horaire(rapport, key_prefix="cfg_saison", permettre_marquage_officiel=False):
+    """Affiche le rapport détaillé de génération (contraintes excessives, accommodements capitaines, équilibre)."""
+    if not isinstance(rapport, dict):
+        return
+
+    notes_info = rapport.get("notes_info") or []
+    eq_trop = rapport.get("equipes_trop_contraintes") or []
+    accomms = rapport.get("accommodements_capitaines") or []
+    matchs_conf = rapport.get("matchs_avec_conflits") or []
+    equilibre = rapport.get("equilibre_equipes") or {}
+    total_abs = int(rapport.get("total_absences", 0) or 0)
+
+    for note_i in notes_info:
+        st.info(note_i)
+
+    # 1. Alerte principale : trop nombreuses contraintes (> 2 absences pour une même équipe ou >= 2 absents sur un même match)
+    if eq_trop:
+        lignes_al = []
+        for al in eq_trop:
+            j_disp_txt = ", ".join(al["jours_disponibles"]) if al.get("jours_disponibles") else "Aucun soir complet"
+            lignes_al.append(
+                f"- **{al['equipe']}** *(Capitaine : {al['capitaine_label']})* — **{al['motif']}** "
+                f"*(soirs complets : {j_disp_txt})*"
+            )
+        st.error(
+            "🚨 **Trop nombreuses contraintes détectées (> 2 absences pour une même équipe ou ≥ 2 absents sur un même match) :**\n\n"
+            + "\n".join(lignes_al)
+            + "\n\n💡 **Recommandation :** Les capitaines concernés devraient convenir d'un **accommodement entre équipes** "
+            "pour établir un **horaire à déterminer entre équipes** sur les rencontres touchées."
+        )
+    elif total_abs == 0:
+        st.success("✅ **0 absence détectée sur toute la saison !** Toutes les contraintes des joueurs actifs ont été respectées.")
+    else:
+        st.warning(
+            f"⚠️ **{total_abs} absence(s) résiduelle(s) sur l'ensemble de la saison** (au plus 2 absences par équipe et 1 absent par équipe et par match)."
+        )
+
+    # 2. Tableau d'accommodements suggérés entre capitaines
+    if accomms:
+        with st.container(border=True):
+            st.markdown("##### 🤝 Accommodements suggérés entre capitaines — *Horaire à déterminer entre équipes*")
+            st.caption(
+                "Les matchs ci-dessous concernent des équipes dont les contraintes génèrent plus de 2 absences sur la saison "
+                "ou au moins 2 absents sur la même rencontre. Une entente directe entre capitaines est suggérée."
+            )
+            df_acc = pd.DataFrame([
+                {
+                    "Semaine / Date": f"Sem. {a['semaine']} ({a['jour_nom']} {a['date_txt']})",
+                    "Rencontre": f"{a['receveur']} vs {a['visiteur']}",
+                    "Absents": a["absents_txt"],
+                    "Capitaines à contacter": f"👑 {a['capitaine_rec']}  ↔  👑 {a['capitaine_vis']}",
+                    "Accommodement suggéré": a["suggestion"],
+                }
+                for a in accomms
+            ])
+            st.dataframe(df_acc, use_container_width=True, hide_index=True)
+
+            if permettre_marquage_officiel:
+                if st.button(
+                    f"🤝 Annoter ces {len(accomms)} match(s) comme « (À déterminer) » dans l'horaire officiel",
+                    key=f"{key_prefix}_btn_tag_a_determiner",
+                    use_container_width=True,
+                ):
+                    lignes_cur = charger_horaire_json()
+                    lignes_tag, nb_t = _marquer_matchs_a_determiner_dans_horaire(lignes_cur, accomms)
+                    if nb_t > 0 and sauvegarder_horaire_json(lignes_tag, ecraser_principal=True):
+                        st.success(f"✅ {nb_t} rencontre(s) annotée(s) « (À déterminer) » dans l'horaire officiel pour accommodement entre capitaines.")
+                        time.sleep(0.8)
+                        st.rerun()
+                    elif nb_t == 0:
+                        st.info("ℹ️ Ces rencontres sont déjà annotées « (À déterminer) » dans l'horaire officiel.")
+
+    # 3. Détail complet des conflits mineurs éventuels
+    if matchs_conf and not accomms:
+        with st.expander(f"ℹ️ Détail des {len(matchs_conf)} rencontre(s) avec absence mineure", expanded=False):
+            for mc in matchs_conf:
+                st.write(
+                    f"- **Semaine {mc['semaine']} ({mc['jour_nom']} {mc['date_txt']})** : "
+                    f"{mc['receveur']} vs {mc['visiteur']} — Absent(s) : {', '.join(mc['liste_noms'])}"
+                )
+
+    # 4. Bilan d'équilibre des soirs et Receveur/Visiteur par équipe
+    if equilibre:
+        with st.expander("📊 Bilan d'équilibre de l'horaire par équipe (Lundi à Jeudi, Receveur/Visiteur, Absences)", expanded=False):
+            rows_eq = []
+            for eq_n, st_eq in equilibre.items():
+                row_b = {
+                    "Équipe": eq_n,
+                    "Matchs": st_eq["matchs"],
+                    "Lun": st_eq["lundi"],
+                    "Mar": st_eq["mardi"],
+                    "Mer": st_eq["mercredi"],
+                    "Jeu": st_eq["jeudi"],
+                    "Receveur": st_eq["receveur"],
+                    "Visiteur": st_eq["visiteur"],
+                    "Absences": st_eq["absences"],
+                }
+                if any(v.get("vacantes", 0) > 0 for v in equilibre.values()):
+                    row_b["Vacantes"] = st_eq["vacantes"]
+                rows_eq.append(row_b)
+            st.dataframe(pd.DataFrame(rows_eq), use_container_width=True, hide_index=True)
 
 
 def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_historique=False):
@@ -37229,8 +38199,17 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         "dispose désormais de ses propres onglets dédiés au niveau **⚙️ Administration**, séparés de l'onglet **🔧 Avancé → 🗓️ Saison**, pour éviter toute réinitialisation accidentelle."
     )
 
+    # Pré-vérification des disponibilités par équipe selon les contraintes actuelles
+    dispo_precheck = obtenir_jours_disponibles_equipes(equipes_actuelles, joueurs_inscrits, date_ref=date_deb_init)
+    eq_bloquees = [eq for eq, js in dispo_precheck.items() if not js]
+    if eq_bloquees:
+        st.warning(
+            f"⚠️ **Attention contraintes serrées :** les équipes **{', '.join(eq_bloquees)}** n'ont aucun soir complet (Lundi–Jeudi) "
+            "sans absence. La génération optimisera au mieux les créneaux et proposera des **accommodements entre capitaines**."
+        )
+
     st.markdown("##### 📅 Définir la date de début de la saison pour l'horaire")
-    st.caption("Choisissez la date du premier jour (Lundi de la Semaine 1). Les dates des 14 semaines de l'horaire (`Lundi` à `Jeudi`) sont calculées à partir de cette date.")
+    st.caption("Choisissez la date du premier jour (Lundi de la Semaine 1). Les dates des semaines de l'horaire (`Lundi` à `Jeudi`) sont calculées à partir de cette date.")
     col_d1, col_d2, col_d3 = st.columns([1.4, 1.0, 1.6])
     with col_d1:
         nouv_date_deb = st.date_input(
@@ -37250,12 +38229,15 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     with col_d3:
         st.write("")
         if st.button("💾 Enregistrer le début de saison & recalculer les dates", type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_date_deb"):
-            cfg_s["date_debut_saison"] = nouv_date_deb.strftime("%Y-%m-%d")
+            date_deb_save = nouv_date_deb
+            if date_deb_save.weekday() != 0:
+                date_deb_save = date_deb_save - timedelta(days=date_deb_save.weekday())
+            cfg_s["date_debut_saison"] = date_deb_save.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = int(nouv_nb_sem)
             sauvegarder_config_saison(cfg_s)
-            lignes_recalc = recalculer_dates_horaire_depuis_debut(nouv_date_deb, charger_horaire_json(), int(nouv_nb_sem))
+            lignes_recalc = recalculer_dates_horaire_depuis_debut(date_deb_save, charger_horaire_json(), int(nouv_nb_sem))
             sauvegarder_horaire_json(lignes_recalc)
-            st.success(f"✅ Date de début enregistrée ({nouv_date_deb.strftime('%d/%m/%Y')}) et dates de l'horaire mises à jour sur {int(nouv_nb_sem)} semaines !")
+            st.success(f"✅ Date de début enregistrée ({date_deb_save.strftime('%d/%m/%Y')}) et dates de l'horaire mises à jour sur {int(nouv_nb_sem)} semaines !")
             time.sleep(0.7)
             st.rerun()
 
@@ -37278,14 +38260,16 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         ):
             d_cible = st.session_state.get(f"{key_prefix}_date_debut_input", date_deb_init)
             n_sem_cible = int(st.session_state.get(f"{key_prefix}_nb_sem_input", nb_sem_init))
-            sim_lignes, sim_conflits = generer_horaire_saison_selon_prerequis(
-                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible
+            sim_lignes, sim_conflits, sim_rapport = generer_horaire_saison_selon_prerequis(
+                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
             )
-            num_s_sim, typ_s_sim = calculer_numero_saison(d_cible)
+            d_alignee = sim_rapport.get("date_debut_alignee", d_cible)
+            num_s_sim, typ_s_sim = calculer_numero_saison(d_alignee)
             st.session_state[f"{key_prefix}_sim_preview"] = {
                 "lignes": sim_lignes,
                 "conflits": sim_conflits,
-                "date_debut": d_cible,
+                "rapport": sim_rapport,
+                "date_debut": d_alignee,
                 "saison_num": num_s_sim,
                 "saison_type": typ_s_sim,
                 "nb_semaines": len(sim_lignes)
@@ -37294,7 +38278,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
 
     with col_gen1:
         if st.button(
-            f"⚡ Générer l'horaire officiel ({nb_sem_init} sem.)",
+            f"⚡ Générer l'horaire officiel ({int(nouv_nb_sem)} sem.)",
             type="primary",
             use_container_width=True,
             key=f"{key_prefix}_btn_gen_horaire_complet",
@@ -37302,22 +38286,21 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         ):
             d_cible = st.session_state.get(f"{key_prefix}_date_debut_input", date_deb_init)
             n_sem_cible = int(st.session_state.get(f"{key_prefix}_nb_sem_input", nb_sem_init))
-            nouvelles_lignes_gen, conflits_gen = generer_horaire_saison_selon_prerequis(
-                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible
+            nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
+                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
             )
             n_sem_reelles = len(nouvelles_lignes_gen)
-            cfg_s["date_debut_saison"] = d_cible.strftime("%Y-%m-%d")
+            d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
+            cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = n_sem_reelles
             sauvegarder_config_saison(cfg_s)
             if sauvegarder_horaire_json(nouvelles_lignes_gen, ecraser_principal=True):
-                if conflits_gen:
-                    st.warning(
-                        f"⚠️ Horaire officiel généré ({n_sem_reelles} semaines) :\n- "
-                        + "\n- ".join(conflits_gen[:6])
-                    )
-                else:
-                    st.success(f"✅ Horaire officiel de {n_sem_reelles} semaines généré avec succès !")
-                time.sleep(0.9)
+                st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
+                    "rapport": rapport_gen,
+                    "conflits": conflits_gen,
+                    "nb_semaines": n_sem_reelles,
+                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines généré et enregistré avec succès !",
+                }
                 st.rerun()
 
     if afficher_reset_historique:
@@ -37330,29 +38313,51 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                     st.write(
                         f"Cette action va :\n"
                         f"1. Enregistrer la date de début de saison (**{txt_deb_fr}**)\n"
-                        f"2. Générer le nouvel horaire officiel de **{nb_sem_init} semaines**\n"
+                        f"2. Générer le nouvel horaire officiel de **{int(nouv_nb_sem)} semaines**\n"
                         f"3. Archiver l'historique complet des matchs précédents dans `historique_matchs_saison_X.json`\n"
                         f"4. Réinitialiser l'historique des matchs (`historique_matchs.json`) à zéro pour la nouvelle saison."
                     )
                     if st.button("🔴 Confirmer et démarrer la nouvelle saison", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_new_season"):
                         d_cible = st.session_state.get(f"{key_prefix}_date_debut_input", date_deb_init)
                         n_sem_cible = int(st.session_state.get(f"{key_prefix}_nb_sem_input", nb_sem_init))
-                        nouvelles_lignes_gen, _ = generer_horaire_saison_selon_prerequis(
-                            d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible
+                        nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
+                            d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
                         )
                         n_sem_reelles = len(nouvelles_lignes_gen)
-                        cfg_s["date_debut_saison"] = d_cible.strftime("%Y-%m-%d")
+                        d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
+                        cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
                         cfg_s["nb_semaines"] = n_sem_reelles
                         sauvegarder_config_saison(cfg_s)
                         sauvegarder_horaire_json(nouvelles_lignes_gen, ecraser_principal=True)
                         ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison()
-                        if ok_arch:
-                            st.success(f"✅ {msg_arch}\nHoraire officiel généré ({n_sem_reelles} semaines).")
-                        else:
+                        if not ok_arch:
                             sauvegarder_historique_matchs([], forcer_reset=True)
-                            st.warning(f"⚠️ {msg_arch}")
-                        time.sleep(1.0)
+                        st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
+                            "rapport": rapport_gen,
+                            "conflits": conflits_gen,
+                            "nb_semaines": n_sem_reelles,
+                            "message_succes": f"✅ {msg_arch} — Horaire officiel généré ({n_sem_reelles} semaines).",
+                        }
                         st.rerun()
+
+    # Affichage persistant du dernier rapport de génération officielle (ne disparaît pas au rerun)
+    dernier_gen = st.session_state.get(f"{key_prefix}_dernier_rapport_gen")
+    if isinstance(dernier_gen, dict) and dernier_gen.get("rapport"):
+        with st.container(border=True):
+            c_hdr_g1, c_hdr_g2 = st.columns([4, 1])
+            with c_hdr_g1:
+                st.markdown("#### 📋 Rapport de la dernière génération d'horaire officiel")
+            with c_hdr_g2:
+                if st.button("✖️ Fermer", key=f"{key_prefix}_btn_close_rapport_gen", use_container_width=True):
+                    st.session_state.pop(f"{key_prefix}_dernier_rapport_gen", None)
+                    st.rerun()
+            if dernier_gen.get("message_succes"):
+                st.success(dernier_gen["message_succes"])
+            _afficher_rapport_generation_horaire(
+                dernier_gen["rapport"],
+                key_prefix=f"{key_prefix}_gen",
+                permettre_marquage_officiel=True,
+            )
 
     # Affichage du bloc de prévisualisation de simulation (aucun impact sur la saison active)
     sim_data = st.session_state.get(f"{key_prefix}_sim_preview")
@@ -37362,30 +38367,38 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         d_deb_sim = sim_data.get("date_debut")
         d_deb_sim_txt = d_deb_sim.strftime("%d/%m/%Y") if hasattr(d_deb_sim, "strftime") else str(d_deb_sim)
         sim_lignes_aff = sim_data.get("lignes", [])
-        sim_conf = sim_data.get("conflits", [])
+        sim_rapport = sim_data.get("rapport")
 
         with st.container(border=True):
             st.markdown(f"#### 🧪 Aperçu de simulation : Saison {s_num} ({s_typ} • Début {d_deb_sim_txt})")
             st.success("🔒 **Mode simulation sécurisé :** Cet horaire n'a PAS été appliqué à la saison courante et n'a aucun impact sur vos scores actuels.")
 
-            if sim_conf:
-                with st.expander("ℹ️ Notes d'optimisation et équilibrage", expanded=True):
-                    for cf in sim_conf:
-                        st.write(f"- {cf}")
+            if isinstance(sim_rapport, dict):
+                _afficher_rapport_generation_horaire(
+                    sim_rapport,
+                    key_prefix=f"{key_prefix}_sim",
+                    permettre_marquage_officiel=False,
+                )
 
             # Afficher le tableau de simulation
+            a_col5_sim = any(isinstance(r, list) and len(r) > 5 and str(r[5]).strip() not in ("", "—", "-") for r in sim_lignes_aff)
+            a_col6_sim = any(isinstance(r, list) and len(r) > 6 and str(r[6]).strip() not in ("", "—", "-") for r in sim_lignes_aff)
+            est_vac_sim = any(isinstance(r, list) and len(r) > 5 and "vacant" in str(r[5]).lower() for r in sim_lignes_aff)
+
             df_sim_preview = []
             for r in sim_lignes_aff:
                 if isinstance(r, list) and r:
                     row_dict = {
                         "Semaine": r[0] if len(r) > 0 else "",
-                        "Match 1": r[1] if len(r) > 1 else "",
-                        "Match 2": r[2] if len(r) > 2 else "",
-                        "Match 3": r[3] if len(r) > 3 else "",
-                        "Match 4": r[4] if len(r) > 4 else "",
+                        "Match 1 (Lundi)": r[1] if len(r) > 1 else "—",
+                        "Match 2 (Mardi)": r[2] if len(r) > 2 else "—",
+                        "Match 3 (Mercredi)": r[3] if len(r) > 3 else "—",
+                        "Match 4 (Jeudi)": r[4] if len(r) > 4 else "—",
                     }
-                    if len(r) > 5 and str(r[5]).strip() not in ("", "—", "-"):
-                        row_dict["Semaine vacante"] = r[5]
+                    if a_col5_sim:
+                        row_dict["Semaine vacante" if est_vac_sim else "Match 5"] = r[5] if len(r) > 5 else "—"
+                    if a_col6_sim:
+                        row_dict["Match 6"] = r[6] if len(r) > 6 else "—"
                     df_sim_preview.append(row_dict)
 
             if df_sim_preview:
@@ -37561,6 +38574,11 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                     logo_vis_cell = html_ecusson_equipe(vis_nom, taille=22)
                     rec_disp = f"<span style='display:inline-flex; align-items:center; gap:4px;'>{logo_rec_cell}{_html.escape(rec_nom)}</span>"
                     vis_disp = f"<span style='display:inline-flex; align-items:center; gap:4px;'>{logo_vis_cell}{_html.escape(vis_nom)}</span>"
+                    est_a_determiner = "determiner" in _normaliser_texte_contraintes(val_c)
+                    badge_a_det = (
+                        '<div style="margin-top:3px;"><span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; font-size:10.5px; font-weight:700; padding:1px 6px; border-radius:4px;">🤝 À déterminer entre équipes</span></div>'
+                        if est_a_determiner else ""
+                    )
 
                     if est_sem_courante:
                         est_match_jour = bool(match_courant_txt and val_c.strip().lower() == match_courant_txt.lower())
@@ -37571,14 +38589,14 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
                             f'<div style="font-size:12.5px; font-weight:700; color:{couleur_dt}; margin-bottom:3px; text-decoration:underline; text-decoration-thickness:1.5px; text-underline-offset:2px;">'
                             f'📅 { _html.escape(date_part) }{badge_direct}</div>'
                             f'<div style="font-size:13.5px; font-weight:800; color:{couleur_eq}; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">'
-                            f'{rec_disp} <span style="font-size:11px; font-weight:700; color:#475569;">vs</span> {vis_disp}</div>'
+                            f'{rec_disp} <span style="font-size:11px; font-weight:700; color:#475569;">vs</span> {vis_disp}</div>{badge_a_det}'
                         )
                     else:
                         contenu_td = (
                             f'<div style="font-size:12px; font-weight:600; color:#475569; margin-bottom:2px;">'
                             f'📅 {_html.escape(date_part)}</div>'
                             f'<div style="font-size:13.5px; font-weight:700; color:#0f172a; display:flex; align-items:center; gap:5px; flex-wrap:wrap;">'
-                            f'{rec_disp} <span style="font-size:11px; font-weight:600; color:#64748b;">vs</span> {vis_disp}</div>'
+                            f'{rec_disp} <span style="font-size:11px; font-weight:600; color:#64748b;">vs</span> {vis_disp}</div>{badge_a_det}'
                         )
                 elif "vacant" in val_c.lower() or "exempt" in val_c.lower() or "bye" in val_c.lower():
                     # Semaine vacante / équipe exemptée
