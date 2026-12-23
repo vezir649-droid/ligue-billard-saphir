@@ -1,49 +1,51 @@
 {
-    "date": "2026-11-11 14:33",
-    "receveur": "Alpha",
-    "visiteur": "Hotel",
-    "choix_rec": "Alpha",
-    "choix_vis": "Hotel",
-    "sel_j1_rec": "Claude Harvey",
-    "sel_j2_rec": "Gaston Lavoie",
-    "sel_j1_vis": "Richard Lavoie",
-    "sel_j2_vis": "Richard Théberge",
+    "date": "10/12/2026",
+    "date_match": "10/12/2026",
+    "date_enregistrement": "22/12/2026 à 19:57",
+    "receveur": "Foxtrot",
+    "visiteur": "Delta",
+    "choix_rec": "Foxtrot",
+    "choix_vis": "Delta",
+    "sel_j1_rec": "Sylvain Derasp",
+    "sel_j2_rec": "Valérie Turcotte",
+    "sel_j1_vis": "Serge Nollet",
+    "sel_j2_vis": "Marc Savard",
     "joueurs": {
         "j1_rec": {
-            "nom": "Claude Harvey",
+            "nom": "Sylvain Derasp",
+            "present": true,
+            "moyenne": 0.95,
+            "pts_absent": 7
+        },
+        "j2_rec": {
+            "nom": "Valérie Turcotte",
+            "present": true,
+            "moyenne": 0.75,
+            "pts_absent": 6
+        },
+        "j3_rec": {
+            "nom": "Gabriel Labrecque",
+            "present": true,
+            "moyenne": 0.658,
+            "pts_absent": 5
+        },
+        "j1_vis": {
+            "nom": "Serge Nollet",
             "present": true,
             "moyenne": 0.875,
             "pts_absent": 7
         },
-        "j2_rec": {
-            "nom": "Gaston Lavoie",
+        "j2_vis": {
+            "nom": "Marc Savard",
             "present": true,
-            "moyenne": 0.815,
-            "pts_absent": 7
+            "moyenne": 0.792,
+            "pts_absent": 6
         },
-        "j3_rec": {
-            "nom": "Léon Morin",
+        "j3_vis": {
+            "nom": "Alain Bellemare",
             "present": true,
             "moyenne": 0.731,
             "pts_absent": 6
-        },
-        "j1_vis": {
-            "nom": "Richard Lavoie",
-            "present": true,
-            "moyenne": 0.898,
-            "pts_absent": 7
-        },
-        "j2_vis": {
-            "nom": "Richard Théberge",
-            "present": true,
-            "moyenne": 0.954,
-            "pts_absent": 7
-        },
-        "j3_vis": {
-            "nom": "Jean-Yves Brochu",
-            "present": true,
-            "moyenne": 0.671,
-            "pts_absent": 5
         }
     },
     "matchs": {
@@ -120,6 +122,6 @@
             "joueur_b_absent": false
         }
     },
-    "derniere_mise_a_jour": "14:33:15",
-    "ts_modif": 1794425595.659416
+    "derniere_mise_a_jour": "19:57:28",
+    "ts_modif": 1797987448.4146998
 }
