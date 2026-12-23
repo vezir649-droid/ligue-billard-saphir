@@ -1044,21 +1044,37 @@ def injecter_theme_css_saphir():
 
 div[data-baseweb="tab-list"],
 div[data-testid="stTabs"] div[role="tablist"] {
-    gap: 8px;
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
+    height: auto !important;
+    row-gap: 6px !important;
+    column-gap: 6px !important;
     background-color: #263238 !important;
     padding: 7px 10px !important;
     border-radius: 10px !important;
     border: 1px solid #37474f !important;
     border-bottom: 4px solid #0097A7 !important;
 }
+div[data-baseweb="tab-highlight"],
+div[data-baseweb="tab-border"],
+div[data-testid="stTabs"] [data-baseweb="tab-highlight"],
+div[data-testid="stTabs"] [data-baseweb="tab-border"] {
+    display: none !important;
+}
 button[data-baseweb="tab"],
 div[data-testid="stTabs"] button[role="tab"],
 div[data-testid="stTabs"] [data-testid="stTab"] {
     border-radius: 8px !important;
-    padding: 8px 16px !important;
+    padding: 7px 12px !important;
     font-weight: 600 !important;
     color: #f1f5f9 !important;
     background-color: transparent !important;
+    white-space: nowrap !important;
+    flex: 0 0 auto !important;
+    border-bottom: 3px solid transparent !important;
     transition: all 0.2s ease-in-out !important;
 }
 button[data-baseweb="tab"] p,
@@ -1108,12 +1124,18 @@ div[data-testid="stTabs"] [data-testid="stTab"]:hover:not([aria-selected="true"]
     color: #ffffff !important;
 }
 /* Barre d'onglets sélective inspirée du menu #menu de saphirbillard.com (compatible React Aria Streamlit >= 1.40+) */
+div[data-testid="stRadio"] div[role="radiogroup"] {
+    flex-wrap: wrap !important;
+    overflow-x: visible !important;
+    row-gap: 6px !important;
+}
 .st-key-nav_onglet_principal div[role="radiogroup"],
 div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-testid="stElementContainer"] div[role="radiogroup"] {
     display: flex !important;
     flex-direction: row !important;
     flex-wrap: wrap !important;
-    overflow-x: auto !important;
+    overflow-x: visible !important;
+    overflow-y: visible !important;
     gap: 6px !important;
     background-color: #263238 !important;
     padding: 7px 10px !important;
@@ -1122,7 +1144,6 @@ div[data-testid="stElementContainer"]:has(.saphir-main-tabs-anchor) + div[data-t
     border-bottom: 4px solid #0097A7 !important;
     margin-bottom: 10px !important;
     box-shadow: 0 3px 10px rgba(15, 23, 42, 0.16) !important;
-    scrollbar-width: thin;
 }
 .st-key-nav_onglet_principal div[role="radiogroup"] label,
 .st-key-nav_onglet_principal div[role="radiogroup"] [data-testid="stRadioOption"],
