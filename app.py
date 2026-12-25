@@ -7733,6 +7733,18 @@ def sauvegarder_registre_joueurs(liste_joueurs):
     except Exception:
         pass
 
+    # Si un repêchage en cours existe mais ne correspond plus aux capitaines/équipes/actifs enregistrés, le réinitialiser
+    try:
+        etat_rep_disque = charger_etat_repechage()
+        if etat_rep_disque and not _etat_repechage_coherent_avec_registre(etat_rep_disque, liste_propre):
+            reinitialiser_etat_repechage()
+        if "adm_draft_etat_courant" in st.session_state:
+            etat_rep_mem = st.session_state.get("adm_draft_etat_courant")
+            if etat_rep_mem and not _etat_repechage_coherent_avec_registre(etat_rep_mem, liste_propre):
+                st.session_state["adm_draft_etat_courant"] = None
+    except Exception:
+        pass
+
     commit_msg = f"Sauvegarde joueurs.json ({len(liste_propre)} joueurs)"
     mode_reg = obtenir_mode_stockage()
     if mode_reg in ("postgres_local", "postgres_github"):
@@ -8938,6 +8950,64 @@ def reinitialiser_etat_repechage():
         return True
     except Exception:
         return False
+
+
+def _etat_repechage_coherent_avec_registre(etat, registre_joueurs):
+    """Vérifie qu'un état de repêchage en cours correspond toujours exactement aux capitaines,
+    équipes de capitaines et joueurs actifs définis dans « 1️⃣ Joueurs inscrits ».
+    """
+    if not isinstance(etat, dict) or not etat.get("equipes_en_cours"):
+        return False
+    eq_map = etat.get("equipes_en_cours") or {}
+    reg_actifs = {}
+    caps_attendus = {}
+    for j in (registre_joueurs or []):
+        if not isinstance(j, dict) or not bool(j.get("actif", True)):
+            continue
+        nom_j = str(j.get("nom") or j.get("joueur") or "").strip()
+        if not nom_j:
+            continue
+        reg_actifs[nom_j.lower()] = j
+        if bool(j.get("capitaine", False)):
+            eq_j = str(j.get("equipe", "") or "").strip()
+            if not eq_j:
+                return False
+            caps_attendus[eq_j.lower()] = nom_j.lower()
+
+    if len(caps_attendus) < 2:
+        return False
+
+    # Vérifier que chaque équipe du repêchage a exactement le même capitaine que dans 1️⃣ Joueurs inscrits
+    caps_draft = {}
+    for eq_n, obj in eq_map.items():
+        if not isinstance(obj, dict):
+            return False
+        cap_n = str(obj.get("capitaine", "") or "").strip()
+        if not eq_n or not cap_n:
+            return False
+        caps_draft[str(eq_n).strip().lower()] = cap_n.lower()
+
+    if caps_draft != caps_attendus:
+        return False
+
+    # Vérifier qu'aucun joueur des tours (1er tour / Dernier tour) n'est capitaine ou inactif
+    tours_d = etat.get("tours") or {}
+    for t_k in ("1", "2"):
+        for p_n in (tours_d.get(t_k) or []):
+            j_reg = reg_actifs.get(str(p_n or "").strip().lower())
+            if j_reg is None or bool(j_reg.get("capitaine", False)):
+                return False
+
+    # Vérifier que tous les choix déjà enregistrés appartiennent à des joueurs actifs non-capitaines
+    for obj in eq_map.values():
+        for c_k in ("choix_1", "choix_2"):
+            v_c = obj.get(c_k)
+            if v_c:
+                j_reg = reg_actifs.get(str(v_c).strip().lower())
+                if j_reg is None or bool(j_reg.get("capitaine", False)):
+                    return False
+
+    return True
 
 
 def _extraire_stats_connues_historique(historique_matchs):
@@ -39148,10 +39218,20 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
     if state_key not in st.session_state:
         st.session_state[state_key] = charger_etat_repechage()
     etat_draft = st.session_state.get(state_key)
-    # Ignorer tout état d'une version antérieure
-    if isinstance(etat_draft, dict) and etat_draft.get("version") != 2:
-        etat_draft = None
-        st.session_state[state_key] = None
+    # Ignorer tout état d'une version antérieure ou désynchronisé par rapport aux capitaines/équipes de 1️⃣ Joueurs inscrits
+    if isinstance(etat_draft, dict):
+        if etat_draft.get("version") != 2:
+            reinitialiser_etat_repechage()
+            etat_draft = None
+            st.session_state[state_key] = None
+        elif etat_draft.get("equipes_en_cours") and not _etat_repechage_coherent_avec_registre(etat_draft, registre_actuel):
+            reinitialiser_etat_repechage()
+            etat_draft = None
+            st.session_state[state_key] = None
+            st.info(
+                "🔄 Le repêchage précédent a été réinitialisé automatiquement afin de refléter les **capitaines**, "
+                "leurs **équipes** et les **joueurs actifs** actuellement enregistrés dans **1️⃣ Joueurs inscrits**."
+            )
 
     def _sauver_et_recharger(nouv_etat):
         st.session_state[state_key] = nouv_etat
@@ -39314,6 +39394,10 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                         "Tour de sélection": lbl_t_i,
                     })
             ed_ver_draft = int(st.session_state.get("adm_joueurs_joueurs_editor_ver", 1))
+            import hashlib as _hl_adj
+            sig_adj = _hl_adj.md5(
+                "|".join(f"{r['Joueur']}:{r['Tour de sélection']}" for r in lignes_adj).encode("utf-8")
+            ).hexdigest()[:8]
             df_adj = st.data_editor(
                 pd.DataFrame(lignes_adj, columns=["Joueur", "Moyenne", "Tour de sélection"]),
                 hide_index=True,
@@ -39326,7 +39410,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                         required=True,
                     ),
                 },
-                key=f"{key_prefix}_editor_adj_tours_v2_{ed_ver_draft}",
+                key=f"{key_prefix}_editor_adj_tours_v2_{ed_ver_draft}_{sig_adj}",
             )
             for _, r_adj in df_adj.iterrows():
                 surcharges_tours[str(r_adj["Joueur"])] = 1 if str(r_adj["Tour de sélection"]).startswith("1") else 2
@@ -39477,12 +39561,13 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
         badges_ordre = []
         for idx_o, eq_o in enumerate(file_t):
             cap_o = eq_map[eq_o]["capitaine"]
+            ch_fait = eq_map[eq_o].get(f"choix_{t_actif}")
             if eq_o == eq_active:
                 badges_ordre.append(f"👉 **{idx_o+1}. {eq_o} ({cap_o})**")
-            elif eq_map[eq_o].get(f"choix_{t_actif}"):
-                badges_ordre.append(f"✅ ~~{idx_o+1}. {eq_o}~~")
+            elif ch_fait:
+                badges_ordre.append(f"✅ {idx_o+1}. {eq_o} ({cap_o} → *{ch_fait}*)")
             else:
-                badges_ordre.append(f"⏳ {idx_o+1}. {eq_o}")
+                badges_ordre.append(f"⏳ {idx_o+1}. {eq_o} ({cap_o})")
 
         extra_tirage = (
             f" *(tirage #{etat_draft.get('nb_tirages_t2', 1)} • {etat_draft.get('horodatage_tirage_t2', '')})*"
