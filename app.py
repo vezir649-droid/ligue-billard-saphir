@@ -10170,11 +10170,153 @@ def constituer_equipes_equilibrees_moyenne_an(capitaines_equipes, non_capitaines
     return meilleur_struct
 
 
-def remixer_equipes_selectionnees_moyenne_an(equipes_actuelles, equipes_a_remixer, moyennes_map, signatures_vues=None, seed=None):
-    """Remixe de 1 à 4 équipes sélectionnées (capitaines intouchables) tout en respectant la règle
-    de minimiser l'écart de moyennes entre TOUTES les équipes et en proposant une nouvelle combinaison distincte.
+def _optimiser_slots_libres_2opt(
+    groupe_eq,
+    caps_par_eq,
+    fixes_par_eq,
+    pool_libre,
+    moyennes_map,
+    equipes_base=None,
+    rng=None,
+    interdits_par_eq=None,
+):
+    """Optimise l'affectation de joueurs libres dans les emplacements non verrouillés d'un groupe d'équipes
+    (en gardant tous les capitaines et coéquipiers verrouillés intouchables, et en empêchant un joueur choisi
+    pour être remixé de retourner dans son équipe d'origine) afin de minimiser l'écart global entre TOUTES les équipes.
+    """
+    nb_slots_par_eq = {e: 2 - len(fixes_par_eq.get(e, ())) for e in groupe_eq}
+    total_slots = sum(nb_slots_par_eq.values())
+    if total_slots != len(pool_libre) or any(v < 0 for v in nb_slots_par_eq.values()):
+        return None
+    if total_slots == 0:
+        return None
+
+    interdits = {e: set(v) for e, v in (interdits_par_eq or {}).items()} if interdits_par_eq else {}
+
+    # Construire une affectation initiale respectant les interdictions (départ obligatoire des joueurs choisis)
+    pool = list(pool_libre)
+    libres_aff = None
+    for _tent in range(25):
+        if rng is not None:
+            rng.shuffle(pool)
+        else:
+            pool.sort(key=lambda p: -float(moyennes_map.get(p, 0.750)))
+        cand_aff = {}
+        pos = 0
+        for e in groupe_eq:
+            k_s = nb_slots_par_eq[e]
+            cand_aff[e] = pool[pos:pos + k_s]
+            pos += k_s
+        if not interdits:
+            libres_aff = cand_aff
+            break
+        # Réparer tout conflit où un joueur interdit se retrouve dans son équipe d'origine
+        ok_init = True
+        for e_c in groupe_eq:
+            for si in range(len(cand_aff[e_c])):
+                p_cur = cand_aff[e_c][si]
+                if p_cur in interdits.get(e_c, ()):
+                    repare = False
+                    for e_o in groupe_eq:
+                        if e_o == e_c:
+                            continue
+                        for sj in range(len(cand_aff[e_o])):
+                            p_o = cand_aff[e_o][sj]
+                            if p_o not in interdits.get(e_c, ()) and p_cur not in interdits.get(e_o, ()):
+                                cand_aff[e_c][si], cand_aff[e_o][sj] = p_o, p_cur
+                                repare = True
+                                break
+                        if repare:
+                            break
+                    if not repare:
+                        ok_init = False
+                        break
+            if not ok_init:
+                break
+        if ok_init:
+            libres_aff = cand_aff
+            break
+    if libres_aff is None:
+        return None
+
+    eq_fixes_autres = {}
+    if isinstance(equipes_base, dict):
+        g_set = set(groupe_eq)
+        for e_b, obj_b in equipes_base.items():
+            if e_b not in g_set:
+                eq_fixes_autres[e_b] = {
+                    "equipe": e_b,
+                    "capitaine": obj_b["capitaine"],
+                    "joueurs": list(obj_b["joueurs"]),
+                }
+
+    def _build_complet():
+        comp = dict(eq_fixes_autres)
+        for e in groupe_eq:
+            comp[e] = {
+                "equipe": e,
+                "capitaine": caps_par_eq[e],
+                "joueurs": list(fixes_par_eq.get(e, ())) + list(libres_aff[e]),
+            }
+        return comp
+
+    eqs_actives = [e for e in groupe_eq if nb_slots_par_eq[e] > 0]
+    cur_score = _evaluer_equilibre_equipes_map(_build_complet(), moyennes_map)
+
+    for _iter in range(50):
+        meilleur_swap = None
+        meilleur_score = cur_score
+        for i in range(len(eqs_actives)):
+            ei = eqs_actives[i]
+            int_i = interdits.get(ei, ())
+            for j in range(i + 1, len(eqs_actives)):
+                ej = eqs_actives[j]
+                int_j = interdits.get(ej, ())
+                for si in range(len(libres_aff[ei])):
+                    pi = libres_aff[ei][si]
+                    for sj in range(len(libres_aff[ej])):
+                        pj = libres_aff[ej][sj]
+                        if pj in int_i or pi in int_j:
+                            continue
+                        libres_aff[ei][si], libres_aff[ej][sj] = pj, pi
+                        cand_s = _evaluer_equilibre_equipes_map(_build_complet(), moyennes_map)
+                        if cand_s < meilleur_score:
+                            meilleur_score = cand_s
+                            meilleur_swap = (ei, si, ej, sj)
+                        libres_aff[ei][si], libres_aff[ej][sj] = pi, pj
+        if meilleur_swap is None:
+            break
+        ei, si, ej, sj = meilleur_swap
+        libres_aff[ei][si], libres_aff[ej][sj] = libres_aff[ej][sj], libres_aff[ei][si]
+        cur_score = meilleur_score
+
+    res = {}
+    for e in groupe_eq:
+        js_fin = list(fixes_par_eq.get(e, ())) + list(libres_aff[e])
+        js_fin = sorted(js_fin, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
+        res[e] = {
+            "equipe": e,
+            "capitaine": caps_par_eq[e],
+            "joueurs": js_fin,
+        }
+    return res
+
+
+def remixer_equipes_selectionnees_moyenne_an(
+    equipes_actuelles,
+    equipes_a_remixer,
+    moyennes_map,
+    signatures_vues=None,
+    seed=None,
+    joueurs_a_remixer_par_equipe=None,
+):
+    """Remixe de 1 à 4 équipes sélectionnées en ciblant précisément le(s) joueur(s) non-capitaine(s) choisi(s)
+    par équipe (les capitaines et les coéquipiers non sélectionnés restent verrouillés dans leur équipe),
+    tout en respectant la règle de minimiser les écarts de moyennes entre TOUTES les équipes.
     """
     import random as _rnd
+    import itertools as _it
+
     toutes_eq = list((equipes_actuelles or {}).keys())
     sel_eq = [e for e in (equipes_a_remixer or []) if e in (equipes_actuelles or {})]
     if len(sel_eq) < 1:
@@ -10187,6 +10329,21 @@ def remixer_equipes_selectionnees_moyenne_an(equipes_actuelles, equipes_a_remixe
     for e in toutes_eq:
         if len(equipes_actuelles[e].get("joueurs") or []) != 2:
             return None, "Nombre de joueurs invalide dans la composition actuelle."
+
+    # Déterminer pour chaque équipe sélectionnée quels joueurs non-capitaines sont à remixer et lesquels restent verrouillés
+    a_remixer_par_eq = {}
+    verrouilles_sel = {}
+    for e in sel_eq:
+        js_e = list(equipes_actuelles[e]["joueurs"])
+        demande = (joueurs_a_remixer_par_equipe or {}).get(e) if isinstance(joueurs_a_remixer_par_equipe, dict) else None
+        if demande:
+            choisis_e = [p for p in demande if p in js_e]
+            if not choisis_e:
+                choisis_e = list(js_e)
+        else:
+            choisis_e = list(js_e)
+        a_remixer_par_eq[e] = choisis_e
+        verrouilles_sel[e] = [p for p in js_e if p not in set(choisis_e)]
 
     vues_set = set(signatures_vues or [])
     sig_actuelle = _signature_repartition_equipes(equipes_actuelles)
@@ -10205,8 +10362,21 @@ def remixer_equipes_selectionnees_moyenne_an(equipes_actuelles, equipes_a_remixe
             complet[e_s] = {"equipe": e_s, "capitaine": obj_s["capitaine"], "joueurs": _trier_duo(obj_s["joueurs"])}
         return complet
 
-    def _toutes_sel_modifiees(comp):
-        return all(tuple(sorted(comp[e]["joueurs"])) != duos_init[e] for e in sel_eq)
+    def _verrous_respectes(comp):
+        for e in sel_eq:
+            js_c = set(comp[e]["joueurs"])
+            for p_lock in verrouilles_sel[e]:
+                if p_lock not in js_c:
+                    return False
+        return True
+
+    def _tous_choisis_deplaces(comp):
+        for e in sel_eq:
+            js_c = set(comp[e]["joueurs"])
+            for p_rmx in a_remixer_par_eq[e]:
+                if p_rmx in js_c:
+                    return False
+        return True
 
     def _nb_autres_touchees(comp):
         return sum(1 for e in autres_eq if tuple(sorted(comp[e]["joueurs"])) != duos_init[e])
@@ -10214,113 +10384,132 @@ def remixer_equipes_selectionnees_moyenne_an(equipes_actuelles, equipes_a_remixe
     candidats = {}
 
     def _enregistrer(comp):
+        if not _verrous_respectes(comp):
+            return
         sig = _signature_repartition_equipes(comp)
         if sig == sig_actuelle:
             return
         ec_g, var_g = _evaluer_equilibre_equipes_map(comp, moyennes_map)
-        # Priorité 1 : toutes les équipes sélectionnées ont réellement changé
+        # Priorité 1 : tous les joueurs choisis à remixer ont effectivement quitté leur équipe d'origine
         # Priorité 2 : minimiser l'écart global (max - min) entre TOUTES les équipes
         # Priorité 3 : minimiser la variance globale entre TOUTES les équipes
         # Priorité 4 : toucher le moins possible d'équipes non sélectionnées à écart égal
-        pen_sel = 0 if _toutes_sel_modifiees(comp) else 1
-        cle_tri = (pen_sel, ec_g, var_g, _nb_autres_touchees(comp))
+        pen_dep = 0 if _tous_choisis_deplaces(comp) else 1
+        cle_tri = (pen_dep, ec_g, var_g, _nb_autres_touchees(comp))
         if sig not in candidats or cle_tri < candidats[sig][0]:
             candidats[sig] = (cle_tri, comp)
 
     rng = _rnd.Random(seed) if seed is not None else _rnd.SystemRandom()
+    caps_tous = {e: equipes_actuelles[e]["capitaine"] for e in toutes_eq}
 
-    # 1. Candidats internes (si 2 à 4 équipes sélectionnées : remixage uniquement entre les équipes sélectionnées)
-    if len(sel_eq) == 2:
-        e0, e1 = sel_eq[0], sel_eq[1]
-        caps_sel = {e: equipes_actuelles[e]["capitaine"] for e in sel_eq}
-        pool_sel = list(equipes_actuelles[e0]["joueurs"]) + list(equipes_actuelles[e1]["joueurs"])
-        p0, p1, p2, p3 = pool_sel[0], pool_sel[1], pool_sel[2], pool_sel[3]
-        for g0, g1 in (
-            ([p0, p1], [p2, p3]),
-            ([p2, p3], [p0, p1]),
-            ([p0, p2], [p1, p3]),
-            ([p1, p3], [p0, p2]),
-            ([p0, p3], [p1, p2]),
-            ([p1, p2], [p0, p3]),
-        ):
-            _enregistrer(_assembler({
-                e0: {"equipe": e0, "capitaine": caps_sel[e0], "joueurs": g0},
-                e1: {"equipe": e1, "capitaine": caps_sel[e1], "joueurs": g1},
-            }))
-    elif 3 <= len(sel_eq) <= 4:
-        caps_sel = {e: equipes_actuelles[e]["capitaine"] for e in sel_eq}
-        pool_sel = [p for e in sel_eq for p in equipes_actuelles[e]["joueurs"]]
-        for essai in range(50):
-            sub = _optimiser_attribution_2opt(sel_eq, caps_sel, pool_sel, moyennes_map, rng=rng)
-            if sub is None:
-                continue
-            _enregistrer(_assembler(sub))
-            if essai >= 30:
-                ea, eb = rng.sample(sel_eq, 2)
-                ia, ib = rng.randint(0, 1), rng.randint(0, 1)
-                ja, jb = list(sub[ea]["joueurs"]), list(sub[eb]["joueurs"])
-                ja[ia], jb[ib] = jb[ib], ja[ia]
-                sub[ea]["joueurs"], sub[eb]["joueurs"] = ja, jb
+    # 1. Candidats internes (uniquement entre les joueurs choisis des 2..4 équipes sélectionnées)
+    if len(sel_eq) >= 2:
+        pool_sel_libre = [p for e in sel_eq for p in a_remixer_par_eq[e]]
+        slots_sel = [(e, len(a_remixer_par_eq[e])) for e in sel_eq]
+        if len(pool_sel_libre) <= 6:
+            # Exploration exacte de toutes les permutations des joueurs choisis
+            for perm in _it.permutations(pool_sel_libre):
+                sub = {}
+                pos = 0
+                for e_s, k_s in slots_sel:
+                    sub[e_s] = {
+                        "equipe": e_s,
+                        "capitaine": caps_tous[e_s],
+                        "joueurs": list(verrouilles_sel[e_s]) + list(perm[pos:pos + k_s]),
+                    }
+                    pos += k_s
                 _enregistrer(_assembler(sub))
+        else:
+            for _ in range(50):
+                sub = _optimiser_slots_libres_2opt(
+                    sel_eq, caps_tous, verrouilles_sel, pool_sel_libre, moyennes_map,
+                    equipes_base=equipes_actuelles, rng=rng, interdits_par_eq=a_remixer_par_eq,
+                )
+                if sub:
+                    _enregistrer(_assembler(sub))
 
-    # 2. Candidats avec partenaires externes / optimisation globale pour garantir :
-    #    - le remixage de 1 seule équipe sélectionnée (qui nécessite au moins 1 équipe partenaire),
-    #    - et le respect strict de l'écart minimal entre TOUTES les équipes pour 1 à 4 équipes sélectionnées.
+    # 2. Candidats avec équipes partenaires / optimisation globale afin de :
+    #    - permettre le remixage d'1 seule équipe sélectionnée (1 ou 2 joueurs choisis),
+    #    - respecter strictement la règle de minimiser l'écart de moyennes entre TOUTES les équipes.
     meilleur_ecart_interne_valide = min(
         (item[0][1] for item in candidats.values() if item[0][0] == 0),
         default=9.9,
     )
-    besoin_externe = (len(sel_eq) == 1) or (meilleur_ecart_interne_valide > score_global_init[0] + 0.003)
+    besoin_externe = (len(sel_eq) == 1) or (meilleur_ecart_interne_valide > score_global_init[0] + 0.002)
 
     if besoin_externe and autres_eq:
-        # 2a. Échanges simples (1-swap) impliquant chaque équipe sélectionnée avec chaque autre équipe
+        # 2a. Échanges directs (1-swap) pour chaque équipe sélectionnée avec chaque équipe partenaire
         if len(sel_eq) == 1:
             e_cible = sel_eq[0]
-            for e_autre in autres_eq:
-                for i_c in (0, 1):
-                    for i_a in (0, 1):
-                        jc = list(equipes_actuelles[e_cible]["joueurs"])
-                        ja = list(equipes_actuelles[e_autre]["joueurs"])
-                        jc[i_c], ja[i_a] = ja[i_a], jc[i_c]
+            choisis_cible = a_remixer_par_eq[e_cible]
+            if len(choisis_cible) == 1:
+                p_cible = choisis_cible[0]
+                p_garde = verrouilles_sel[e_cible][0]
+                for e_autre in autres_eq:
+                    ja_init = list(equipes_actuelles[e_autre]["joueurs"])
+                    for idx_a in (0, 1):
+                        p_autre = ja_init[idx_a]
+                        p_autre_reste = ja_init[1 - idx_a]
                         _enregistrer(_assembler({
-                            e_cible: {"equipe": e_cible, "capitaine": equipes_actuelles[e_cible]["capitaine"], "joueurs": jc},
-                            e_autre: {"equipe": e_autre, "capitaine": equipes_actuelles[e_autre]["capitaine"], "joueurs": ja},
+                            e_cible: {"equipe": e_cible, "capitaine": caps_tous[e_cible], "joueurs": [p_garde, p_autre]},
+                            e_autre: {"equipe": e_autre, "capitaine": caps_tous[e_autre], "joueurs": [p_autre_reste, p_cible]},
                         }))
-            # 2b. Optimisations 2-opt sur [e_cible + 1 ou 2 équipes partenaires] pour minimiser l'écart global
-            for e_autre in autres_eq:
-                groupe = [e_cible, e_autre]
-                caps_g = {e: equipes_actuelles[e]["capitaine"] for e in groupe}
-                pool_g = [p for e in groupe for p in equipes_actuelles[e]["joueurs"]]
-                for _ in range(8):
-                    sub_g = _optimiser_attribution_2opt(groupe, caps_g, pool_g, moyennes_map, rng=rng)
-                    if sub_g:
-                        _enregistrer(_assembler(sub_g))
+            else:
+                for e_autre in autres_eq:
+                    groupe = [e_cible, e_autre]
+                    fixes_g = {e_cible: verrouilles_sel[e_cible], e_autre: []}
+                    pool_g = list(choisis_cible) + list(equipes_actuelles[e_autre]["joueurs"])
+                    for _ in range(8):
+                        sub_g = _optimiser_slots_libres_2opt(
+                            groupe, caps_tous, fixes_g, pool_g, moyennes_map,
+                            equipes_base=equipes_actuelles, rng=rng, interdits_par_eq=a_remixer_par_eq,
+                        )
+                        if sub_g:
+                            _enregistrer(_assembler(sub_g))
+
+            # 2b. Optimisations ciblées avec 1 ou 2 équipes partenaires (en verrouillant le coéquipier gardé)
             if len(autres_eq) >= 2:
-                for _ in range(35):
+                for _ in range(40):
                     partenaires = rng.sample(autres_eq, 2)
                     groupe = [e_cible] + partenaires
-                    caps_g = {e: equipes_actuelles[e]["capitaine"] for e in groupe}
-                    pool_g = [p for e in groupe for p in equipes_actuelles[e]["joueurs"]]
-                    sub_g = _optimiser_attribution_2opt(groupe, caps_g, pool_g, moyennes_map, rng=rng)
+                    fixes_g = {e_cible: verrouilles_sel[e_cible], partenaires[0]: [], partenaires[1]: []}
+                    pool_g = list(choisis_cible) + [p for ep in partenaires for p in equipes_actuelles[ep]["joueurs"]]
+                    sub_g = _optimiser_slots_libres_2opt(
+                        groupe, caps_tous, fixes_g, pool_g, moyennes_map,
+                        equipes_base=equipes_actuelles, rng=rng, interdits_par_eq=a_remixer_par_eq,
+                    )
                     if sub_g:
                         _enregistrer(_assembler(sub_g))
         else:
-            # Pour 2..4 équipes : tester l'ajout de 1 ou 2 équipes partenaires afin de minimiser l'écart global
+            # Pour 2..4 équipes sélectionnées : ajouter 1 ou 2 équipes partenaires tout en gardant les verrous de sel_eq
             nb_part_max = min(2, len(autres_eq))
             for _ in range(45):
                 nb_p = rng.randint(1, nb_part_max)
-                groupe = list(sel_eq) + rng.sample(autres_eq, nb_p)
-                caps_g = {e: equipes_actuelles[e]["capitaine"] for e in groupe}
-                pool_g = [p for e in groupe for p in equipes_actuelles[e]["joueurs"]]
-                sub_g = _optimiser_attribution_2opt(groupe, caps_g, pool_g, moyennes_map, rng=rng)
+                partenaires = rng.sample(autres_eq, nb_p)
+                groupe = list(sel_eq) + partenaires
+                fixes_g = {e: (verrouilles_sel[e] if e in sel_set else []) for e in groupe}
+                pool_g = (
+                    [p for e in sel_eq for p in a_remixer_par_eq[e]]
+                    + [p for ep in partenaires for p in equipes_actuelles[ep]["joueurs"]]
+                )
+                sub_g = _optimiser_slots_libres_2opt(
+                    groupe, caps_tous, fixes_g, pool_g, moyennes_map,
+                    equipes_base=equipes_actuelles, rng=rng, interdits_par_eq=a_remixer_par_eq,
+                )
                 if sub_g:
                     _enregistrer(_assembler(sub_g))
 
-        # 2c. Essais d'optimisation globale sur toutes les équipes pour garantir l'écart global minimal
-        caps_tous = {e: equipes_actuelles[e]["capitaine"] for e in toutes_eq}
-        pool_tous = [p for e in toutes_eq for p in equipes_actuelles[e]["joueurs"]]
-        for _ in range(60):
-            sub_all = _optimiser_attribution_2opt(toutes_eq, caps_tous, pool_tous, moyennes_map, rng=rng)
+        # 2c. Optimisation globale sur TOUTES les équipes (capitaines + coéquipiers non sélectionnés verrouillés)
+        fixes_tous = {e: (verrouilles_sel[e] if e in sel_set else []) for e in toutes_eq}
+        pool_tous = (
+            [p for e in sel_eq for p in a_remixer_par_eq[e]]
+            + [p for ea in autres_eq for p in equipes_actuelles[ea]["joueurs"]]
+        )
+        for _ in range(55):
+            sub_all = _optimiser_slots_libres_2opt(
+                toutes_eq, caps_tous, fixes_tous, pool_tous, moyennes_map,
+                equipes_base=None, rng=rng, interdits_par_eq=a_remixer_par_eq,
+            )
             if sub_all:
                 _enregistrer(sub_all)
 
@@ -40711,15 +40900,17 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
         })
     st.dataframe(pd.DataFrame(rows_aff_croiss), hide_index=True, use_container_width=True)
 
-    # --- SECTION REMIXAGE SÉLECTIF (1 À 4 ÉQUIPES) ---
+    # --- SECTION REMIXAGE SÉLECTIF (1 À 4 ÉQUIPES + CHOIX DU JOUEUR HORS CAPITAINE) ---
     with st.container(border=True):
-        st.markdown("##### 🔀 Sélectionner de 1 à 4 équipes à remixer")
+        st.markdown("##### 🔀 Sélectionner de 1 à 4 équipes et le joueur à remixer (hors capitaine)")
         st.caption(
-            "Sélectionnez de **1 à 4 équipes** ci-dessous pour les remixer tout en respectant la règle de **minimiser "
-            "les écarts de moyennes entre toutes les équipes**. **Les capitaines restent intouchables** dans leur équipe."
+            "Sélectionnez de **1 à 4 équipes** ci-dessous, puis choisissez pour chaque équipe **le joueur précis à remixer** "
+            "(excluant le capitaine). Le **capitaine** et l'autre coéquipier non sélectionné restent **verrouillés** dans leur équipe, "
+            "tout en respectant la règle de **minimiser les écarts de moyennes entre toutes les équipes**."
         )
 
         ordre_eq_noms = [r["equipe"] for r in lignes_croiss]
+        lignes_par_eq = {r["equipe"]: r for r in lignes_croiss}
         labels_eq_map = {r["equipe"]: f"{r['equipe']} — Moy. {r['moyenne_equipe']:.3f} (👑 {r['capitaine']})" for r in lignes_croiss}
         max_sel_rmx = min(4, len(ordre_eq_noms))
 
@@ -40733,7 +40924,7 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
 
         c_sel_info, c_sel_none = st.columns([2.6, 1.0])
         with c_sel_info:
-            st.caption(f"Maximum autorisé : **{max_sel_rmx} équipe(s)** par remixage (les équipes sont classées en ordre croissant de moyennes).")
+            st.caption(f"Maximum autorisé : **{max_sel_rmx} équipe(s)** par remixage (classées en ordre croissant de moyennes).")
         with c_sel_none:
             if st.button("🧹 Effacer la sélection", use_container_width=True, key=f"{key_prefix}_btn_sel_none_remix"):
                 st.session_state[k_sel_remix] = []
@@ -40746,6 +40937,37 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
             format_func=lambda e: labels_eq_map.get(e, e),
             key=k_sel_remix,
         )
+
+        # Choix du joueur précis à remixer (excluant le capitaine) pour chaque équipe sélectionnée
+        joueurs_choisis_remix_map = {}
+        nb_rmx_ver = int(st.session_state.get(k_nb_remix, 0))
+        if equipes_choisies_remix:
+            st.markdown("###### 👤 Joueur à remixer par équipe sélectionnée *(capitaine intouchable 👑)*")
+            cols_j_rmx = st.columns(len(equipes_choisies_remix))
+            for idx_jr, eq_sel in enumerate(equipes_choisies_remix):
+                info_eq = lignes_par_eq.get(eq_sel)
+                if not info_eq:
+                    continue
+                j2_n, m2_n = info_eq["j2"], info_eq["moy_j2"]
+                j3_n, m3_n = info_eq["j3"], info_eq["moy_j3"]
+                opt_j2 = f"{j2_n} ({m2_n:.3f})"
+                opt_j3 = f"{j3_n} ({m3_n:.3f})"
+                opt_both = "Les 2 joueurs (hors capitaine)"
+                with cols_j_rmx[idx_jr]:
+                    st.caption(f"**{eq_sel}** • 👑 {info_eq['capitaine']} *(intouchable)*")
+                    choix_j_lbl = st.radio(
+                        f"Joueur à remixer ({eq_sel}) :",
+                        options=[opt_j2, opt_j3, opt_both],
+                        index=0,
+                        label_visibility="collapsed",
+                        key=f"{key_prefix}_choix_j_rmx_{eq_sel}_{nb_rmx_ver}",
+                    )
+                    if choix_j_lbl == opt_j2:
+                        joueurs_choisis_remix_map[eq_sel] = [j2_n]
+                    elif choix_j_lbl == opt_j3:
+                        joueurs_choisis_remix_map[eq_sel] = [j3_n]
+                    else:
+                        joueurs_choisis_remix_map[eq_sel] = [j2_n, j3_n]
 
         hist_rmx = st.session_state.get(k_hist_remix) or []
         c_rmx1, c_rmx2 = st.columns([1.8, 1.2])
@@ -40762,6 +40984,7 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
                     equipes_choisies_remix,
                     moyennes_val,
                     signatures_vues=sigs_vues,
+                    joueurs_a_remixer_par_equipe=joueurs_choisis_remix_map,
                 )
                 if nouv_eq is not None:
                     hist_rmx.append(copy.deepcopy(eq_prop_cur))
