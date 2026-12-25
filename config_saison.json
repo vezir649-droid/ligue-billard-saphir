@@ -5,7 +5,7 @@
       "nom": "Gilles Dumais",
       "telephone": "4188430300",
       "courriel": "claire-gilles@hotmail.com",
-      "actif": false,
+      "actif": true,
       "capitaine": true,
       "equipe": "Echo",
       "lundi": true,
@@ -145,8 +145,8 @@
       "nom": "Suzanne Blaquière",
       "telephone": "4185806222",
       "courriel": "s.blaquiere@icloud.com",
-      "actif": true,
-      "capitaine": true,
+      "actif": false,
+      "capitaine": false,
       "equipe": "Golf",
       "lundi": true,
       "mardi": true,
@@ -355,9 +355,9 @@
   "nb_semaines": 14,
   "equipes": {
     "Echo": [
+      "Gilles Dumais",
       "Guy Vézina",
-      "André St-Pierre",
-      "Joueur 3"
+      "André St-Pierre"
     ],
     "Golf": [
       "Yves Pilon",
