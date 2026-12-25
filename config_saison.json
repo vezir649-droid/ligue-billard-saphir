@@ -19,7 +19,7 @@
       "nom": "Guy Vézina",
       "telephone": "4184077542",
       "courriel": "guyvez@hotmail.com",
-      "actif": true,
+      "actif": false,
       "capitaine": false,
       "equipe": "Echo",
       "lundi": true,
@@ -355,8 +355,8 @@
   "nb_semaines": 14,
   "equipes": {
     "Echo": [
-      "Guy Vézina",
       "André St-Pierre",
+      "Joueur 2",
       "Joueur 3"
     ],
     "Golf": [
