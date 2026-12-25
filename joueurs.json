@@ -29,7 +29,7 @@
     "nom": "André St-Pierre",
     "telephone": "4189311177",
     "courriel": "andrest-p@hotmail.com",
-    "actif": true,
+    "actif": false,
     "capitaine": false,
     "lundi": true,
     "mardi": true,
