@@ -134,7 +134,7 @@
     "telephone": "4185806222",
     "courriel": "s.blaquiere@icloud.com",
     "actif": true,
-    "capitaine": false,
+    "capitaine": true,
     "lundi": true,
     "mardi": true,
     "mercredi": true,
