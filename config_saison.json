@@ -5,7 +5,7 @@
       "nom": "Gilles Dumais",
       "telephone": "4188430300",
       "courriel": "claire-gilles@hotmail.com",
-      "actif": false,
+      "actif": true,
       "capitaine": true,
       "equipe": "Echo",
       "lundi": true,
@@ -356,7 +356,7 @@
   "equipes": {
     "Echo": [
       "André St-Pierre",
-      "Joueur 2",
+      "Gilles Dumais",
       "Joueur 3"
     ],
     "Golf": [
