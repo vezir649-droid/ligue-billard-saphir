@@ -5,7 +5,7 @@
       "nom": "Gilles Dumais",
       "telephone": "4188430300",
       "courriel": "claire-gilles@hotmail.com",
-      "actif": true,
+      "actif": false,
       "capitaine": true,
       "equipe": "Echo",
       "lundi": true,
@@ -355,9 +355,9 @@
   "nb_semaines": 14,
   "equipes": {
     "Echo": [
-      "Gilles Dumais",
       "Guy Vézina",
-      "André St-Pierre"
+      "André St-Pierre",
+      "Joueur 3"
     ],
     "Golf": [
       "Yves Pilon",
