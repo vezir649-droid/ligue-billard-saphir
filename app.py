@@ -182,6 +182,10 @@ JOUEURS_FILE = get_data_path("joueurs.json")
 
 REPECHAGE_SAISON_FILE = get_data_path("repechage_saison.json")
 
+STATS_ANTERIEURS_PDF_FILE = get_data_path("stats-anterieurs.pdf")
+
+STATS_ANTERIEURS_CACHE_FILE = get_data_path("stats_anterieurs_cache.json")
+
 ARMOIRIES_FILE = find_armoiries_path()
 
 LOCK_FILE = get_data_path("session_lock.json")
@@ -9686,6 +9690,572 @@ def generer_html_proces_verbal_repechage(etat, bilan):
         f"<table><thead><tr><th>#</th><th>Tour</th><th>Capitaine / Équipe</th><th>Joueur sélectionné</th><th>Moyenne</th></tr></thead><tbody>{rows_hist}</tbody></table>"
         "</body></html>"
     )
+
+
+# ==============================================================================
+# CRÉATION D'ÉQUIPES ÉQUILIBRÉES À PARTIR DE stats-anterieurs.pdf (Moyenne/An)
+# ==============================================================================
+
+# Table vérifiée pour le fichier officiel stats-anterieurs.pdf (PDF image) indexée par SHA-1
+_STATS_ANTERIEURS_REF_PAR_SHA1 = {
+    "702216f070a51638787857ce2551cc8c9b148a23": [
+        {"joueur_pdf": "Derasp, Sylvain", "moyenne_an": 0.959},
+        {"joueur_pdf": "Théberge, Richard", "moyenne_an": 0.902},
+        {"joueur_pdf": "St-Pierre, André", "moyenne_an": 0.946},
+        {"joueur_pdf": "Chamberland, Denis", "moyenne_an": 0.926},
+        {"joueur_pdf": "Lavoie, Richard", "moyenne_an": 0.895},
+        {"joueur_pdf": "Fortin, Patrick", "moyenne_an": 0.908},
+        {"joueur_pdf": "Beaudoin, Denis", "moyenne_an": 0.862},
+        {"joueur_pdf": "Vézina, Richard", "moyenne_an": 0.906},
+        {"joueur_pdf": "Vézina, Guy", "moyenne_an": 0.845},
+        {"joueur_pdf": "Nollet, Serge", "moyenne_an": 0.893},
+        {"joueur_pdf": "Harvey, Claude", "moyenne_an": 0.877},
+        {"joueur_pdf": "Viens, Denis", "moyenne_an": 0.866},
+        {"joueur_pdf": "Lauzon, André", "moyenne_an": 0.898},
+        {"joueur_pdf": "Dumais, Gilles", "moyenne_an": 0.769},
+        {"joueur_pdf": "Pilon, Yves", "moyenne_an": 0.822},
+        {"joueur_pdf": "Savard, Marc", "moyenne_an": 0.868},
+        {"joueur_pdf": "Larouche, Marcel", "moyenne_an": 0.794},
+        {"joueur_pdf": "Bellemare, Alain", "moyenne_an": 0.755},
+        {"joueur_pdf": "Caron, Michel", "moyenne_an": 0.728},
+        {"joueur_pdf": "Turcotte, Valérie", "moyenne_an": 0.737},
+        {"joueur_pdf": "Morin, Léon", "moyenne_an": 0.740},
+        {"joueur_pdf": "Labrecque, Gabriel", "moyenne_an": 0.747},
+        {"joueur_pdf": "Brochu, Jean-Yves", "moyenne_an": 0.734},
+    ]
+}
+
+
+def _cles_correspondance_nom_joueur(nom_brut):
+    """Génère les clés de correspondance normalisées ('Prénom Nom', 'Nom Prénom', jetons triés) pour apparier un joueur."""
+    s = str(nom_brut or "").strip()
+    if not s:
+        return []
+    cles = []
+    c_direct = normaliser_nom_joueur(s)
+    if c_direct:
+        cles.append(c_direct)
+    if "," in s:
+        parties = [p.strip() for p in s.split(",") if p.strip()]
+        if len(parties) >= 2:
+            c_inv = normaliser_nom_joueur(f"{' '.join(parties[1:])} {parties[0]}")
+            if c_inv and c_inv not in cles:
+                cles.append(c_inv)
+    jetons = sorted([t for t in c_direct.split() if t])
+    if jetons:
+        c_sorted = " ".join(jetons)
+        if c_sorted not in cles:
+            cles.append(c_sorted)
+    return cles
+
+
+def _extraire_stats_anterieurs_texte_pdf(pdf_bytes):
+    """Tente d'extraire les lignes (joueur_pdf, moyenne_an) depuis la couche texte d'un PDF (pypdf ou décompression zlib)."""
+    texte_complet = ""
+    try:
+        import pypdf as _pypdf
+        reader = _pypdf.PdfReader(io.BytesIO(pdf_bytes))
+        texte_complet = "\n".join((p.extract_text() or "") for p in reader.pages)
+    except Exception:
+        pass
+
+    if not texte_complet.strip():
+        try:
+            import zlib as _zlib
+            morceaux = []
+            for strm in re.findall(rb"stream\r?\n(.*?)\r?\nendstream", pdf_bytes, re.S):
+                try:
+                    dec = _zlib.decompress(strm).decode("latin-1", errors="ignore")
+                except Exception:
+                    continue
+                if "Tj" not in dec and "TJ" not in dec:
+                    continue
+                for m_txt in re.findall(r"\(([^()]*)\)\s*Tj", dec):
+                    morceaux.append(m_txt)
+                for m_arr in re.findall(r"\[(.*?)\]\s*TJ", dec, re.S):
+                    parts = re.findall(r"\(([^()]*)\)", m_arr)
+                    if parts:
+                        morceaux.append("".join(parts))
+            texte_complet = "\n".join(morceaux)
+        except Exception:
+            texte_complet = ""
+
+    if not texte_complet.strip():
+        return []
+
+    lignes_extraites = []
+    vus = set()
+    for ligne in texte_complet.splitlines():
+        l_clean = re.sub(r"\s+", " ", ligne).strip()
+        if not l_clean or l_clean.lower().startswith("joueur"):
+            continue
+        nums = re.findall(r"\b([0-3][,\.]\d{2,4})\b", l_clean)
+        if not nums:
+            continue
+        m_first_num = re.search(r"\b[0-3][,\.]\d{2,4}\b", l_clean)
+        nom_part = l_clean[:m_first_num.start()].strip(" -|:\t") if m_first_num else ""
+        if len(nom_part) < 3 or any(ch.isdigit() for ch in nom_part):
+            continue
+        try:
+            val_dernier = float(nums[-1].replace(",", "."))
+        except Exception:
+            continue
+        if not (0.0 <= val_dernier <= 1.0):
+            continue
+        cle_n = normaliser_nom_joueur(nom_part)
+        if cle_n and cle_n not in vus:
+            vus.add(cle_n)
+            lignes_extraites.append({"joueur_pdf": nom_part, "moyenne_an": round(val_dernier, 3)})
+    return lignes_extraites
+
+
+def _extraire_stats_anterieurs_via_gemini(pdf_bytes):
+    """Extrait la table (Joueur, Moyenne/an) d'un PDF scanné/image via l'API Gemini si une clé est configurée."""
+    try:
+        api_k = obtenir_cle_gemini() if "obtenir_cle_gemini" in globals() else ""
+        if not api_k:
+            return []
+        b64_pdf = base64.b64encode(pdf_bytes).decode("ascii")
+        prompt = (
+            "Extrais exactement toutes les lignes du tableau de statistiques de ce PDF. "
+            "Pour chaque joueur, récupère le nom tel qu'inscrit dans la colonne 'Joueur' et la valeur numérique "
+            "de la dernière colonne 'Moyenne/an' (convertie avec un point décimal, ex: 0.959). "
+            "Réponds UNIQUEMENT en JSON valide sous la forme : "
+            "{\"joueurs\": [{\"joueur_pdf\": \"Nom, Prénom\", \"moyenne_an\": 0.959}]}"
+        )
+        for modele in ("gemini-2.5-flash", "gemini-2.0-flash"):
+            url = f"https://generativelanguage.googleapis.com/v1beta/models/{modele}:generateContent?key={api_k}"
+            payload = {
+                "contents": [{
+                    "parts": [
+                        {"inline_data": {"mime_type": "application/pdf", "data": b64_pdf}},
+                        {"text": prompt},
+                    ]
+                }],
+                "generationConfig": {
+                    "temperature": 0.0,
+                    "maxOutputTokens": 2048,
+                    "responseMimeType": "application/json",
+                },
+            }
+            req = urllib.request.Request(
+                url,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=25) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                txt_rep = body["candidates"][0]["content"]["parts"][0]["text"]
+                parsed = json.loads(txt_rep)
+                rows_out = []
+                for it in (parsed.get("joueurs") or []):
+                    nm = str(it.get("joueur_pdf") or it.get("joueur") or "").strip()
+                    mv = float(str(it.get("moyenne_an")).replace(",", "."))
+                    if nm and 0.0 <= mv <= 1.0:
+                        rows_out.append({"joueur_pdf": nm, "moyenne_an": round(mv, 3)})
+                if rows_out:
+                    return rows_out
+            except Exception:
+                continue
+    except Exception:
+        pass
+    return []
+
+
+def charger_stats_anterieurs_pdf(forcer_github=False):
+    """Récupère stats-anterieurs.pdf depuis GitHub (repli local si hors ligne) et extrait la colonne Moyenne/An.
+    Retourne un dict {ok, source, sha1, lignes, erreur}.
+    """
+    import hashlib
+
+    pdf_bytes = None
+    source_lbl = ""
+
+    # 1. Récupération prioritaire depuis GitHub (branches migration-ubuntu-pg, main, sauvegarde)
+    try:
+        _, _, br_cfg = obtenir_parametres_github()
+        refs_a_tester = []
+        for r_cand in ("migration-ubuntu-pg", GITHUB_BRANCH_DEFAULT, br_cfg):
+            if r_cand and r_cand not in refs_a_tester:
+                refs_a_tester.append(r_cand)
+        for ref_c in refs_a_tester:
+            raw_gh = telecharger_fichier_brut_depuis_github("stats-anterieurs.pdf", ref_override=ref_c)
+            if raw_gh and raw_gh.startswith(b"%PDF"):
+                pdf_bytes = raw_gh
+                source_lbl = f"GitHub (`{ref_c}/stats-anterieurs.pdf`)"
+                try:
+                    with open(STATS_ANTERIEURS_PDF_FILE, "wb") as f_loc:
+                        f_loc.write(raw_gh)
+                except Exception:
+                    pass
+                break
+    except Exception:
+        pass
+
+    # 2. Repli sur le fichier local stats-anterieurs.pdf
+    if not pdf_bytes and os.path.exists(STATS_ANTERIEURS_PDF_FILE):
+        try:
+            with open(STATS_ANTERIEURS_PDF_FILE, "rb") as f_r:
+                raw_loc = f_r.read()
+            if raw_loc and raw_loc.startswith(b"%PDF"):
+                pdf_bytes = raw_loc
+                source_lbl = "Fichier local (`stats-anterieurs.pdf`)"
+        except Exception:
+            pass
+
+    if not pdf_bytes:
+        return {
+            "ok": False,
+            "source": "",
+            "sha1": "",
+            "lignes": [],
+            "erreur": "Impossible de récupérer `stats-anterieurs.pdf` depuis GitHub ou le dossier local.",
+        }
+
+    sha1_pdf = hashlib.sha1(pdf_bytes).hexdigest()
+
+    # 3. Extraction : référence vérifiée par SHA-1 -> cache JSON local -> couche texte PDF -> Gemini Vision
+    lignes_pdf = []
+    if sha1_pdf in _STATS_ANTERIEURS_REF_PAR_SHA1:
+        lignes_pdf = [dict(r) for r in _STATS_ANTERIEURS_REF_PAR_SHA1[sha1_pdf]]
+
+    if not lignes_pdf and os.path.exists(STATS_ANTERIEURS_CACHE_FILE):
+        try:
+            with open(STATS_ANTERIEURS_CACHE_FILE, "r", encoding="utf-8") as f_c:
+                cache_obj = json.load(f_c)
+            if isinstance(cache_obj, dict) and cache_obj.get("sha1") == sha1_pdf and isinstance(cache_obj.get("lignes"), list):
+                lignes_pdf = cache_obj["lignes"]
+        except Exception:
+            pass
+
+    if not lignes_pdf:
+        lignes_pdf = _extraire_stats_anterieurs_texte_pdf(pdf_bytes)
+
+    if not lignes_pdf:
+        lignes_pdf = _extraire_stats_anterieurs_via_gemini(pdf_bytes)
+
+    if lignes_pdf:
+        try:
+            _ecrire_json_atomique_rapide(
+                STATS_ANTERIEURS_CACHE_FILE,
+                {"sha1": sha1_pdf, "source": source_lbl, "lignes": lignes_pdf},
+                indent=2,
+                creer_bak=False,
+            )
+        except Exception:
+            pass
+        return {
+            "ok": True,
+            "source": source_lbl,
+            "sha1": sha1_pdf,
+            "lignes": lignes_pdf,
+            "erreur": "",
+        }
+
+    return {
+        "ok": False,
+        "source": source_lbl,
+        "sha1": sha1_pdf,
+        "lignes": [],
+        "erreur": (
+            "Le fichier `stats-anterieurs.pdf` a été téléchargé mais contient une image non reconnue sans clé Gemini configurée. "
+            "Configurez votre clé Gemini ou exportez le PDF en mode texte."
+        ),
+    }
+
+
+def associer_moyennes_anterieures_joueurs(registre_joueurs, lignes_pdf, stats_csv=None, historique_matchs=None):
+    """Associe chaque joueur actif du registre à sa Moyenne/An issue de stats-anterieurs.pdf (avec replis transparents)."""
+    index_pdf = {}
+    for row_p in (lignes_pdf or []):
+        nm_p = str(row_p.get("joueur_pdf", "") or "").strip()
+        try:
+            mv_p = round(float(row_p.get("moyenne_an")), 3)
+        except Exception:
+            continue
+        for cle in _cles_correspondance_nom_joueur(nm_p):
+            index_pdf[cle] = {"joueur_pdf": nm_p, "moyenne_an": mv_p}
+
+    stats_csv = stats_csv if isinstance(stats_csv, dict) else {}
+    stats_hist = _extraire_stats_connues_historique(historique_matchs) if historique_matchs else {}
+
+    resultats = []
+    vus = set()
+    for j in (registre_joueurs or []):
+        if not isinstance(j, dict) or not bool(j.get("actif", True)):
+            continue
+        nom_j = str(j.get("nom") or j.get("joueur") or "").strip()
+        if _est_nom_joueur_placeholder(nom_j):
+            continue
+        if nom_j.lower() in vus:
+            continue
+        vus.add(nom_j.lower())
+
+        trouve_pdf = None
+        for cle in _cles_correspondance_nom_joueur(nom_j):
+            if cle in index_pdf:
+                trouve_pdf = index_pdf[cle]
+                break
+
+        cle_norm = normaliser_nom_joueur(nom_j)
+        if trouve_pdf is not None:
+            moy_an = trouve_pdf["moyenne_an"]
+            src_m = "📄 stats-anterieurs.pdf (Moyenne/An)"
+            nom_pdf_aff = trouve_pdf["joueur_pdf"]
+        elif j.get("moyenne_initiale") is not None and str(j.get("moyenne_initiale")).strip() != "":
+            moy_an = round(float(j["moyenne_initiale"]), 3)
+            src_m = "⭐ Moyenne initiale évaluée"
+            nom_pdf_aff = "—"
+        elif cle_norm in stats_csv:
+            moy_an = round(float(stats_csv[cle_norm].get("moyenne", 0.750)), 3)
+            src_m = "📊 joueurs_stats.csv (absent du PDF)"
+            nom_pdf_aff = "—"
+        elif cle_norm in stats_hist:
+            moy_an = round(float(stats_hist[cle_norm].get("moyenne", 0.750)), 3)
+            src_m = "📊 Historique local (absent du PDF)"
+            nom_pdf_aff = "—"
+        else:
+            moy_an = 0.750
+            src_m = "⚠️ Par défaut (absent du PDF)"
+            nom_pdf_aff = "—"
+
+        resultats.append({
+            "nom": nom_j,
+            "capitaine": bool(j.get("capitaine", False)),
+            "equipe": str(j.get("equipe", "") or "").strip(),
+            "moyenne_an": moy_an,
+            "source": src_m,
+            "nom_pdf": nom_pdf_aff,
+        })
+    return resultats
+
+
+def _evaluer_equilibre_equipes_map(equipes_struct, moyennes_map):
+    """Calcule (ecart_max_min, variance) d'une répartition d'équipes (capitaine + 2 joueurs)."""
+    moys = []
+    for obj in equipes_struct.values():
+        membres = [obj["capitaine"]] + list(obj["joueurs"])
+        m_eq = sum(float(moyennes_map.get(p, 0.750)) for p in membres) / max(1, len(membres))
+        moys.append(m_eq)
+    if not moys:
+        return (0.0, 0.0)
+    moy_glob = sum(moys) / len(moys)
+    ecart = max(moys) - min(moys)
+    var = sum((m - moy_glob) ** 2 for m in moys) / len(moys)
+    return (round(ecart, 6), round(var, 8))
+
+
+def _signature_repartition_equipes(equipes_struct):
+    """Signature canonique d'une composition d'équipes (indépendante de l'ordre des 2 coéquipiers)."""
+    return tuple(
+        (eq_nom, equipes_struct[eq_nom]["capitaine"], tuple(sorted(equipes_struct[eq_nom]["joueurs"])))
+        for eq_nom in sorted(equipes_struct.keys())
+    )
+
+
+def trier_equipes_ordre_croissant_moyennes(equipes_struct, moyennes_map):
+    """Retourne la liste des équipes triée en ordre croissant de moyenne d'équipe."""
+    lignes = []
+    for eq_nom, obj in (equipes_struct or {}).items():
+        cap = obj["capitaine"]
+        j2, j3 = (obj["joueurs"][0], obj["joueurs"][1]) if len(obj["joueurs"]) >= 2 else ("", "")
+        m_cap = round(float(moyennes_map.get(cap, 0.750)), 3)
+        m_j2 = round(float(moyennes_map.get(j2, 0.750)), 3) if j2 else 0.0
+        m_j3 = round(float(moyennes_map.get(j3, 0.750)), 3) if j3 else 0.0
+        m_eq = round((m_cap + m_j2 + m_j3) / 3.0, 3)
+        lignes.append({
+            "equipe": eq_nom,
+            "capitaine": cap,
+            "moy_cap": m_cap,
+            "j2": j2,
+            "moy_j2": m_j2,
+            "j3": j3,
+            "moy_j3": m_j3,
+            "moyenne_equipe": m_eq,
+        })
+    lignes.sort(key=lambda r: (r["moyenne_equipe"], r["equipe"].lower()))
+    return lignes
+
+
+def _optimiser_attribution_2opt(noms_eq, caps_par_eq, pool_joueurs, moyennes_map, rng=None):
+    """Optimise l'attribution de 2*N joueurs non-capitaines aux N capitaines fixes pour rapprocher au maximum les moyennes d'équipe."""
+    n = len(noms_eq)
+    if n < 2 or len(pool_joueurs) != 2 * n:
+        return None
+
+    # Initialisation : soit équilibrée (serpentin), soit aléatoire si rng fourni
+    pool = list(pool_joueurs)
+    if rng is None:
+        # Placer les meilleurs non-capitaines avec les capitaines les plus faibles, puis inverser pour le 3e joueur
+        eq_par_cap_asc = sorted(noms_eq, key=lambda e: float(moyennes_map.get(caps_par_eq[e], 0.750)))
+        pool_desc = sorted(pool, key=lambda p: -float(moyennes_map.get(p, 0.750)))
+        affect = {e: [pool_desc[i]] for i, e in enumerate(eq_par_cap_asc)}
+        eq_par_som2_asc = sorted(
+            noms_eq,
+            key=lambda e: float(moyennes_map.get(caps_par_eq[e], 0.750)) + float(moyennes_map.get(affect[e][0], 0.750)),
+        )
+        reste_desc = pool_desc[n:]
+        for i, e in enumerate(eq_par_som2_asc):
+            affect[e].append(reste_desc[i])
+    else:
+        rng.shuffle(pool)
+        affect = {e: [pool[2 * i], pool[2 * i + 1]] for i, e in enumerate(noms_eq)}
+
+    # Recherche locale 2-opt exhaustive (échanges de non-capitaines entre 2 équipes ; capitaines intouchables)
+    def _build_struct(aff_d):
+        return {e: {"equipe": e, "capitaine": caps_par_eq[e], "joueurs": list(aff_d[e])} for e in noms_eq}
+
+    cur_struct = _build_struct(affect)
+    cur_score = _evaluer_equilibre_equipes_map(cur_struct, moyennes_map)
+
+    for _iter in range(80):
+        meilleur_swap = None
+        meilleur_score = cur_score
+        for i in range(n):
+            ei = noms_eq[i]
+            for j in range(i + 1, n):
+                ej = noms_eq[j]
+                for si in (0, 1):
+                    for sj in (0, 1):
+                        # Tester l'échange entre affect[ei][si] et affect[ej][sj]
+                        affect[ei][si], affect[ej][sj] = affect[ej][sj], affect[ei][si]
+                        cand_s = _evaluer_equilibre_equipes_map(_build_struct(affect), moyennes_map)
+                        if cand_s < meilleur_score:
+                            meilleur_score = cand_s
+                            meilleur_swap = (ei, si, ej, sj)
+                        affect[ei][si], affect[ej][sj] = affect[ej][sj], affect[ei][si]
+        if meilleur_swap is None:
+            break
+        ei, si, ej, sj = meilleur_swap
+        affect[ei][si], affect[ej][sj] = affect[ej][sj], affect[ei][si]
+        cur_score = meilleur_score
+
+    # Ordonner les 2 coéquipiers de chaque équipe par moyenne décroissante pour un affichage propre
+    resultat = {}
+    for e in noms_eq:
+        js_tries = sorted(affect[e], key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
+        resultat[e] = {
+            "equipe": e,
+            "capitaine": caps_par_eq[e],
+            "joueurs": js_tries,
+        }
+    return resultat
+
+
+def constituer_equipes_equilibrees_moyenne_an(capitaines_equipes, non_capitaines_noms, moyennes_map, seed=None, nb_essais=45):
+    """Constitue N équipes de 3 joueurs (capitaines intouchables + 2 coéquipiers) avec les moyennes d'équipe
+    les plus proches possibles selon Moyenne/An.
+    """
+    import random as _rnd
+    noms_eq = [c["equipe"] for c in capitaines_equipes]
+    caps_par_eq = {c["equipe"]: c["capitaine"] for c in capitaines_equipes}
+    if len(noms_eq) < 2 or len(non_capitaines_noms) != 2 * len(noms_eq):
+        return None
+
+    meilleur_struct = _optimiser_attribution_2opt(noms_eq, caps_par_eq, non_capitaines_noms, moyennes_map, rng=None)
+    meilleur_score = _evaluer_equilibre_equipes_map(meilleur_struct, moyennes_map)
+
+    rng = _rnd.Random(seed) if seed is not None else _rnd.SystemRandom()
+    for _ in range(max(10, int(nb_essais))):
+        cand = _optimiser_attribution_2opt(noms_eq, caps_par_eq, non_capitaines_noms, moyennes_map, rng=rng)
+        if cand is None:
+            continue
+        sc = _evaluer_equilibre_equipes_map(cand, moyennes_map)
+        if sc < meilleur_score:
+            meilleur_score = sc
+            meilleur_struct = cand
+
+    return meilleur_struct
+
+
+def remixer_equipes_selectionnees_moyenne_an(equipes_actuelles, equipes_a_remixer, moyennes_map, signatures_vues=None, seed=None):
+    """Remixe UNIQUEMENT les joueurs non-capitaines des équipes sélectionnées (capitaines intouchables,
+    équipes non sélectionnées intactes) tout en gardant des moyennes très proches et en proposant une
+    nouvelle combinaison distincte des précédentes.
+    """
+    import random as _rnd
+    sel_eq = [e for e in (equipes_a_remixer or []) if e in (equipes_actuelles or {})]
+    if len(sel_eq) < 2:
+        return None, "Sélectionnez au moins 2 équipes à remixer."
+
+    caps_sel = {e: equipes_actuelles[e]["capitaine"] for e in sel_eq}
+    pool_sel = []
+    for e in sel_eq:
+        pool_sel.extend(list(equipes_actuelles[e]["joueurs"]))
+    if len(pool_sel) != 2 * len(sel_eq):
+        return None, "Nombre de joueurs invalide dans les équipes sélectionnées."
+
+    vues_set = set(signatures_vues or [])
+    sig_actuelle = _signature_repartition_equipes(equipes_actuelles)
+    vues_set.add(sig_actuelle)
+
+    def _assembler(sous_struct):
+        complet = {e: {"equipe": e, "capitaine": obj["capitaine"], "joueurs": list(obj["joueurs"])} for e, obj in equipes_actuelles.items()}
+        for e_s, obj_s in sous_struct.items():
+            complet[e_s] = {"equipe": e_s, "capitaine": obj_s["capitaine"], "joueurs": list(obj_s["joueurs"])}
+        return complet
+
+    candidats = {}
+
+    # Cas exact pour 2 équipes (4 non-capitaines -> 6 paires ordonnées, 3 partitions exactes)
+    if len(sel_eq) == 2:
+        e0, e1 = sel_eq[0], sel_eq[1]
+        p0, p1, p2, p3 = pool_sel[0], pool_sel[1], pool_sel[2], pool_sel[3]
+        partitions = [
+            ([p0, p1], [p2, p3]),
+            ([p2, p3], [p0, p1]),
+            ([p0, p2], [p1, p3]),
+            ([p1, p3], [p0, p2]),
+            ([p0, p3], [p1, p2]),
+            ([p1, p2], [p0, p3]),
+        ]
+        for g0, g1 in partitions:
+            sub = {
+                e0: {"equipe": e0, "capitaine": caps_sel[e0], "joueurs": sorted(g0, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))},
+                e1: {"equipe": e1, "capitaine": caps_sel[e1], "joueurs": sorted(g1, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))},
+            }
+            comp = _assembler(sub)
+            sig = _signature_repartition_equipes(comp)
+            candidats[sig] = (_evaluer_equilibre_equipes_map(sub, moyennes_map), comp)
+    else:
+        rng = _rnd.Random(seed) if seed is not None else _rnd.SystemRandom()
+        # Générer de nombreux candidats équilibrés (2-opt + variations aléatoires équilibrées)
+        for essai in range(70):
+            if essai < 45:
+                sub = _optimiser_attribution_2opt(sel_eq, caps_sel, pool_sel, moyennes_map, rng=rng)
+            else:
+                # Variante avec 1 échange aléatoire après 2-opt pour garantir de la diversité même autour d'un optimum unique
+                base_sub = _optimiser_attribution_2opt(sel_eq, caps_sel, pool_sel, moyennes_map, rng=rng)
+                if base_sub is None:
+                    continue
+                e_a, e_b = rng.sample(sel_eq, 2)
+                ia, ib = rng.randint(0, 1), rng.randint(0, 1)
+                ja = list(base_sub[e_a]["joueurs"])
+                jb = list(base_sub[e_b]["joueurs"])
+                ja[ia], jb[ib] = jb[ib], ja[ia]
+                base_sub[e_a]["joueurs"] = sorted(ja, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
+                base_sub[e_b]["joueurs"] = sorted(jb, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
+                sub = base_sub
+            if sub is None:
+                continue
+            comp = _assembler(sub)
+            sig = _signature_repartition_equipes(comp)
+            sc = _evaluer_equilibre_equipes_map(sub, moyennes_map)
+            if sig not in candidats or sc < candidats[sig][0]:
+                candidats[sig] = (sc, comp)
+
+    # Choisir la meilleure nouvelle combinaison pas encore vue (ou différente de l'actuelle si toutes déjà vues)
+    nouveaux = [(sc, sig, comp) for sig, (sc, comp) in candidats.items() if sig not in vues_set]
+    if not nouveaux:
+        nouveaux = [(sc, sig, comp) for sig, (sc, comp) in candidats.items() if sig != sig_actuelle]
+    if not nouveaux:
+        return None, "Aucune autre combinaison distincte n'est possible pour ces équipes."
+
+    nouveaux.sort(key=lambda item: item[0])
+    _, _, meilleur_comp = nouveaux[0]
+    return meilleur_comp, ""
 
 
 
@@ -39787,6 +40357,402 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             st.rerun()
 
 
+def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
+    """Onglet dédié à la création d'équipes équilibrées à partir de stats-anterieurs.pdf (colonne Moyenne/An) sur GitHub :
+    1) Affiche les statistiques antérieures (Moyenne/An) de chaque joueur et demande approbation d'utilisation ou abandon.
+    2) Constitue les équipes aux moyennes les plus proches possibles (capitaines intouchables) et les affiche en ordre croissant de moyennes.
+    3) Permet de sélectionner des équipes à remixer autant de fois que souhaité jusqu'à l'approbation finale et la sauvegarde.
+    """
+    st.markdown("#### ⚖️ Création équilibrée des équipes (Stats antérieures — `Moyenne/An`)")
+    st.caption(
+        "Récupère `stats-anterieurs.pdf` sur GitHub et utilise la colonne **Moyenne/An** de chaque joueur pour former "
+        "des équipes dont les moyennes sont **le plus proches possibles**. Les **capitaines** (définis dans **1️⃣ Joueurs inscrits**) "
+        "sont **intouchables** et restent dans leur équipe respective."
+    )
+
+    flash_key = f"{key_prefix}_flash_ok"
+    if flash_key in st.session_state:
+        st.success(st.session_state.pop(flash_key))
+
+    abandon_key = f"{key_prefix}_flash_abandon"
+    if abandon_key in st.session_state:
+        st.info(st.session_state.pop(abandon_key))
+
+    registre_actuel = charger_registre_joueurs()
+    stats_csv = charger_joueurs_stats_csv()
+    hist_matchs = charger_historique_matchs()
+
+    # Clés d'état de session
+    k_pdf_cache = f"{key_prefix}_pdf_result"
+    k_stats_approuvees = f"{key_prefix}_stats_approuvees"
+    k_moyennes_validees = f"{key_prefix}_moyennes_validees"
+    k_equipes_prop = f"{key_prefix}_equipes_proposees"
+    k_hist_remix = f"{key_prefix}_historique_remix"
+    k_sigs_vues = f"{key_prefix}_signatures_vues"
+    k_nb_remix = f"{key_prefix}_nb_remix"
+    k_sel_remix = f"{key_prefix}_sel_equipes_remix"
+    k_pending_reset_sel = f"{key_prefix}_pending_reset_sel_remix"
+
+    def _reinitialiser_workflow_stats():
+        for k_cl in (
+            k_stats_approuvees,
+            k_moyennes_validees,
+            k_equipes_prop,
+            k_hist_remix,
+            k_sigs_vues,
+            k_nb_remix,
+        ):
+            st.session_state.pop(k_cl, None)
+        st.session_state[k_pending_reset_sel] = True
+
+    # Charger stats-anterieurs.pdf depuis GitHub (avec bouton de rafraîchissement)
+    c_gh1, c_gh2 = st.columns([2.6, 1.2])
+    with c_gh2:
+        if st.button("🔄 Recharger `stats-anterieurs.pdf` (GitHub)", use_container_width=True, key=f"{key_prefix}_btn_reload_pdf"):
+            st.session_state[k_pdf_cache] = charger_stats_anterieurs_pdf(forcer_github=True)
+            _reinitialiser_workflow_stats()
+            st.rerun()
+
+    if k_pdf_cache not in st.session_state:
+        st.session_state[k_pdf_cache] = charger_stats_anterieurs_pdf(forcer_github=False)
+
+    res_pdf = st.session_state.get(k_pdf_cache) or {}
+    with c_gh1:
+        if res_pdf.get("ok"):
+            st.caption(
+                f"📡 Source chargée : {res_pdf.get('source', '')} • "
+                f"**{len(res_pdf.get('lignes', []))} joueur(s)** avec colonne `Moyenne/An` "
+                f"*(SHA-1 : `{str(res_pdf.get('sha1', ''))[:8]}`)*"
+            )
+        else:
+            st.error(f"❌ {res_pdf.get('erreur', 'Impossible de charger stats-anterieurs.pdf.')}")
+            return
+
+    # Associer chaque joueur actif à sa Moyenne/An
+    assoc_joueurs = associer_moyennes_anterieures_joueurs(
+        registre_actuel,
+        res_pdf.get("lignes", []),
+        stats_csv=stats_csv,
+        historique_matchs=hist_matchs,
+    )
+    if not assoc_joueurs:
+        st.error("❌ Aucun joueur actif n'est inscrit dans **1️⃣ Joueurs inscrits**.")
+        return
+
+    # Vérifier la cohérence si des équipes proposées existent déjà (capitaines / équipes modifiés dans 1️⃣ Joueurs inscrits)
+    eq_prop_cur = st.session_state.get(k_equipes_prop)
+    if isinstance(eq_prop_cur, dict) and eq_prop_cur:
+        caps_reg_map = {
+            j["equipe"].lower(): j["nom"].lower()
+            for j in assoc_joueurs
+            if j["capitaine"] and j["equipe"]
+        }
+        caps_prop_map = {
+            str(e).strip().lower(): str(obj.get("capitaine", "")).strip().lower()
+            for e, obj in eq_prop_cur.items()
+        }
+        if caps_reg_map != caps_prop_map:
+            _reinitialiser_workflow_stats()
+            eq_prop_cur = None
+            st.info("🔄 Les capitaines ou leurs équipes ont changé dans **1️⃣ Joueurs inscrits** : veuillez valider à nouveau les statistiques ci-dessous.")
+
+    # =========================================================================
+    # ÉTAPE 1 : AFFICHAGE DES STATS ANTÉRIEURES (Moyenne/An) & APPROBATION / ABANDON
+    # =========================================================================
+    if not st.session_state.get(k_stats_approuvees, False) or not isinstance(eq_prop_cur, dict):
+        st.markdown("##### 📊 Étape 1 — Vérification des statistiques antérieures (`Moyenne/An`)")
+        st.info(
+            "Vérifiez ci-dessous la colonne **Moyenne/An** extraite de `stats-anterieurs.pdf` pour chaque joueur actif "
+            "(vous pouvez ajuster une moyenne manquante si besoin), puis cliquez sur **Approuver et utiliser** ou **Abandonner**."
+        )
+
+        # Sélection des participants si surplus par rapport à 3 × nb_capitaines
+        caps_actifs = [j for j in assoc_joueurs if j["capitaine"]]
+        actifs_noms = [j["nom"] for j in assoc_joueurs]
+        caps_noms = [j["nom"] for j in caps_actifs]
+        nb_cap = len(caps_actifs)
+        nb_requis = nb_cap * 3
+
+        participants_choisis = list(actifs_noms)
+        ms_key = f"{key_prefix}_ms_participants"
+        ms_sig_k = f"{key_prefix}_ms_sig"
+        if nb_cap >= 2 and len(actifs_noms) > nb_requis:
+            st.caption(
+                f"Il y a **{len(actifs_noms)} joueurs actifs** pour **{nb_cap} capitaines** ({nb_requis} places). "
+                "Sélectionnez exactement les participants à répartir (les capitaines restent inclus) :"
+            )
+            caps_set = set(caps_noms)
+            ordre_def = list(caps_noms) + [p for p in actifs_noms if p not in caps_set]
+            sig_p = (tuple(actifs_noms), tuple(caps_noms), nb_requis)
+            if ms_key not in st.session_state or st.session_state.get(ms_sig_k) != sig_p:
+                st.session_state[ms_key] = ordre_def[:nb_requis]
+                st.session_state[ms_sig_k] = sig_p
+            else:
+                cur_m = [p for p in (st.session_state.get(ms_key) or []) if p in set(actifs_noms)]
+                if cur_m != st.session_state.get(ms_key):
+                    st.session_state[ms_key] = cur_m
+            participants_choisis = st.multiselect(
+                f"Participants ({nb_requis} requis pour {nb_cap} équipes) :",
+                options=actifs_noms,
+                key=ms_key,
+            )
+        else:
+            st.session_state.pop(ms_key, None)
+            st.session_state.pop(ms_sig_k, None)
+
+        set_part = set(participants_choisis)
+        assoc_participants = [j for j in assoc_joueurs if j["nom"] in set_part]
+        assoc_participants.sort(key=lambda r: (not r["capitaine"], -r["moyenne_an"], r["nom"].lower()))
+
+        df_stats_init = pd.DataFrame([
+            {
+                "Joueur": r["nom"],
+                "Rôle": f"👑 Capitaine ({r['equipe'] or 'Équipe à choisir'})" if r["capitaine"] else "Joueur",
+                "Nom dans PDF": r["nom_pdf"],
+                "Moyenne/An": float(r["moyenne_an"]),
+                "Source": r["source"],
+            }
+            for r in assoc_participants
+        ])
+        if not df_stats_init.empty:
+            df_stats_init["Moyenne/An"] = pd.to_numeric(df_stats_init["Moyenne/An"], errors="coerce").astype("float64")
+
+        ed_stats_ver = int(st.session_state.get("adm_joueurs_joueurs_editor_ver", 1))
+        df_stats_edit = st.data_editor(
+            df_stats_init,
+            hide_index=True,
+            use_container_width=True,
+            disabled=["Joueur", "Rôle", "Nom dans PDF", "Source"],
+            column_config={
+                "Joueur": st.column_config.TextColumn("Joueur", width="medium"),
+                "Rôle": st.column_config.TextColumn("Rôle (1️⃣ Inscrits)", width="medium"),
+                "Nom dans PDF": st.column_config.TextColumn("Nom dans PDF", width="medium"),
+                "Moyenne/An": st.column_config.NumberColumn(
+                    "Moyenne/An",
+                    min_value=0.000,
+                    max_value=1.000,
+                    step=0.001,
+                    format="%.3f",
+                    width="small",
+                ),
+                "Source": st.column_config.TextColumn("Source", width="medium"),
+            },
+            key=f"{key_prefix}_editor_stats_pdf_{ed_stats_ver}_{len(assoc_participants)}",
+        )
+
+        # Pré-valider les capitaines et le nombre de joueurs
+        moyennes_editees = {}
+        for _, r_ed in df_stats_edit.iterrows():
+            nm_e = str(r_ed.get("Joueur", "") or "").strip()
+            raw_m = r_ed.get("Moyenne/An")
+            try:
+                val_m = round(float(raw_m), 3) if (raw_m is not None and pd.notna(raw_m)) else 0.750
+            except Exception:
+                val_m = 0.750
+            if nm_e:
+                moyennes_editees[nm_e] = max(0.0, min(1.0, val_m))
+
+        verif_eq = verifier_prerequis_repechage(
+            registre_actuel,
+            stats_joueurs=stats_csv,
+            historique_matchs=hist_matchs,
+            participants_noms=participants_choisis,
+            moyennes_manuelles=moyennes_editees,
+        )
+        # Retirer l'erreur "statistiques inconnues" puisque toutes les Moyenne/An sont fournies ci-dessus
+        erreurs_bloquantes = [e for e in verif_eq["erreurs"] if "Statistiques inconnues" not in e]
+        if erreurs_bloquantes:
+            for e_b in erreurs_bloquantes:
+                st.error(f"❌ {e_b}")
+
+        col_ap1, col_ap2 = st.columns([2.0, 1.0])
+        with col_ap1:
+            if st.button(
+                "✅ Approuver et utiliser ces statistiques pour constituer les équipes",
+                type="primary",
+                use_container_width=True,
+                disabled=bool(erreurs_bloquantes),
+                key=f"{key_prefix}_btn_approuver_stats",
+            ):
+                caps_eq_list = verif_eq["capitaines"]
+                caps_noms_set = {c["capitaine"] for c in caps_eq_list}
+                non_caps_noms = [p["nom"] for p in verif_eq["participants"] if p["nom"] not in caps_noms_set]
+                eq_creees = constituer_equipes_equilibrees_moyenne_an(
+                    caps_eq_list,
+                    non_caps_noms,
+                    moyennes_editees,
+                )
+                if eq_creees:
+                    st.session_state[k_stats_approuvees] = True
+                    st.session_state[k_moyennes_validees] = dict(moyennes_editees)
+                    st.session_state[k_equipes_prop] = eq_creees
+                    st.session_state[k_hist_remix] = []
+                    st.session_state[k_sigs_vues] = [_signature_repartition_equipes(eq_creees)]
+                    st.session_state[k_nb_remix] = 0
+                    st.session_state[k_sel_remix] = []
+                    st.rerun()
+                else:
+                    st.error("❌ Impossible de constituer les équipes équilibrées avec les paramètres actuels.")
+        with col_ap2:
+            if st.button("❌ Abandonner", type="secondary", use_container_width=True, key=f"{key_prefix}_btn_abandon_step1"):
+                _reinitialiser_workflow_stats()
+                st.session_state[abandon_key] = "ℹ️ Création des équipes à partir des statistiques antérieures abandonnée."
+                st.rerun()
+        return
+
+    # =========================================================================
+    # ÉTAPE 2 & 3 : AFFICHAGE EN ORDRE CROISSANT DE MOYENNES, REMIXAGE SÉLECTIF & APPROBATION
+    # =========================================================================
+    moyennes_val = st.session_state.get(k_moyennes_validees) or {}
+    lignes_croiss = trier_equipes_ordre_croissant_moyennes(eq_prop_cur, moyennes_val)
+
+    moys_eq_list = [r["moyenne_equipe"] for r in lignes_croiss]
+    moy_min = min(moys_eq_list) if moys_eq_list else 0.0
+    moy_max = max(moys_eq_list) if moys_eq_list else 0.0
+    ecart_mm = round(moy_max - moy_min, 3)
+
+    st.markdown("##### 📈 Étape 2 — Équipes constituées (en ordre croissant de moyennes)")
+    c_k1, c_k2, c_k3, c_k4 = st.columns(4)
+    c_k1.metric("🛡️ Équipes", f"{len(lignes_croiss)}", "Capitaines intouchables 👑")
+    c_k2.metric("📉 Moyenne min", f"{moy_min:.3f}")
+    c_k3.metric("📈 Moyenne max", f"{moy_max:.3f}")
+    c_k4.metric("⚖️ Écart max − min", f"{ecart_mm:.3f}", f"{int(st.session_state.get(k_nb_remix, 0))} remixage(s)")
+
+    rows_aff_croiss = []
+    for idx_r, r_eq in enumerate(lignes_croiss, start=1):
+        eq_obj_tmp = {"capitaine": r_eq["capitaine"], "choix_1": r_eq["j2"], "choix_2": r_eq["j3"]}
+        _, _, dispo_lbl = evaluer_compatibilite_choix_repechage(eq_obj_tmp, None, registre_actuel)
+        rows_aff_croiss.append({
+            "#": idx_r,
+            "Équipe": r_eq["equipe"],
+            "👑 Capitaine (intouchable)": f"👑 {r_eq['capitaine']} ({r_eq['moy_cap']:.3f})",
+            "Joueur 2": f"{r_eq['j2']} ({r_eq['moy_j2']:.3f})",
+            "Joueur 3": f"{r_eq['j3']} ({r_eq['moy_j3']:.3f})",
+            "Moyenne équipe": f"{r_eq['moyenne_equipe']:.3f}",
+            "Disponibilités (Lun–Jeu)": dispo_lbl,
+        })
+    st.dataframe(pd.DataFrame(rows_aff_croiss), hide_index=True, use_container_width=True)
+
+    # --- SECTION REMIXAGE SÉLECTIF ---
+    with st.container(border=True):
+        st.markdown("##### 🔀 Sélectionner les équipes à remixer")
+        st.caption(
+            "Sélectionnez **au moins 2 équipes** ci-dessous pour remixer uniquement leurs joueurs non-capitaines "
+            "tout en gardant les moyennes les plus proches possibles. **Les capitaines restent intouchables** et "
+            "les équipes non sélectionnées ne sont pas modifiées."
+        )
+
+        ordre_eq_noms = [r["equipe"] for r in lignes_croiss]
+        labels_eq_map = {r["equipe"]: f"{r['equipe']} — Moy. {r['moyenne_equipe']:.3f} (👑 {r['capitaine']})" for r in lignes_croiss}
+
+        # Assainir la sélection courante avant st.multiselect
+        if st.session_state.pop(k_pending_reset_sel, False) or k_sel_remix not in st.session_state:
+            st.session_state[k_sel_remix] = []
+        else:
+            cur_s = [e for e in (st.session_state.get(k_sel_remix) or []) if e in set(ordre_eq_noms)]
+            if cur_s != st.session_state.get(k_sel_remix):
+                st.session_state[k_sel_remix] = cur_s
+
+        c_sel_all, c_sel_none, _ = st.columns([1.2, 1.2, 2.0])
+        with c_sel_all:
+            if st.button("☑️ Sélectionner toutes les équipes", use_container_width=True, key=f"{key_prefix}_btn_sel_all_remix"):
+                st.session_state[k_sel_remix] = list(ordre_eq_noms)
+                st.rerun()
+        with c_sel_none:
+            if st.button("🧹 Effacer la sélection", use_container_width=True, key=f"{key_prefix}_btn_sel_none_remix"):
+                st.session_state[k_sel_remix] = []
+                st.rerun()
+
+        equipes_choisies_remix = st.multiselect(
+            "Équipes faisant l'objet d'un remixage (ordre croissant de moyennes) :",
+            options=ordre_eq_noms,
+            format_func=lambda e: labels_eq_map.get(e, e),
+            key=k_sel_remix,
+        )
+
+        hist_rmx = st.session_state.get(k_hist_remix) or []
+        c_rmx1, c_rmx2 = st.columns([1.8, 1.2])
+        with c_rmx1:
+            if st.button(
+                "🔀 Remixer les équipes sélectionnées",
+                use_container_width=True,
+                disabled=len(equipes_choisies_remix) < 2,
+                key=f"{key_prefix}_btn_exec_remix",
+            ):
+                sigs_vues = list(st.session_state.get(k_sigs_vues) or [])
+                nouv_eq, err_rmx = remixer_equipes_selectionnees_moyenne_an(
+                    eq_prop_cur,
+                    equipes_choisies_remix,
+                    moyennes_val,
+                    signatures_vues=sigs_vues,
+                )
+                if nouv_eq is not None:
+                    hist_rmx.append(copy.deepcopy(eq_prop_cur))
+                    st.session_state[k_hist_remix] = hist_rmx[-15:]
+                    st.session_state[k_equipes_prop] = nouv_eq
+                    sig_n = _signature_repartition_equipes(nouv_eq)
+                    if sig_n not in sigs_vues:
+                        sigs_vues.append(sig_n)
+                    st.session_state[k_sigs_vues] = sigs_vues
+                    st.session_state[k_nb_remix] = int(st.session_state.get(k_nb_remix, 0)) + 1
+                    st.rerun()
+                else:
+                    st.warning(f"⚠️ {err_rmx}")
+        with c_rmx2:
+            if st.button(
+                "↩️ Annuler le dernier remixage",
+                use_container_width=True,
+                disabled=len(hist_rmx) == 0,
+                key=f"{key_prefix}_btn_undo_remix",
+            ):
+                prec_eq = hist_rmx.pop()
+                st.session_state[k_hist_remix] = hist_rmx
+                st.session_state[k_equipes_prop] = prec_eq
+                st.session_state[k_nb_remix] = max(0, int(st.session_state.get(k_nb_remix, 1)) - 1)
+                st.rerun()
+
+    # Aperçu visuel des équipes (en ordre croissant de moyennes)
+    eq_dict_croiss = {
+        r["equipe"]: [r["capitaine"], r["j2"], r["j3"]]
+        for r in lignes_croiss
+    }
+    rendre_bandeau_equipes_saphir(eq_dict_croiss, titre="🛡️ Aperçu visuel des équipes proposées (ordre croissant de moyennes)")
+
+    st.divider()
+    c_fin1, c_fin2 = st.columns([2.2, 1.0])
+    with c_fin1:
+        if st.button(
+            "✅ Approbation des équipes et sauvegarde",
+            type="primary",
+            use_container_width=True,
+            key=f"{key_prefix}_btn_approuver_sauvegarder_equipes",
+        ):
+            caps_finaux_low = {str(r["capitaine"]).strip().lower() for r in lignes_croiss}
+            for j_r in registre_actuel:
+                if isinstance(j_r, dict):
+                    j_r["capitaine"] = (str(j_r.get("nom", "")).strip().lower() in caps_finaux_low)
+            ok_sv, msg_sv = sauvegarder_equipes_csv(eq_dict_croiss)
+            if ok_sv:
+                _synchroniser_equipes_vers_registre(eq_dict_croiss, cfg_s=charger_config_saison(), registre_actuel=registre_actuel)
+                reinitialiser_etat_repechage()
+                st.session_state.pop("adm_draft_etat_courant", None)
+                _bump_editeur_joueurs("adm_equipes", "editor_equipes_saison", "editor_joueurs_registre")
+                _reinitialiser_workflow_stats()
+                st.session_state[flash_key] = (
+                    f"✅ Approbation enregistrée ! {len(eq_dict_croiss)} équipes équilibrées "
+                    f"(écart max − min : `{ecart_mm:.3f}`) ont été sauvegardées dans `equipes-saphir.csv`, "
+                    "`joueurs.json` et `config_saison.json`."
+                )
+                st.rerun()
+            else:
+                st.error(f"❌ Erreur lors de la sauvegarde : {msg_sv}")
+    with c_fin2:
+        if st.button("❌ Abandonner", type="secondary", use_container_width=True, key=f"{key_prefix}_btn_abandon_step2"):
+            _reinitialiser_workflow_stats()
+            st.session_state[abandon_key] = "ℹ️ Proposition d'équipes abandonnée sans sauvegarde."
+            st.rerun()
+
+
 def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
     """Onglet dédié à la composition officielle des équipes de la saison (`equipes-saphir.csv`)."""
     ver_key = f"{key_prefix}_joueurs_editor_ver"
@@ -46902,12 +47868,16 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
                 st.markdown("#### 2️⃣ Formation des équipes de la saison")
                 st.caption(
                     "**Étape 2 de la préparation de saison :** formez les équipes à partir des **capitaines et de leur équipe "
-                    "définis dans 1️⃣ Joueurs inscrits** (par repêchage ou en composition manuelle `equipes-saphir.csv`)."
+                    "définis dans 1️⃣ Joueurs inscrits** (création équilibrée selon `stats-anterieurs.pdf`, repêchage par les capitaines, "
+                    "ou composition manuelle `equipes-saphir.csv`)."
                 )
-                sub_eq_draft, sub_eq_csv = st.tabs([
+                sub_eq_stats, sub_eq_draft, sub_eq_csv = st.tabs([
+                    "⚖️ Création équilibrée (Stats antérieures)",
                     "🎯 Repêchage par les capitaines",
                     "🛡️ Composition manuelle (CSV)",
                 ])
+                with sub_eq_stats:
+                    afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib")
                 with sub_eq_draft:
                     afficher_assistant_selection_equipes(key_prefix="adm_draft")
                 with sub_eq_csv:
