@@ -7413,6 +7413,59 @@ def deduire_date_debut_saison_depuis_horaire(lignes_horaire=None):
     return _premier_lundi_du_mois(annee_courante + 1, 1)
 
 
+def _vers_booleen_cellule(val, defaut=False):
+    """Convertit de façon sûre une valeur de cellule (bool, np.bool_, None, pd.NA, NaN, str) en bool Python."""
+    if val is None:
+        return bool(defaut)
+    try:
+        if pd.isna(val):
+            return bool(defaut)
+    except Exception:
+        pass
+    if isinstance(val, bool):
+        return val
+    if isinstance(val, (int, float)):
+        try:
+            if math.isnan(val):
+                return bool(defaut)
+        except Exception:
+            pass
+        return bool(val)
+    s = str(val).strip().lower()
+    if s in ("true", "1", "oui", "o", "yes", "y", "vrai", "x", "checked"):
+        return True
+    if s in ("false", "0", "non", "n", "no", "faux", "", "none", "null", "nan"):
+        return False
+    return bool(defaut)
+
+
+def _completer_roster_3_joueurs(roster_brut, dict_actifs):
+    """Filtre les joueurs inactifs d'un roster d'équipe et complète jusqu'à 3 emplacements sans doublons."""
+    actifs_propres = []
+    vus = set()
+    for p in (roster_brut or []):
+        p_s = str(p or "").strip()
+        if not p_s:
+            continue
+        p_low = p_s.lower()
+        est_ph = (p_low.startswith("joueur ") and len(p_s) <= 9 and p_s[7:].isdigit())
+        if est_ph:
+            continue
+        if not dict_actifs.get(p_low, True):
+            continue
+        if p_low not in vus:
+            vus.add(p_low)
+            actifs_propres.append(p_s)
+    idx_ph = 1
+    while len(actifs_propres) < 3:
+        cand_ph = f"Joueur {idx_ph}"
+        if cand_ph.lower() not in vus:
+            vus.add(cand_ph.lower())
+            actifs_propres.append(cand_ph)
+        idx_ph += 1
+    return actifs_propres[:3]
+
+
 def _normaliser_registre_joueurs(items):
     """Normalise et dédoublonne une liste de joueurs pour joueurs.json."""
     liste_propre = []
@@ -7446,12 +7499,12 @@ def _normaliser_registre_joueurs(items):
             "nom": nom_val,
             "telephone": tel_val,
             "courriel": _clean_str(item.get("courriel", "")),
-            "actif": bool(item.get("actif", True)),
-            "capitaine": bool(item.get("capitaine", False)),
-            "lundi": bool(item.get("lundi", True)),
-            "mardi": bool(item.get("mardi", True)),
-            "mercredi": bool(item.get("mercredi", True)),
-            "jeudi": bool(item.get("jeudi", True)),
+            "actif": _vers_booleen_cellule(item.get("actif", True), defaut=True),
+            "capitaine": _vers_booleen_cellule(item.get("capitaine", False), defaut=False),
+            "lundi": _vers_booleen_cellule(item.get("lundi", True), defaut=True),
+            "mardi": _vers_booleen_cellule(item.get("mardi", True), defaut=True),
+            "mercredi": _vers_booleen_cellule(item.get("mercredi", True), defaut=True),
+            "jeudi": _vers_booleen_cellule(item.get("jeudi", True), defaut=True),
             "contraintes": _clean_str(item.get("contraintes", "")),
             "equipe": _clean_str(item.get("equipe", ""))
         }
@@ -7461,20 +7514,21 @@ def _normaliser_registre_joueurs(items):
     return liste_propre
 
 
-def _invalider_caches_joueurs_ui():
-    """Invalide tous les caches mémoire et éditeurs Streamlit liés aux joueurs et équipes."""
+def _invalider_caches_joueurs_ui(incrementer_editeurs=True):
+    """Invalide tous les caches mémoire et incrémente les versions d'éditeurs Streamlit liés aux joueurs et équipes."""
     for ck in ("joueurs_registre", "config_saison", "equipes_csv"):
         _FILE_MEM_CACHE.pop(ck, None)
-    try:
-        for k_ver in (
-            "equipes_csv_editor_ver",
-            "adm_joueurs_joueurs_editor_ver",
-            "adm_equipes_joueurs_editor_ver",
-            "adm_contraintes_joueurs_editor_ver",
-        ):
-            st.session_state[k_ver] = st.session_state.get(k_ver, 1) + 1
-    except Exception:
-        pass
+    if incrementer_editeurs:
+        try:
+            for k_ver in (
+                "equipes_csv_editor_ver",
+                "adm_joueurs_joueurs_editor_ver",
+                "adm_equipes_joueurs_editor_ver",
+                "adm_contraintes_joueurs_editor_ver",
+            ):
+                st.session_state[k_ver] = int(st.session_state.get(k_ver, 1)) + 1
+        except Exception:
+            pass
 
 
 def _synchroniser_equipes_csv_depuis_registre(liste_propre):
@@ -38358,13 +38412,20 @@ def _collecter_stats_prerequis_saison(cfg_s, equipes_actuelles):
 
 
 def _bump_editeur_joueurs(key_prefix, *editor_names):
-    """Incrémente le compteur d'éditeur et purge les états temporaires après sauvegarde."""
+    """Incrémente le compteur d'éditeur (sans jamais muter une clé de widget déjà instanciée) et invalide les caches."""
     ver_key = f"{key_prefix}_joueurs_editor_ver"
-    ed_cur = st.session_state.get(ver_key, 1)
-    st.session_state[ver_key] = ed_cur + 1
-    for ename in editor_names:
-        st.session_state.pop(f"{key_prefix}_{ename}_{ed_cur}", None)
-    _invalider_caches_joueurs_ui()
+    cles_standard = {
+        "equipes_csv_editor_ver",
+        "adm_joueurs_joueurs_editor_ver",
+        "adm_equipes_joueurs_editor_ver",
+        "adm_contraintes_joueurs_editor_ver",
+    }
+    if ver_key not in cles_standard:
+        try:
+            st.session_state[ver_key] = int(st.session_state.get(ver_key, 1)) + 1
+        except Exception:
+            pass
+    _invalider_caches_joueurs_ui(incrementer_editeurs=False)
 
 
 def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="complet"):
@@ -38374,6 +38435,10 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
         st.session_state[ver_key] = 1
     ed_ver = st.session_state[ver_key]
     est_mode_inscrits = (mode == "inscrits")
+
+    flash_key = f"{key_prefix}_flash_save_msg"
+    if flash_key in st.session_state:
+        st.success(st.session_state.pop(flash_key))
 
     if est_mode_inscrits:
         st.markdown("#### 1️⃣ Joueurs inscrits (`joueurs.json`)")
@@ -38484,11 +38549,13 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                             "moyenne_initiale": moy_eval_fin,
                         }
                         registre_actuel.append(nouveau_rec)
-                        sauvegarder_registre_joueurs(registre_actuel)
-                        _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
-                        st.success(f"✅ Le joueur '{nom_p}' a été ajouté avec une moyenne initiale évaluée de `{moy_eval_fin:.3f}` !")
-                        time.sleep(0.8)
-                        st.rerun()
+                        ok_sv_add, msg_sv_add = sauvegarder_registre_joueurs(registre_actuel)
+                        if ok_sv_add:
+                            _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
+                            st.session_state[flash_key] = f"✅ Le joueur '{nom_p}' a été ajouté avec une moyenne initiale évaluée de `{moy_eval_fin:.3f}` !"
+                            st.rerun()
+                        else:
+                            st.error(f"❌ {msg_sv_add}")
 
     with col_exp_del:
         with st.expander("🗑️ Retirer ou désactiver un joueur", expanded=False):
@@ -38520,12 +38587,14 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                             for j_it_mod in registre_actuel:
                                 if j_it_mod["nom"] == j_choisi_del:
                                     j_it_mod["actif"] = not est_act_cur
-                            sauvegarder_registre_joueurs(registre_actuel)
-                            _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
-                            stat_str = "inactif" if est_act_cur else "actif"
-                            st.success(f"✅ Le joueur '{j_choisi_del}' est désormais {stat_str}.")
-                            time.sleep(0.8)
-                            st.rerun()
+                            ok_sv_a, msg_sv_a = sauvegarder_registre_joueurs(registre_actuel)
+                            if ok_sv_a:
+                                _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
+                                stat_str = "inactif" if est_act_cur else "actif"
+                                st.session_state[flash_key] = f"✅ Le joueur '{j_choisi_del}' est désormais {stat_str}."
+                                st.rerun()
+                            else:
+                                st.error(f"❌ {msg_sv_a}")
 
                     with col_act2:
                         est_cap_cur = bool(j_obj_del.get("capitaine", False))
@@ -38534,21 +38603,25 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                             for j_it_mod in registre_actuel:
                                 if j_it_mod["nom"] == j_choisi_del:
                                     j_it_mod["capitaine"] = not est_cap_cur
-                            sauvegarder_registre_joueurs(registre_actuel)
-                            _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre")
-                            cap_str = "nommé capitaine 👑" if not est_cap_cur else "retiré du rôle de capitaine"
-                            st.success(f"✅ Le joueur '{j_choisi_del}' est maintenant {cap_str}.")
-                            time.sleep(0.8)
-                            st.rerun()
+                            ok_sv_c, msg_sv_c = sauvegarder_registre_joueurs(registre_actuel)
+                            if ok_sv_c:
+                                _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre")
+                                cap_str = "nommé capitaine 👑" if not est_cap_cur else "retiré du rôle de capitaine"
+                                st.session_state[flash_key] = f"✅ Le joueur '{j_choisi_del}' est maintenant {cap_str}."
+                                st.rerun()
+                            else:
+                                st.error(f"❌ {msg_sv_c}")
 
                     with col_act3:
                         if st.button("🗑️ Supprimer", type="secondary", use_container_width=True, key=f"{key_prefix}_btn_suppr_def_j"):
                             registre_actuel = [j for j in registre_actuel if j["nom"] != j_choisi_del]
-                            sauvegarder_registre_joueurs(registre_actuel)
-                            _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
-                            st.success(f"✅ Le joueur '{j_choisi_del}' a été supprimé définitivement du registre.")
-                            time.sleep(0.8)
-                            st.rerun()
+                            ok_sv_d, msg_sv_d = sauvegarder_registre_joueurs(registre_actuel)
+                            if ok_sv_d:
+                                _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
+                                st.session_state[flash_key] = f"✅ Le joueur '{j_choisi_del}' a été supprimé définitivement du registre."
+                                st.rerun()
+                            else:
+                                st.error(f"❌ {msg_sv_d}")
 
     st.divider()
 
@@ -38642,50 +38715,106 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
             "Contraintes / Notes": st.column_config.TextColumn("Contraintes (ex: Pas le lundi, absent sem. 4, du 5 au 19 oct)", width="medium"),
         })
 
+    df_j_init = pd.DataFrame(lignes_j_df)
+    for col_txt in ("Nom complet", "Équipe", "Téléphone", "Courriel"):
+        if col_txt in df_j_init.columns:
+            df_j_init[col_txt] = df_j_init[col_txt].fillna("").astype(str)
+    if "Actif" in df_j_init.columns:
+        df_j_init["Actif"] = df_j_init["Actif"].map(lambda v: _vers_booleen_cellule(v, defaut=True)).astype(bool)
+    if "Capitaine" in df_j_init.columns:
+        df_j_init["Capitaine"] = df_j_init["Capitaine"].map(lambda v: _vers_booleen_cellule(v, defaut=False)).astype(bool)
+    if "Moy. évaluée" in df_j_init.columns:
+        df_j_init["Moy. évaluée"] = pd.to_numeric(df_j_init["Moy. évaluée"], errors="coerce").astype("float64")
+    if not est_mode_inscrits:
+        for col_disp in ("Dispo Lundi", "Dispo Mardi", "Dispo Mercredi", "Dispo Jeudi"):
+            if col_disp in df_j_init.columns:
+                df_j_init[col_disp] = df_j_init[col_disp].map(lambda v: _vers_booleen_cellule(v, defaut=True)).astype(bool)
+        if "Contraintes / Notes" in df_j_init.columns:
+            df_j_init["Contraintes / Notes"] = df_j_init["Contraintes / Notes"].fillna("").astype(str)
+
+    filtre_slug_j = {
+        "Tous les joueurs": "tous",
+        "Joueurs actifs seulement": "actifs",
+        "Joueurs inactifs seulement": "inactifs",
+    }.get(filtre_vue_joueurs, "tous")
+    editor_key_j = f"{key_prefix}_editor_joueurs_registre_{filtre_slug_j}_{ed_ver}"
+
     df_j_edit = st.data_editor(
-        pd.DataFrame(lignes_j_df),
+        df_j_init,
         num_rows="dynamic",
         use_container_width=True,
         hide_index=True,
-        key=f"{key_prefix}_editor_joueurs_registre_{ed_ver}",
+        key=editor_key_j,
         column_config=col_cfg_j,
     )
 
     lbl_btn_sv_j = "💾 Enregistrer les joueurs inscrits" if est_mode_inscrits else "💾 Enregistrer le registre des joueurs et leurs contraintes"
     if st.button(lbl_btn_sv_j, type="primary", use_container_width=True, key=f"{key_prefix}_btn_save_joueurs"):
         nouv_joueurs_dict = {j["nom"].strip().lower(): dict(j) for j in registre_actuel}
+        ed_state_j = st.session_state.get(editor_key_j)
+
+        # Traiter les suppressions et renommages explicites effectués dans le tableau
+        anciens_noms_renommes = {}
+        if isinstance(ed_state_j, dict):
+            for del_idx in (ed_state_j.get("deleted_rows") or []):
+                try:
+                    i_del = int(del_idx)
+                    if 0 <= i_del < len(df_j_init):
+                        nom_suppr = str(df_j_init.iloc[i_del].get("Nom complet", "") or "").strip()
+                        if nom_suppr:
+                            nouv_joueurs_dict.pop(nom_suppr.lower(), None)
+                except Exception:
+                    pass
+            for row_idx_k, ch_dict in (ed_state_j.get("edited_rows") or {}).items():
+                if isinstance(ch_dict, dict) and "Nom complet" in ch_dict:
+                    try:
+                        i_ren = int(row_idx_k)
+                        if 0 <= i_ren < len(df_j_init):
+                            ancien_nom = str(df_j_init.iloc[i_ren].get("Nom complet", "") or "").strip()
+                            nouveau_nom = str(ch_dict.get("Nom complet", "") or "").strip()
+                            if ancien_nom and nouveau_nom and ancien_nom.lower() != nouveau_nom.lower():
+                                old_rec = nouv_joueurs_dict.pop(ancien_nom.lower(), None)
+                                if old_rec is not None:
+                                    anciens_noms_renommes[nouveau_nom.lower()] = old_rec
+                    except Exception:
+                        pass
 
         for _, r_j in df_j_edit.iterrows():
-            nom_j = str(r_j.get("Nom complet", "") or "").strip()
-            if not nom_j or nom_j.lower() == "nan" or (nom_j.lower().startswith("joueur ") and len(nom_j) <= 9 and nom_j[7:].isdigit()):
+            raw_nom_j = r_j.get("Nom complet", "")
+            nom_j = "" if (raw_nom_j is None or (not isinstance(raw_nom_j, str) and pd.isna(raw_nom_j))) else str(raw_nom_j).strip()
+            if not nom_j or nom_j.lower() in ("nan", "none", "null") or (nom_j.lower().startswith("joueur ") and len(nom_j) <= 9 and nom_j[7:].isdigit()):
                 continue
-            eq_j = str(r_j.get("Équipe", "") or "").strip()
-            if eq_j.lower() == "nan":
+            raw_eq_j = r_j.get("Équipe", "")
+            eq_j = "" if (raw_eq_j is None or (not isinstance(raw_eq_j, str) and pd.isna(raw_eq_j))) else str(raw_eq_j).strip()
+            if eq_j.lower() in ("nan", "none", "null"):
                 eq_j = ""
             cle_j = nom_j.lower()
-            existant = nouv_joueurs_dict.get(cle_j, {})
+            existant = nouv_joueurs_dict.get(cle_j) or anciens_noms_renommes.get(cle_j) or {}
 
-            tel_j = str(r_j.get("Téléphone", "") or "").strip()
+            raw_tel_j = r_j.get("Téléphone", "")
+            tel_j = "" if (raw_tel_j is None or (not isinstance(raw_tel_j, str) and pd.isna(raw_tel_j))) else str(raw_tel_j).strip()
             if tel_j.lower() in ("nan", "none", "null", "undefined"):
                 tel_j = ""
             tel_j = re.sub(r"[^0-9+]", "", tel_j)
 
-            courriel_j = str(r_j.get("Courriel", "") or "").strip()
+            raw_courriel_j = r_j.get("Courriel", "")
+            courriel_j = "" if (raw_courriel_j is None or (not isinstance(raw_courriel_j, str) and pd.isna(raw_courriel_j))) else str(raw_courriel_j).strip()
             if courriel_j.lower() in ("nan", "none", "null", "undefined"):
                 courriel_j = ""
 
             if est_mode_inscrits:
-                lun_v = bool(existant.get("lundi", True))
-                mar_v = bool(existant.get("mardi", True))
-                mer_v = bool(existant.get("mercredi", True))
-                jeu_v = bool(existant.get("jeudi", True))
+                lun_v = _vers_booleen_cellule(existant.get("lundi", True), defaut=True)
+                mar_v = _vers_booleen_cellule(existant.get("mardi", True), defaut=True)
+                mer_v = _vers_booleen_cellule(existant.get("mercredi", True), defaut=True)
+                jeu_v = _vers_booleen_cellule(existant.get("jeudi", True), defaut=True)
                 contr_j = str(existant.get("contraintes", "") or "").strip()
             else:
-                lun_v = bool(r_j.get("Dispo Lundi", True))
-                mar_v = bool(r_j.get("Dispo Mardi", True))
-                mer_v = bool(r_j.get("Dispo Mercredi", True))
-                jeu_v = bool(r_j.get("Dispo Jeudi", True))
-                contr_j = str(r_j.get("Contraintes / Notes", "") or "").strip()
+                lun_v = _vers_booleen_cellule(r_j.get("Dispo Lundi", True), defaut=True)
+                mar_v = _vers_booleen_cellule(r_j.get("Dispo Mardi", True), defaut=True)
+                mer_v = _vers_booleen_cellule(r_j.get("Dispo Mercredi", True), defaut=True)
+                jeu_v = _vers_booleen_cellule(r_j.get("Dispo Jeudi", True), defaut=True)
+                raw_contr_j = r_j.get("Contraintes / Notes", "")
+                contr_j = "" if (raw_contr_j is None or (not isinstance(raw_contr_j, str) and pd.isna(raw_contr_j))) else str(raw_contr_j).strip()
                 if contr_j.lower() in ("nan", "none", "null", "undefined"):
                     contr_j = ""
 
@@ -38694,7 +38823,7 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
             if raw_moy_ev is not None and pd.notna(raw_moy_ev) and str(raw_moy_ev).strip() != "":
                 try:
                     f_ev = float(raw_moy_ev)
-                    if 0.0 <= f_ev <= 1.0:
+                    if not math.isnan(f_ev) and 0.0 <= f_ev <= 1.0:
                         moy_ev_val = round(f_ev, 3)
                 except Exception:
                     moy_ev_val = None
@@ -38703,8 +38832,8 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                 "nom": nom_j,
                 "telephone": tel_j,
                 "courriel": courriel_j,
-                "actif": bool(r_j.get("Actif", True)),
-                "capitaine": bool(r_j.get("Capitaine", False)),
+                "actif": _vers_booleen_cellule(r_j.get("Actif", True), defaut=True),
+                "capitaine": _vers_booleen_cellule(r_j.get("Capitaine", False), defaut=False),
                 "lundi": lun_v,
                 "mardi": mar_v,
                 "mercredi": mer_v,
@@ -38717,11 +38846,19 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
             nouv_joueurs_dict[cle_j] = rec_save_j
 
         liste_finale_sauvegardee = list(nouv_joueurs_dict.values())
-        sauvegarder_registre_joueurs(liste_finale_sauvegardee)
-        _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
-        st.success(f"✅ {len(liste_finale_sauvegardee)} joueur(s) enregistré(s) avec succès dans joueurs.json !")
-        time.sleep(0.8)
-        st.rerun()
+        ok_sv_j, msg_sv_j = sauvegarder_registre_joueurs(liste_finale_sauvegardee)
+        if ok_sv_j:
+            reg_verif = charger_registre_joueurs()
+            nb_act_sv = sum(1 for j in reg_verif if bool(j.get("actif", True)))
+            nb_cap_sv = sum(1 for j in reg_verif if bool(j.get("actif", True)) and bool(j.get("capitaine", False)))
+            _bump_editeur_joueurs(key_prefix, "editor_joueurs_registre", "editor_equipes_saison")
+            st.session_state[flash_key] = (
+                f"✅ {len(reg_verif)} joueur(s) enregistré(s) dans `joueurs.json` "
+                f"({nb_act_sv} actif(s), {nb_cap_sv} capitaine(s) actif(s))."
+            )
+            st.rerun()
+        else:
+            st.error(f"❌ Échec de l'enregistrement : {msg_sv_j}")
 
     if est_mode_inscrits:
         st.caption("➡️ **Étape suivante :** ouvrez l'onglet **2️⃣ Formation des équipes** pour procéder à la sélection des équipes.")
@@ -38763,12 +38900,17 @@ def afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes"):
         for j in actifs
     }))
 
+    opts_filtre_eq_c = ["Toutes les équipes"] + equipes_presentes
+    key_filtre_eq_c = f"{key_prefix}_filtre_equipe"
+    if key_filtre_eq_c in st.session_state and st.session_state[key_filtre_eq_c] not in opts_filtre_eq_c:
+        st.session_state[key_filtre_eq_c] = "Toutes les équipes"
+
     c_fc1, c_fc2 = st.columns([2.2, 1.4])
     with c_fc1:
         filtre_eq_c = st.selectbox(
             "Filtrer par équipe :",
-            options=["Toutes les équipes"] + equipes_presentes,
-            key=f"{key_prefix}_filtre_equipe",
+            options=opts_filtre_eq_c,
+            key=key_filtre_eq_c,
         )
     with c_fc2:
         nb_avec_c = sum(
@@ -38802,8 +38944,15 @@ def afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes"):
 
     lignes_c_df.sort(key=lambda r: (r["Équipe"] == "(Sans équipe)", r["Équipe"], r["Capitaine"] != "👑", r["Joueur"]))
 
+    df_c_init = pd.DataFrame(
+        lignes_c_df,
+        columns=["Équipe", "Joueur", "Capitaine", "Lundi", "Mardi", "Mercredi", "Jeudi", "Contraintes / Notes"],
+    )
+    for col_d_c in ("Lundi", "Mardi", "Mercredi", "Jeudi"):
+        df_c_init[col_d_c] = df_c_init[col_d_c].map(lambda v: _vers_booleen_cellule(v, defaut=True)).astype(bool)
+
     df_c_edit = st.data_editor(
-        pd.DataFrame(lignes_c_df),
+        df_c_init,
         hide_index=True,
         use_container_width=True,
         disabled=["Équipe", "Joueur", "Capitaine"],
@@ -38829,19 +38978,23 @@ def afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes"):
             nom_c = str(r_c.get("Joueur", "") or "").strip()
             cle_c = nom_c.lower()
             if cle_c in reg_map:
-                contr_txt = str(r_c.get("Contraintes / Notes", "") or "").strip()
+                raw_ct = r_c.get("Contraintes / Notes", "")
+                contr_txt = "" if (raw_ct is None or (not isinstance(raw_ct, str) and pd.isna(raw_ct))) else str(raw_ct).strip()
                 if contr_txt.lower() in ("nan", "none", "null", "undefined"):
                     contr_txt = ""
-                reg_map[cle_c]["lundi"] = bool(r_c.get("Lundi", True))
-                reg_map[cle_c]["mardi"] = bool(r_c.get("Mardi", True))
-                reg_map[cle_c]["mercredi"] = bool(r_c.get("Mercredi", True))
-                reg_map[cle_c]["jeudi"] = bool(r_c.get("Jeudi", True))
+                reg_map[cle_c]["lundi"] = _vers_booleen_cellule(r_c.get("Lundi", True), defaut=True)
+                reg_map[cle_c]["mardi"] = _vers_booleen_cellule(r_c.get("Mardi", True), defaut=True)
+                reg_map[cle_c]["mercredi"] = _vers_booleen_cellule(r_c.get("Mercredi", True), defaut=True)
+                reg_map[cle_c]["jeudi"] = _vers_booleen_cellule(r_c.get("Jeudi", True), defaut=True)
                 reg_map[cle_c]["contraintes"] = contr_txt
-        sauvegarder_registre_joueurs(list(reg_map.values()))
-        _bump_editeur_joueurs(key_prefix, "editor_contraintes", "editor_joueurs_registre", "editor_equipes_saison")
-        st.success("✅ Contraintes des joueurs enregistrées et prises en compte pour la génération de l'horaire !")
-        time.sleep(0.7)
-        st.rerun()
+        ok_sv_ct, msg_sv_ct = sauvegarder_registre_joueurs(list(reg_map.values()))
+        if ok_sv_ct:
+            _bump_editeur_joueurs(key_prefix, "editor_contraintes", "editor_joueurs_registre", "editor_equipes_saison")
+            st.success("✅ Contraintes des joueurs enregistrées et prises en compte pour la génération de l'horaire !")
+            time.sleep(0.5)
+            st.rerun()
+        else:
+            st.error(f"❌ {msg_sv_ct}")
 
     # Aperçu en direct des disponibilités calculées par équipe
     if equipes_actuelles:
@@ -38984,6 +39137,8 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
 
         participants_choisis = list(actifs_noms)
         nb_eq_cible = nb_eq_def if est_caps_aleatoires else (nb_cap_reg if nb_cap_reg >= 2 else nb_eq_def)
+        ms_part_key = f"{key_prefix}_multiselect_participants"
+        ms_sig_key = f"{key_prefix}_multiselect_actifs_sig"
         if nb_eq_cible >= 2 and len(actifs_noms) != nb_eq_cible * 3:
             st.markdown("##### 1️⃣ Confirmer la liste exacte des joueurs participants connus")
             if len(actifs_noms) > nb_eq_cible * 3:
@@ -38992,12 +39147,25 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                     f"({nb_eq_cible * 3} places titulaires). Sélectionnez exactement les **{nb_eq_cible * 3} participants** "
                     "(les joueurs non sélectionnés resteront actifs comme remplaçants)."
                 )
+            def_participants = actifs_noms[: nb_eq_cible * 3] if len(actifs_noms) > nb_eq_cible * 3 else list(actifs_noms)
+            sig_courante = (tuple(actifs_noms), nb_eq_cible)
+            actifs_set = set(actifs_noms)
+            if ms_part_key not in st.session_state or st.session_state.get(ms_sig_key) != sig_courante:
+                st.session_state[ms_part_key] = def_participants
+                st.session_state[ms_sig_key] = sig_courante
+            else:
+                # Éliminer toute valeur devenue inactive pour éviter une StreamlitAPIException
+                cur_sel = [p for p in (st.session_state.get(ms_part_key) or []) if p in actifs_set]
+                if cur_sel != st.session_state.get(ms_part_key):
+                    st.session_state[ms_part_key] = cur_sel
             participants_choisis = st.multiselect(
                 f"Joueurs participants au repêchage ({nb_eq_cible * 3} requis pour {nb_eq_cible} équipes) :",
                 options=actifs_noms,
-                default=actifs_noms[: nb_eq_cible * 3] if len(actifs_noms) > nb_eq_cible * 3 else actifs_noms,
-                key=f"{key_prefix}_multiselect_participants",
+                key=ms_part_key,
             )
+        else:
+            st.session_state.pop(ms_part_key, None)
+            st.session_state.pop(ms_sig_key, None)
 
         # Tirage aléatoire des capitaines (avec réassignation au dé 🎲 globale ou par équipe)
         caps_forces_noms = None
@@ -39016,7 +39184,10 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 or len(caps_map_cur) != nb_eq_alea
                 or any(str(v).strip().lower() not in p_set_low for v in caps_map_cur.values())
             )
-            if nb_eq_alea >= 2 and tirage_invalide:
+            if nb_eq_alea < 2:
+                caps_map_cur = {}
+                st.session_state[k_caps_alea] = {}
+            elif tirage_invalide:
                 caps_map_cur = tirer_capitaines_aleatoires(participants_choisis, nb_eq_alea)
                 st.session_state[k_caps_alea] = caps_map_cur
                 st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
@@ -39166,7 +39337,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
         with st.expander("⚙️ Options avant le tirage au sort (noms d'équipes, ajustement manuel 1ᵉʳ tour / Dernier tour)", expanded=False):
             st.markdown("###### 🛡️ Noms d'équipes associés aux capitaines")
             noms_eq_edit = {}
-            cols_eq_n = st.columns(min(4, len(verif["capitaines"])))
+            cols_eq_n = st.columns(max(1, min(4, len(verif["capitaines"]))))
             for idx_c, cap_obj in enumerate(verif["capitaines"]):
                 with cols_eq_n[idx_c % len(cols_eq_n)]:
                     noms_eq_edit[cap_obj["capitaine"]] = st.text_input(
@@ -39191,8 +39362,9 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                         "Moyenne": p_t["moyenne"],
                         "Tour de sélection": lbl_t_i,
                     })
+            ed_ver_draft = int(st.session_state.get("adm_joueurs_joueurs_editor_ver", 1))
             df_adj = st.data_editor(
-                pd.DataFrame(lignes_adj),
+                pd.DataFrame(lignes_adj, columns=["Joueur", "Moyenne", "Tour de sélection"]),
                 hide_index=True,
                 use_container_width=True,
                 disabled=["Joueur", "Moyenne"],
@@ -39203,7 +39375,7 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                         required=True,
                     ),
                 },
-                key=f"{key_prefix}_editor_adj_tours_v2",
+                key=f"{key_prefix}_editor_adj_tours_v2_{ed_ver_draft}",
             )
             for _, r_adj in df_adj.iterrows():
                 surcharges_tours[str(r_adj["Joueur"])] = 1 if str(r_adj["Tour de sélection"]).startswith("1") else 2
@@ -39631,7 +39803,10 @@ def afficher_gestion_equipes_saison(key_prefix="top_equipes"):
     )))
 
     df_eq_edit = st.data_editor(
-        pd.DataFrame(lignes_eq_df),
+        pd.DataFrame(
+            lignes_eq_df,
+            columns=["Équipe", "Joueur 1", "Joueur 2", "Joueur 3", "Jours possibles (selon contraintes)"],
+        ),
         num_rows="dynamic",
         use_container_width=True,
         hide_index=True,
@@ -41620,10 +41795,8 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
         reg_match_live = charger_registre_joueurs()
         dict_actifs_ligue = {j["nom"].strip().lower(): bool(j.get("actif", True)) for j in reg_match_live}
 
-        # Filtrer le roster receveur pour écarter les inactifs
-        roster_rec_clean = [p for p in roster_rec if dict_actifs_ligue.get(p.strip().lower(), True) or (p.lower().startswith("joueur ") and len(p) <= 9 and p[7:].isdigit())]
-        while len(roster_rec_clean) < 3:
-            roster_rec_clean.append(f"Joueur {len(roster_rec_clean) + 1}")
+        # Filtrer le roster receveur pour écarter les inactifs sans doublons de placeholders
+        roster_rec_clean = _completer_roster_3_joueurs(roster_rec, dict_actifs_ligue)
 
         # Options limitées aux joueurs de l'équipe pour Joueur 1
         options_j1_rec = list(roster_rec_clean)
@@ -41830,10 +42003,8 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
         st.markdown(html_nom_equipe_avec_logo(equipe_visiteur, taille=26, prefixe="👥 Alignement — ", tag="div", font_style="font-weight:800; margin:4px 0;"), unsafe_allow_html=True)
 
-        # Filtrer le roster visiteur pour écarter les inactifs
-        roster_vis_clean = [p for p in roster_vis if dict_actifs_ligue.get(p.strip().lower(), True) or (p.lower().startswith("joueur ") and len(p) <= 9 and p[7:].isdigit())]
-        while len(roster_vis_clean) < 3:
-            roster_vis_clean.append(f"Joueur {len(roster_vis_clean) + 1}")
+        # Filtrer le roster visiteur pour écarter les inactifs sans doublons de placeholders
+        roster_vis_clean = _completer_roster_3_joueurs(roster_vis, dict_actifs_ligue)
 
         # Options limitées aux joueurs de l'équipe pour Joueur 1
         options_j1_vis = list(roster_vis_clean)
@@ -46815,15 +46986,15 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
                 dict_actifs_ant = {j["nom"].strip().lower(): bool(j.get("actif", True)) for j in reg_ant_live}
                 noms_actifs_ant = [j["nom"] for j in reg_ant_live if j.get("actif", True)]
 
-                roster_rec_def = list(eq_dispo.get(eq_rec_ant, ["Joueur 1", "Joueur 2", "Joueur 3"]))
-                roster_rec_def = [p for p in roster_rec_def if dict_actifs_ant.get(p.strip().lower(), True) or (p.lower().startswith("joueur ") and len(p) <= 9 and p[7:].isdigit())]
-                while len(roster_rec_def) < 3:
-                    roster_rec_def.append(f"Joueur {len(roster_rec_def)+1}")
+                roster_rec_def = _completer_roster_3_joueurs(
+                    list(eq_dispo.get(eq_rec_ant, ["Joueur 1", "Joueur 2", "Joueur 3"])),
+                    dict_actifs_ant,
+                )
 
-                roster_vis_def = list(eq_dispo.get(eq_vis_ant, ["Joueur 1", "Joueur 2", "Joueur 3"]))
-                roster_vis_def = [p for p in roster_vis_def if dict_actifs_ant.get(p.strip().lower(), True) or (p.lower().startswith("joueur ") and len(p) <= 9 and p[7:].isdigit())]
-                while len(roster_vis_def) < 3:
-                    roster_vis_def.append(f"Joueur {len(roster_vis_def)+1}")
+                roster_vis_def = _completer_roster_3_joueurs(
+                    list(eq_dispo.get(eq_vis_ant, ["Joueur 1", "Joueur 2", "Joueur 3"])),
+                    dict_actifs_ant,
+                )
 
 
 
@@ -46924,7 +47095,9 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
                     else:
                         nom_ant = col_n.text_input(f"Joueur {slot_idx} ({eq_nom_ant}) :", value=st.session_state.get(key_txt_a, def_nom), key=key_txt_a).strip()
 
-                    pres_a = col_p.toggle("Présent", value=st.session_state.get(key_pres_a, True), key=key_pres_a)
+                    if key_pres_a not in st.session_state:
+                        st.session_state[key_pres_a] = True
+                    pres_a = col_p.toggle("Présent", key=key_pres_a)
                     if not pres_a:
                         cm1, cm2 = st.columns([3, 2])
                         moy_a = cm1.number_input(f"Moyenne ({nom_ant}) :", min_value=0.0, max_value=100.0, value=float(st.session_state.get(key_moy_a, obtenir_moyenne_joueur(nom_ant))), step=0.025, format="%.3f", key=key_moy_a, help="Formule officielle : arrondi(moyenne × 24 ÷ 3), max 7.")
