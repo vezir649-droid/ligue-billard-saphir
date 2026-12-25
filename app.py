@@ -9147,23 +9147,43 @@ def verifier_prerequis_repechage(
             f"{', '.join(joueurs_sans_stats)}. Saisissez leur moyenne estimée ci-dessous pour confirmer tous les participants avant de lancer la sélection."
         )
 
-    # 5. Vérifier / attribuer les noms d'équipes uniques pour chaque capitaine
-    noms_utilises = set()
+    # 5. Vérifier les équipes assignées aux capitaines dans « 1️⃣ Joueurs inscrits »
+    noms_utilises = {}
     capitaines_equipes = []
+    caps_sans_eq = []
+    doublons_eq = []
     for cap in capitaines:
         nom_c = cap["nom"]
-        eq_proposee = noms_eq_cap.get(nom_c.lower()) or cap["equipe_actuelle"]
-        if not eq_proposee or eq_proposee.lower() in noms_utilises:
-            eq_proposee = next((n for n in _NOMS_EQUIPES_DEFAUT_DRAFT if n.lower() not in noms_utilises), f"Equipe_{len(noms_utilises)+1}")
-        noms_utilises.add(eq_proposee.lower())
+        eq_proposee = str(noms_eq_cap.get(nom_c.lower()) or cap["equipe_actuelle"] or "").strip()
+        if not eq_proposee:
+            caps_sans_eq.append(nom_c)
+            capitaines_equipes.append({
+                "capitaine": nom_c,
+                "equipe": "(À choisir)",
+                "moyenne": cap["moyenne"],
+            })
+            continue
+        cle_eq = eq_proposee.lower()
+        if cle_eq in noms_utilises:
+            doublons_eq.append(f"{eq_proposee} ({noms_utilises[cle_eq]} et {nom_c})")
+        else:
+            noms_utilises[cle_eq] = nom_c
         capitaines_equipes.append({
             "capitaine": nom_c,
             "equipe": eq_proposee,
             "moyenne": cap["moyenne"],
         })
 
-    if len(noms_utilises) != len(capitaines_equipes):
-        erreurs.append("Deux capitaines partagent le même nom d'équipe. Chaque capitaine doit diriger une équipe distincte.")
+    if caps_sans_eq:
+        erreurs.append(
+            f"Capitaine(s) sans équipe choisie : **{', '.join(caps_sans_eq)}**. "
+            "Assignez l'équipe de chaque capitaine dans **1️⃣ Joueurs inscrits** (colonne **Équipe**)."
+        )
+    if doublons_eq:
+        erreurs.append(
+            f"Plusieurs capitaines sont assignés à la même équipe : **{', '.join(doublons_eq)}**. "
+            "Chaque capitaine doit diriger une équipe distincte dans **1️⃣ Joueurs inscrits**."
+        )
 
     return {
         "pret": len(erreurs) == 0 and nb_cap >= 2 and len(participants) == nb_requis,
@@ -38444,8 +38464,8 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
         st.markdown("#### 1️⃣ Joueurs inscrits (`joueurs.json`)")
         st.caption(
             "**Étape 1 de la préparation de saison :** gérez ici la liste officielle des joueurs inscrits (**Nom complet**, "
-            "**Actif / Inactif**, **Capitaine 👑**, **Téléphone**, **Courriel**). "
-            "Une fois tous les joueurs inscrits et les capitaines désignés, passez à **2️⃣ Formation des équipes**, puis à **3️⃣ Contraintes joueurs**."
+            "**Actif / Inactif**, **Capitaine 👑**, **Équipe du capitaine**, **Téléphone**, **Courriel**). "
+            "Les capitaines et l'équipe pour laquelle chacun est capitaine sont déterminés directement ici avant de passer à **2️⃣ Formation des équipes**, puis à **3️⃣ Contraintes joueurs**."
         )
     else:
         st.markdown("#### 👥 Registre officiel des joueurs & Contraintes pour jouer (`joueurs.json`)")
@@ -38468,8 +38488,12 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
                 n_tel = st.text_input("Numéro de téléphone :", placeholder="Ex: 4181234567", key=f"{key_prefix}_n_tel")
                 n_courriel = st.text_input("Adresse courriel :", placeholder="Ex: martin.leblanc@example.com", key=f"{key_prefix}_n_email")
 
-                opts_eq_add = ["(Sans équipe / Remplaçant)"] + sorted(list(equipes_actuelles.keys())) + ["➕ Autre équipe..."]
-                choix_eq_add = st.selectbox("Équipe assignée (optionnel avant formation) :", options=opts_eq_add, index=0, key=f"{key_prefix}_n_eq_sel_{ed_ver}")
+                noms_eq_dispo_add = list(_NOMS_EQUIPES_DEFAUT_DRAFT)
+                for _eq_k in list(equipes_actuelles.keys()) + [str(j.get("equipe", "")).strip() for j in registre_actuel]:
+                    if _eq_k and _eq_k not in noms_eq_dispo_add:
+                        noms_eq_dispo_add.append(_eq_k)
+                opts_eq_add = ["(Sans équipe / Remplaçant)"] + noms_eq_dispo_add + ["➕ Autre équipe..."]
+                choix_eq_add = st.selectbox("Équipe (à choisir si capitaine, sinon optionnel) :", options=opts_eq_add, index=0, key=f"{key_prefix}_n_eq_sel_{ed_ver}")
                 autre_eq_txt = ""
                 if choix_eq_add == "➕ Autre équipe...":
                     autre_eq_txt = st.text_input("Nom de la nouvelle équipe :", placeholder="Ex: India", key=f"{key_prefix}_n_eq_txt")
@@ -38640,6 +38664,30 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
         nb_inact_tot = len(registre_actuel) - nb_act_tot
         st.metric("👥 Joueurs inscrits", f"{nb_act_tot} actif(s)", f"{nb_cap_tot} capitaine(s) | {nb_inact_tot} inactif(s)")
 
+    # Vérification rapide des capitaines actifs et de leur équipe assignée
+    caps_actifs_reg = [j for j in registre_actuel if j.get("actif", True) and j.get("capitaine", False)]
+    caps_sans_eq_reg = [j["nom"] for j in caps_actifs_reg if not str(j.get("equipe", "") or "").strip()]
+    eq_caps_vus = {}
+    doublons_eq_caps = []
+    for j_cap in caps_actifs_reg:
+        eq_c = str(j_cap.get("equipe", "") or "").strip()
+        if eq_c:
+            cle_eq_c = eq_c.lower()
+            if cle_eq_c in eq_caps_vus:
+                doublons_eq_caps.append(f"{eq_c} ({eq_caps_vus[cle_eq_c]} et {j_cap['nom']})")
+            else:
+                eq_caps_vus[cle_eq_c] = j_cap["nom"]
+    if caps_sans_eq_reg:
+        st.warning(
+            f"⚠️ **Capitaine(s) sans équipe choisie :** {', '.join(caps_sans_eq_reg)}. "
+            "Sélectionnez leur équipe dans la colonne **Équipe (capitaine)** puis cliquez sur **Enregistrer**."
+        )
+    if doublons_eq_caps:
+        st.warning(
+            f"⚠️ **Plusieurs capitaines pour la même équipe :** {', '.join(doublons_eq_caps)}. "
+            "Chaque capitaine doit diriger une équipe distincte."
+        )
+
     lignes_j_df = []
     for j_it in registre_actuel:
         if not isinstance(j_it, dict):
@@ -38689,11 +38737,22 @@ def afficher_gestion_joueurs_et_contraintes(key_prefix="top_joueurs", mode="comp
             })
         lignes_j_df.append(row_def)
 
+    options_equipes_registre = [""]
+    for _eq_opt in list(_NOMS_EQUIPES_DEFAUT_DRAFT) + sorted(list(equipes_actuelles.keys())) + sorted(list({str(j.get("equipe", "") or "").strip() for j in registre_actuel if str(j.get("equipe", "") or "").strip()})):
+        if _eq_opt and _eq_opt not in options_equipes_registre:
+            options_equipes_registre.append(_eq_opt)
+
     col_cfg_j = {
         "Nom complet": st.column_config.TextColumn("Nom complet", required=True, width="medium"),
         "Actif": st.column_config.CheckboxColumn("Actif", default=True, width="small"),
         "Capitaine": st.column_config.CheckboxColumn("Capitaine 👑", default=False, width="small"),
-        "Équipe": st.column_config.TextColumn("Équipe", required=False, width="small"),
+        "Équipe": st.column_config.SelectboxColumn(
+            "Équipe (capitaine)" if est_mode_inscrits else "Équipe",
+            options=options_equipes_registre,
+            required=False,
+            width="small",
+            help="Choisissez l'équipe pour laquelle le joueur est capitaine (ex. Alpha, Bravo, Charlie...). Laisser vide si sans équipe.",
+        ),
         "Moy. évaluée": st.column_config.NumberColumn(
             "Moy. évaluée",
             min_value=0.000,
@@ -39067,18 +39126,18 @@ def _synchroniser_equipes_vers_registre(nouv_eq_dict, cfg_s=None, registre_actue
 
 
 def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
-    """Onglet dédié à la sélection / repêchage automatisé des équipes en début de saison :
-    - Les N capitaines sont déjà placés d'office dans leur équipe (hors choix).
+    """Onglet dédié à la formation / repêchage des équipes en début de saison :
+    - Les N capitaines et leur équipe sont déterminés dans « 1️⃣ Joueurs inscrits » et placés d'office (hors choix).
     - Les 2*N autres joueurs connus sont classés en 2 tours de sélection de N joueurs :
         1er tour (meilleurs non-capitaines) et Dernier tour (derniers non-capitaines, avec re-tirage au sort possible).
     """
     import html as _html
 
-    st.markdown("#### 🎲 Sélection automatisée des équipes en début de saison")
+    st.markdown("#### 🎯 Repêchage des équipes par les capitaines")
     st.caption(
-        "Les **capitaines** sont placés d'office dans leur équipe (hors choix). Les autres joueurs connus sont répartis selon "
-        "leurs statistiques en **1ᵉʳ tour** et **Dernier tour** : chaque capitaine choisit à tour de rôle selon un **ordre aléatoire**, "
-        "avec possibilité de **tirer à nouveau au sort l'ordre du Dernier tour**."
+        "Les **capitaines** et leur **équipe** proviennent directement de **1️⃣ Joueurs inscrits** (placés d'office, hors choix). "
+        "Les autres joueurs actifs sont répartis selon leurs statistiques en **1ᵉʳ tour** et **Dernier tour** : "
+        "chaque capitaine choisit ses coéquipiers à tour de rôle selon un ordre de repêchage tiré au sort."
     )
 
     registre_actuel = charger_registre_joueurs()
@@ -39104,13 +39163,13 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
     # =========================================================================
     if not isinstance(etat_draft, dict) or not etat_draft.get("equipes_en_cours"):
         st.info(
-            "📋 **Fonctionnement de la sélection :** Les **capitaines** sont déjà placés d'office dans leur équipe (ils ne font "
-            "jamais partie des joueurs à choisir). Les autres joueurs connus sont divisés en **2 tours équilibrés** selon leurs "
-            "statistiques connues : chaque capitaine effectue **1 choix au 1ᵉʳ tour** puis **1 choix au Dernier tour** "
-            "(avec re-tirage au sort possible avant le Dernier tour)."
+            "📋 **Fonctionnement de la formation des équipes :** Les **capitaines et leur équipe** sont définis dans "
+            "**1️⃣ Joueurs inscrits** et placés d'office dans leur équipe respective. Les autres joueurs actifs connus "
+            "sont divisés en **2 tours équilibrés** selon leurs statistiques : chaque capitaine effectue **1 choix au 1ᵉʳ tour** "
+            "puis **1 choix au Dernier tour** (avec re-tirage au sort possible de l'ordre avant le Dernier tour)."
         )
 
-        # Pré-vérification sur tous les joueurs actifs connus du registre
+        # Pré-vérification sur tous les joueurs actifs connus du registre (capitaines issus de 1️⃣ Joueurs inscrits)
         verif_init = verifier_prerequis_repechage(registre_actuel, stats_joueurs=stats_csv, historique_matchs=hist_matchs)
         actifs_noms = [str(j.get("nom") or "").strip() for j in verif_init["actifs_tous"]]
         caps_actifs_noms = [str(j.get("nom") or "").strip() for j in verif_init["actifs_tous"] if bool(j.get("capitaine", False))]
@@ -39120,23 +39179,9 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             return
 
         # Permettre de sélectionner exactement les participants si le registre contient des remplaçants en surplus
-        nb_eq_def = max(2, len(actifs_noms) // 3)
         nb_cap_reg = len(caps_actifs_noms)
-
-        mode_caps_sel = st.radio(
-            "Désignation des capitaines pour cette nouvelle saison :",
-            options=[
-                "🎲 Tirage aléatoire des capitaines (début de saison)",
-                "👑 Conserver les capitaines déjà inscrits dans joueurs.json",
-            ],
-            index=0,
-            horizontal=True,
-            key=f"{key_prefix}_mode_selection_capitaines",
-        )
-        est_caps_aleatoires = mode_caps_sel.startswith("🎲")
-
+        nb_eq_cible = nb_cap_reg if nb_cap_reg >= 2 else max(2, len(actifs_noms) // 3)
         participants_choisis = list(actifs_noms)
-        nb_eq_cible = nb_eq_def if est_caps_aleatoires else (nb_cap_reg if nb_cap_reg >= 2 else nb_eq_def)
         ms_part_key = f"{key_prefix}_multiselect_participants"
         ms_sig_key = f"{key_prefix}_multiselect_actifs_sig"
         if nb_eq_cible >= 2 and len(actifs_noms) != nb_eq_cible * 3:
@@ -39145,10 +39190,13 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 st.caption(
                     f"Il y a **{len(actifs_noms)} joueurs actifs** pour **{nb_eq_cible} équipes** "
                     f"({nb_eq_cible * 3} places titulaires). Sélectionnez exactement les **{nb_eq_cible * 3} participants** "
-                    "(les joueurs non sélectionnés resteront actifs comme remplaçants)."
+                    "(les capitaines doivent rester inclus ; les joueurs non sélectionnés resteront actifs comme remplaçants)."
                 )
-            def_participants = actifs_noms[: nb_eq_cible * 3] if len(actifs_noms) > nb_eq_cible * 3 else list(actifs_noms)
-            sig_courante = (tuple(actifs_noms), nb_eq_cible)
+            # Toujours inclure tous les capitaines actifs en priorité dans la présélection
+            caps_set_def = set(caps_actifs_noms)
+            ordre_def = list(caps_actifs_noms) + [p for p in actifs_noms if p not in caps_set_def]
+            def_participants = ordre_def[: nb_eq_cible * 3] if len(ordre_def) > nb_eq_cible * 3 else list(ordre_def)
+            sig_courante = (tuple(actifs_noms), tuple(caps_actifs_noms), nb_eq_cible)
             actifs_set = set(actifs_noms)
             if ms_part_key not in st.session_state or st.session_state.get(ms_sig_key) != sig_courante:
                 st.session_state[ms_part_key] = def_participants
@@ -39167,92 +39215,12 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             st.session_state.pop(ms_part_key, None)
             st.session_state.pop(ms_sig_key, None)
 
-        # Tirage aléatoire des capitaines (avec réassignation au dé 🎲 globale ou par équipe)
-        caps_forces_noms = None
-        noms_eq_cap_auto = {}
-        if est_caps_aleatoires:
-            nb_eq_alea = len(participants_choisis) // 3
-            k_caps_alea = f"{key_prefix}_caps_aleatoires_map"
-            k_caps_tirages = f"{key_prefix}_caps_aleatoires_nb_tirages"
-            k_caps_ts = f"{key_prefix}_caps_aleatoires_ts"
-            caps_map_cur = st.session_state.get(k_caps_alea)
-
-            # Vérifier si un premier tirage aléatoire doit être effectué (ou si les participants ont changé)
-            p_set_low = {p.lower() for p in participants_choisis}
-            tirage_invalide = (
-                not isinstance(caps_map_cur, dict)
-                or len(caps_map_cur) != nb_eq_alea
-                or any(str(v).strip().lower() not in p_set_low for v in caps_map_cur.values())
-            )
-            if nb_eq_alea < 2:
-                caps_map_cur = {}
-                st.session_state[k_caps_alea] = {}
-            elif tirage_invalide:
-                caps_map_cur = tirer_capitaines_aleatoires(participants_choisis, nb_eq_alea)
-                st.session_state[k_caps_alea] = caps_map_cur
-                st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
-                st.session_state[k_caps_ts] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
-
-            if isinstance(caps_map_cur, dict) and len(caps_map_cur) >= 2:
-                with st.container(border=True):
-                    c_dc1, c_dc2 = st.columns([2.2, 1.5])
-                    with c_dc1:
-                        st.markdown(
-                            f"##### 🎲 Sélection aléatoire des {len(caps_map_cur)} capitaines "
-                            f"*(tirage #{st.session_state.get(k_caps_tirages, 1)} • {st.session_state.get(k_caps_ts, '')})*"
-                        )
-                        st.caption("Cliquez sur le dé **🎲** pour réassigner tous les capitaines ou cliquez sur **🎲** à côté d'une équipe pour réassigner uniquement ce capitaine.")
-                    with c_dc2:
-                        st.write("")
-                        if st.button(
-                            "🎲 Réassigner tous les capitaines",
-                            type="primary",
-                            use_container_width=True,
-                            key=f"{key_prefix}_btn_reroll_all_caps",
-                        ):
-                            nouv_map = tirer_capitaines_aleatoires(
-                                participants_choisis,
-                                nb_eq_alea,
-                                noms_equipes=list(caps_map_cur.keys()),
-                            )
-                            st.session_state[k_caps_alea] = nouv_map
-                            st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
-                            st.session_state[k_caps_ts] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
-                            st.session_state.pop(f"{key_prefix}_noms_eq_surch", None)
-                            st.rerun()
-
-                    # Grille des capitaines tirés avec bouton dé 🎲 individuel par équipe
-                    cols_cap_d = st.columns(min(4, len(caps_map_cur)))
-                    for idx_ce, (eq_ce, cap_ce) in enumerate(caps_map_cur.items()):
-                        with cols_cap_d[idx_ce % len(cols_cap_d)]:
-                            c_lbl_ce, c_die_ce = st.columns([3.2, 1.0])
-                            with c_lbl_ce:
-                                st.markdown(f"**{eq_ce}** : 👑 {cap_ce}")
-                            with c_die_ce:
-                                if st.button(
-                                    "🎲",
-                                    key=f"{key_prefix}_reroll_cap_{eq_ce}",
-                                    help=f"Lancer le dé pour réassigner le capitaine de {eq_ce}",
-                                    use_container_width=True,
-                                ):
-                                    nouv_m_u, _ = reassigner_un_capitaine_aleatoire(
-                                        caps_map_cur, participants_choisis, eq_ce
-                                    )
-                                    st.session_state[k_caps_alea] = nouv_m_u
-                                    st.session_state[k_caps_tirages] = int(st.session_state.get(k_caps_tirages, 0)) + 1
-                                    st.session_state[k_caps_ts] = datetime.now().strftime("%d/%m/%Y à %H:%M:%S")
-                                    st.rerun()
-
-                caps_forces_noms = list(caps_map_cur.values())
-                noms_eq_cap_auto = {str(cap_v).strip().lower(): eq_k for eq_k, cap_v in caps_map_cur.items()}
-
         # Vérification des joueurs sans statistiques connues -> saisie/confirmation obligatoire avant démarrage
         verif_sans_man = verifier_prerequis_repechage(
             registre_actuel,
             stats_joueurs=stats_csv,
             historique_matchs=hist_matchs,
             participants_noms=participants_choisis,
-            capitaines_forces=caps_forces_noms,
         )
         moyennes_manuelles = {}
         if verif_sans_man["joueurs_sans_stats"]:
@@ -39299,22 +39267,17 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 if confirmer_man:
                     moyennes_manuelles = valeurs_saisies_man
 
-        # Noms d'équipes personnalisables dans les options avancées
-        noms_eq_surch = dict(noms_eq_cap_auto)
-        noms_eq_surch.update(st.session_state.get(f"{key_prefix}_noms_eq_surch", {}))
         verif = verifier_prerequis_repechage(
             registre_actuel,
             stats_joueurs=stats_csv,
             historique_matchs=hist_matchs,
             participants_noms=participants_choisis,
             moyennes_manuelles=moyennes_manuelles,
-            noms_equipes_capitaines=noms_eq_surch,
-            capitaines_forces=caps_forces_noms,
         )
 
         # Indicateurs de prérequis
         c_m1, c_m2, c_m3, c_m4 = st.columns(4)
-        c_m1.metric("👑 Capitaines (d'office)", f"{verif['nb_capitaines']}", "✅ Prêt" if verif["nb_capitaines"] >= 2 else "⚠️ Min. 2")
+        c_m1.metric("👑 Capitaines (1️⃣ Inscrits)", f"{verif['nb_capitaines']}", "✅ Prêt" if verif["nb_capitaines"] >= 2 else "⚠️ Min. 2")
         c_m2.metric(
             "👥 Participants connus",
             f"{len(verif['participants'])} / {verif['nb_requis']}",
@@ -39332,25 +39295,13 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
                 st.error(f"❌ {err_v}")
             return
 
-        # Options avancées avant lancement (noms d'équipes, ajustement manuel 1er tour / Dernier tour des non-capitaines)
+        # Options avancées avant lancement (ajustement manuel optionnel 1er tour / Dernier tour des non-capitaines)
         surcharges_tours = {}
-        with st.expander("⚙️ Options avant le tirage au sort (noms d'équipes, ajustement manuel 1ᵉʳ tour / Dernier tour)", expanded=False):
-            st.markdown("###### 🛡️ Noms d'équipes associés aux capitaines")
-            noms_eq_edit = {}
-            cols_eq_n = st.columns(max(1, min(4, len(verif["capitaines"]))))
-            for idx_c, cap_obj in enumerate(verif["capitaines"]):
-                with cols_eq_n[idx_c % len(cols_eq_n)]:
-                    noms_eq_edit[cap_obj["capitaine"]] = st.text_input(
-                        f"👑 {cap_obj['capitaine']}",
-                        value=cap_obj["equipe"],
-                        key=f"{key_prefix}_eq_name_{cap_obj['capitaine']}",
-                    ).strip() or cap_obj["equipe"]
-            st.session_state[f"{key_prefix}_noms_eq_surch"] = noms_eq_edit
-
+        with st.expander("⚙️ Options avant le repêchage (ajustement manuel 1ᵉʳ tour / Dernier tour)", expanded=False):
             st.markdown("###### 🔧 Ajustement manuel optionnel des groupes de choix (non-capitaines uniquement)")
             st.caption(
-                f"Les capitaines sont placés d'office dans leur équipe. Chaque tour de sélection doit contenir exactement "
-                f"**{verif['nb_capitaines']} joueurs non-capitaines**."
+                f"Les capitaines et leurs équipes sont définis dans **1️⃣ Joueurs inscrits** et placés d'office. "
+                f"Chaque tour de sélection doit contenir exactement **{verif['nb_capitaines']} joueurs non-capitaines**."
             )
             groupes_auto_preview, _ = preparer_tiers_repechage(verif["participants"], verif["nb_capitaines"])
             lignes_adj = []
@@ -39380,17 +39331,12 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
             for _, r_adj in df_adj.iterrows():
                 surcharges_tours[str(r_adj["Joueur"])] = 1 if str(r_adj["Tour de sélection"]).startswith("1") else 2
 
-        # Re-valider avec les éventuels noms d'équipes modifiés
-        noms_eq_fin = dict(noms_eq_cap_auto)
-        noms_eq_fin.update(st.session_state.get(f"{key_prefix}_noms_eq_surch", {}))
         verif_fin = verifier_prerequis_repechage(
             registre_actuel,
             stats_joueurs=stats_csv,
             historique_matchs=hist_matchs,
             participants_noms=participants_choisis,
             moyennes_manuelles=moyennes_manuelles,
-            noms_equipes_capitaines=noms_eq_fin,
-            capitaines_forces=caps_forces_noms,
         )
         groupes_dict, err_groupes = preparer_tiers_repechage(
             verif_fin["participants"],
@@ -46870,11 +46816,11 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
 
                 st.markdown("#### 2️⃣ Formation des équipes de la saison")
                 st.caption(
-                    "**Étape 2 de la préparation de saison :** formez les équipes via la **sélection automatisée par les capitaines** "
-                    "ou ajustez directement la composition officielle (`equipes-saphir.csv`)."
+                    "**Étape 2 de la préparation de saison :** formez les équipes à partir des **capitaines et de leur équipe "
+                    "définis dans 1️⃣ Joueurs inscrits** (par repêchage ou en composition manuelle `equipes-saphir.csv`)."
                 )
                 sub_eq_draft, sub_eq_csv = st.tabs([
-                    "🎲 Sélection automatisée (Capitaines)",
+                    "🎯 Repêchage par les capitaines",
                     "🛡️ Composition manuelle (CSV)",
                 ])
                 with sub_eq_draft:
