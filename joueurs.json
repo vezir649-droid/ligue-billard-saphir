@@ -3,7 +3,7 @@
     "nom": "Gilles Dumais",
     "telephone": "4188430300",
     "courriel": "claire-gilles@hotmail.com",
-    "actif": false,
+    "actif": true,
     "capitaine": true,
     "lundi": true,
     "mardi": true,
