@@ -10171,87 +10171,165 @@ def constituer_equipes_equilibrees_moyenne_an(capitaines_equipes, non_capitaines
 
 
 def remixer_equipes_selectionnees_moyenne_an(equipes_actuelles, equipes_a_remixer, moyennes_map, signatures_vues=None, seed=None):
-    """Remixe UNIQUEMENT les joueurs non-capitaines des équipes sélectionnées (capitaines intouchables,
-    équipes non sélectionnées intactes) tout en gardant des moyennes très proches et en proposant une
-    nouvelle combinaison distincte des précédentes.
+    """Remixe de 1 à 4 équipes sélectionnées (capitaines intouchables) tout en respectant la règle
+    de minimiser l'écart de moyennes entre TOUTES les équipes et en proposant une nouvelle combinaison distincte.
     """
     import random as _rnd
+    toutes_eq = list((equipes_actuelles or {}).keys())
     sel_eq = [e for e in (equipes_a_remixer or []) if e in (equipes_actuelles or {})]
-    if len(sel_eq) < 2:
-        return None, "Sélectionnez au moins 2 équipes à remixer."
+    if len(sel_eq) < 1:
+        return None, "Sélectionnez de 1 à 4 équipes à remixer."
+    if len(sel_eq) > 4:
+        return None, "Vous pouvez sélectionner au maximum 4 équipes à remixer."
+    if len(toutes_eq) < 2:
+        return None, "Au moins 2 équipes sont nécessaires pour effectuer un remixage."
 
-    caps_sel = {e: equipes_actuelles[e]["capitaine"] for e in sel_eq}
-    pool_sel = []
-    for e in sel_eq:
-        pool_sel.extend(list(equipes_actuelles[e]["joueurs"]))
-    if len(pool_sel) != 2 * len(sel_eq):
-        return None, "Nombre de joueurs invalide dans les équipes sélectionnées."
+    for e in toutes_eq:
+        if len(equipes_actuelles[e].get("joueurs") or []) != 2:
+            return None, "Nombre de joueurs invalide dans la composition actuelle."
 
     vues_set = set(signatures_vues or [])
     sig_actuelle = _signature_repartition_equipes(equipes_actuelles)
     vues_set.add(sig_actuelle)
+    sel_set = set(sel_eq)
+    autres_eq = [e for e in toutes_eq if e not in sel_set]
+    duos_init = {e: tuple(sorted(equipes_actuelles[e]["joueurs"])) for e in toutes_eq}
+    score_global_init = _evaluer_equilibre_equipes_map(equipes_actuelles, moyennes_map)
+
+    def _trier_duo(js):
+        return sorted(list(js), key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
 
     def _assembler(sous_struct):
         complet = {e: {"equipe": e, "capitaine": obj["capitaine"], "joueurs": list(obj["joueurs"])} for e, obj in equipes_actuelles.items()}
         for e_s, obj_s in sous_struct.items():
-            complet[e_s] = {"equipe": e_s, "capitaine": obj_s["capitaine"], "joueurs": list(obj_s["joueurs"])}
+            complet[e_s] = {"equipe": e_s, "capitaine": obj_s["capitaine"], "joueurs": _trier_duo(obj_s["joueurs"])}
         return complet
+
+    def _toutes_sel_modifiees(comp):
+        return all(tuple(sorted(comp[e]["joueurs"])) != duos_init[e] for e in sel_eq)
+
+    def _nb_autres_touchees(comp):
+        return sum(1 for e in autres_eq if tuple(sorted(comp[e]["joueurs"])) != duos_init[e])
 
     candidats = {}
 
-    # Cas exact pour 2 équipes (4 non-capitaines -> 6 paires ordonnées, 3 partitions exactes)
+    def _enregistrer(comp):
+        sig = _signature_repartition_equipes(comp)
+        if sig == sig_actuelle:
+            return
+        ec_g, var_g = _evaluer_equilibre_equipes_map(comp, moyennes_map)
+        # Priorité 1 : toutes les équipes sélectionnées ont réellement changé
+        # Priorité 2 : minimiser l'écart global (max - min) entre TOUTES les équipes
+        # Priorité 3 : minimiser la variance globale entre TOUTES les équipes
+        # Priorité 4 : toucher le moins possible d'équipes non sélectionnées à écart égal
+        pen_sel = 0 if _toutes_sel_modifiees(comp) else 1
+        cle_tri = (pen_sel, ec_g, var_g, _nb_autres_touchees(comp))
+        if sig not in candidats or cle_tri < candidats[sig][0]:
+            candidats[sig] = (cle_tri, comp)
+
+    rng = _rnd.Random(seed) if seed is not None else _rnd.SystemRandom()
+
+    # 1. Candidats internes (si 2 à 4 équipes sélectionnées : remixage uniquement entre les équipes sélectionnées)
     if len(sel_eq) == 2:
         e0, e1 = sel_eq[0], sel_eq[1]
+        caps_sel = {e: equipes_actuelles[e]["capitaine"] for e in sel_eq}
+        pool_sel = list(equipes_actuelles[e0]["joueurs"]) + list(equipes_actuelles[e1]["joueurs"])
         p0, p1, p2, p3 = pool_sel[0], pool_sel[1], pool_sel[2], pool_sel[3]
-        partitions = [
+        for g0, g1 in (
             ([p0, p1], [p2, p3]),
             ([p2, p3], [p0, p1]),
             ([p0, p2], [p1, p3]),
             ([p1, p3], [p0, p2]),
             ([p0, p3], [p1, p2]),
             ([p1, p2], [p0, p3]),
-        ]
-        for g0, g1 in partitions:
-            sub = {
-                e0: {"equipe": e0, "capitaine": caps_sel[e0], "joueurs": sorted(g0, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))},
-                e1: {"equipe": e1, "capitaine": caps_sel[e1], "joueurs": sorted(g1, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))},
-            }
-            comp = _assembler(sub)
-            sig = _signature_repartition_equipes(comp)
-            candidats[sig] = (_evaluer_equilibre_equipes_map(sub, moyennes_map), comp)
-    else:
-        rng = _rnd.Random(seed) if seed is not None else _rnd.SystemRandom()
-        # Générer de nombreux candidats équilibrés (2-opt + variations aléatoires équilibrées)
-        for essai in range(70):
-            if essai < 45:
-                sub = _optimiser_attribution_2opt(sel_eq, caps_sel, pool_sel, moyennes_map, rng=rng)
-            else:
-                # Variante avec 1 échange aléatoire après 2-opt pour garantir de la diversité même autour d'un optimum unique
-                base_sub = _optimiser_attribution_2opt(sel_eq, caps_sel, pool_sel, moyennes_map, rng=rng)
-                if base_sub is None:
-                    continue
-                e_a, e_b = rng.sample(sel_eq, 2)
-                ia, ib = rng.randint(0, 1), rng.randint(0, 1)
-                ja = list(base_sub[e_a]["joueurs"])
-                jb = list(base_sub[e_b]["joueurs"])
-                ja[ia], jb[ib] = jb[ib], ja[ia]
-                base_sub[e_a]["joueurs"] = sorted(ja, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
-                base_sub[e_b]["joueurs"] = sorted(jb, key=lambda p: (-float(moyennes_map.get(p, 0.750)), p.lower()))
-                sub = base_sub
+        ):
+            _enregistrer(_assembler({
+                e0: {"equipe": e0, "capitaine": caps_sel[e0], "joueurs": g0},
+                e1: {"equipe": e1, "capitaine": caps_sel[e1], "joueurs": g1},
+            }))
+    elif 3 <= len(sel_eq) <= 4:
+        caps_sel = {e: equipes_actuelles[e]["capitaine"] for e in sel_eq}
+        pool_sel = [p for e in sel_eq for p in equipes_actuelles[e]["joueurs"]]
+        for essai in range(50):
+            sub = _optimiser_attribution_2opt(sel_eq, caps_sel, pool_sel, moyennes_map, rng=rng)
             if sub is None:
                 continue
-            comp = _assembler(sub)
-            sig = _signature_repartition_equipes(comp)
-            sc = _evaluer_equilibre_equipes_map(sub, moyennes_map)
-            if sig not in candidats or sc < candidats[sig][0]:
-                candidats[sig] = (sc, comp)
+            _enregistrer(_assembler(sub))
+            if essai >= 30:
+                ea, eb = rng.sample(sel_eq, 2)
+                ia, ib = rng.randint(0, 1), rng.randint(0, 1)
+                ja, jb = list(sub[ea]["joueurs"]), list(sub[eb]["joueurs"])
+                ja[ia], jb[ib] = jb[ib], ja[ia]
+                sub[ea]["joueurs"], sub[eb]["joueurs"] = ja, jb
+                _enregistrer(_assembler(sub))
+
+    # 2. Candidats avec partenaires externes / optimisation globale pour garantir :
+    #    - le remixage de 1 seule équipe sélectionnée (qui nécessite au moins 1 équipe partenaire),
+    #    - et le respect strict de l'écart minimal entre TOUTES les équipes pour 1 à 4 équipes sélectionnées.
+    meilleur_ecart_interne_valide = min(
+        (item[0][1] for item in candidats.values() if item[0][0] == 0),
+        default=9.9,
+    )
+    besoin_externe = (len(sel_eq) == 1) or (meilleur_ecart_interne_valide > score_global_init[0] + 0.003)
+
+    if besoin_externe and autres_eq:
+        # 2a. Échanges simples (1-swap) impliquant chaque équipe sélectionnée avec chaque autre équipe
+        if len(sel_eq) == 1:
+            e_cible = sel_eq[0]
+            for e_autre in autres_eq:
+                for i_c in (0, 1):
+                    for i_a in (0, 1):
+                        jc = list(equipes_actuelles[e_cible]["joueurs"])
+                        ja = list(equipes_actuelles[e_autre]["joueurs"])
+                        jc[i_c], ja[i_a] = ja[i_a], jc[i_c]
+                        _enregistrer(_assembler({
+                            e_cible: {"equipe": e_cible, "capitaine": equipes_actuelles[e_cible]["capitaine"], "joueurs": jc},
+                            e_autre: {"equipe": e_autre, "capitaine": equipes_actuelles[e_autre]["capitaine"], "joueurs": ja},
+                        }))
+            # 2b. Optimisations 2-opt sur [e_cible + 1 ou 2 équipes partenaires] pour minimiser l'écart global
+            for e_autre in autres_eq:
+                groupe = [e_cible, e_autre]
+                caps_g = {e: equipes_actuelles[e]["capitaine"] for e in groupe}
+                pool_g = [p for e in groupe for p in equipes_actuelles[e]["joueurs"]]
+                for _ in range(8):
+                    sub_g = _optimiser_attribution_2opt(groupe, caps_g, pool_g, moyennes_map, rng=rng)
+                    if sub_g:
+                        _enregistrer(_assembler(sub_g))
+            if len(autres_eq) >= 2:
+                for _ in range(35):
+                    partenaires = rng.sample(autres_eq, 2)
+                    groupe = [e_cible] + partenaires
+                    caps_g = {e: equipes_actuelles[e]["capitaine"] for e in groupe}
+                    pool_g = [p for e in groupe for p in equipes_actuelles[e]["joueurs"]]
+                    sub_g = _optimiser_attribution_2opt(groupe, caps_g, pool_g, moyennes_map, rng=rng)
+                    if sub_g:
+                        _enregistrer(_assembler(sub_g))
+        else:
+            # Pour 2..4 équipes : tester l'ajout de 1 ou 2 équipes partenaires afin de minimiser l'écart global
+            nb_part_max = min(2, len(autres_eq))
+            for _ in range(45):
+                nb_p = rng.randint(1, nb_part_max)
+                groupe = list(sel_eq) + rng.sample(autres_eq, nb_p)
+                caps_g = {e: equipes_actuelles[e]["capitaine"] for e in groupe}
+                pool_g = [p for e in groupe for p in equipes_actuelles[e]["joueurs"]]
+                sub_g = _optimiser_attribution_2opt(groupe, caps_g, pool_g, moyennes_map, rng=rng)
+                if sub_g:
+                    _enregistrer(_assembler(sub_g))
+
+        # 2c. Essais d'optimisation globale sur toutes les équipes pour garantir l'écart global minimal
+        caps_tous = {e: equipes_actuelles[e]["capitaine"] for e in toutes_eq}
+        pool_tous = [p for e in toutes_eq for p in equipes_actuelles[e]["joueurs"]]
+        for _ in range(60):
+            sub_all = _optimiser_attribution_2opt(toutes_eq, caps_tous, pool_tous, moyennes_map, rng=rng)
+            if sub_all:
+                _enregistrer(sub_all)
 
     # Choisir la meilleure nouvelle combinaison pas encore vue (ou différente de l'actuelle si toutes déjà vues)
-    nouveaux = [(sc, sig, comp) for sig, (sc, comp) in candidats.items() if sig not in vues_set]
+    nouveaux = [(cle_tri, sig, comp) for sig, (cle_tri, comp) in candidats.items() if sig not in vues_set]
     if not nouveaux:
-        nouveaux = [(sc, sig, comp) for sig, (sc, comp) in candidats.items() if sig != sig_actuelle]
+        nouveaux = [(cle_tri, sig, comp) for sig, (cle_tri, comp) in candidats.items() if sig != sig_actuelle]
     if not nouveaux:
-        return None, "Aucune autre combinaison distincte n'est possible pour ces équipes."
+        return None, "Aucune autre combinaison distincte n'est possible pour cette sélection."
 
     nouveaux.sort(key=lambda item: item[0])
     _, _, meilleur_comp = nouveaux[0]
@@ -40633,39 +40711,38 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
         })
     st.dataframe(pd.DataFrame(rows_aff_croiss), hide_index=True, use_container_width=True)
 
-    # --- SECTION REMIXAGE SÉLECTIF ---
+    # --- SECTION REMIXAGE SÉLECTIF (1 À 4 ÉQUIPES) ---
     with st.container(border=True):
-        st.markdown("##### 🔀 Sélectionner les équipes à remixer")
+        st.markdown("##### 🔀 Sélectionner de 1 à 4 équipes à remixer")
         st.caption(
-            "Sélectionnez **au moins 2 équipes** ci-dessous pour remixer uniquement leurs joueurs non-capitaines "
-            "tout en gardant les moyennes les plus proches possibles. **Les capitaines restent intouchables** et "
-            "les équipes non sélectionnées ne sont pas modifiées."
+            "Sélectionnez de **1 à 4 équipes** ci-dessous pour les remixer tout en respectant la règle de **minimiser "
+            "les écarts de moyennes entre toutes les équipes**. **Les capitaines restent intouchables** dans leur équipe."
         )
 
         ordre_eq_noms = [r["equipe"] for r in lignes_croiss]
         labels_eq_map = {r["equipe"]: f"{r['equipe']} — Moy. {r['moyenne_equipe']:.3f} (👑 {r['capitaine']})" for r in lignes_croiss}
+        max_sel_rmx = min(4, len(ordre_eq_noms))
 
-        # Assainir la sélection courante avant st.multiselect
+        # Assainir la sélection courante avant st.multiselect (max 4 équipes)
         if st.session_state.pop(k_pending_reset_sel, False) or k_sel_remix not in st.session_state:
             st.session_state[k_sel_remix] = []
         else:
-            cur_s = [e for e in (st.session_state.get(k_sel_remix) or []) if e in set(ordre_eq_noms)]
+            cur_s = [e for e in (st.session_state.get(k_sel_remix) or []) if e in set(ordre_eq_noms)][:max_sel_rmx]
             if cur_s != st.session_state.get(k_sel_remix):
                 st.session_state[k_sel_remix] = cur_s
 
-        c_sel_all, c_sel_none, _ = st.columns([1.2, 1.2, 2.0])
-        with c_sel_all:
-            if st.button("☑️ Sélectionner toutes les équipes", use_container_width=True, key=f"{key_prefix}_btn_sel_all_remix"):
-                st.session_state[k_sel_remix] = list(ordre_eq_noms)
-                st.rerun()
+        c_sel_info, c_sel_none = st.columns([2.6, 1.0])
+        with c_sel_info:
+            st.caption(f"Maximum autorisé : **{max_sel_rmx} équipe(s)** par remixage (les équipes sont classées en ordre croissant de moyennes).")
         with c_sel_none:
             if st.button("🧹 Effacer la sélection", use_container_width=True, key=f"{key_prefix}_btn_sel_none_remix"):
                 st.session_state[k_sel_remix] = []
                 st.rerun()
 
         equipes_choisies_remix = st.multiselect(
-            "Équipes faisant l'objet d'un remixage (ordre croissant de moyennes) :",
+            "Équipes faisant l'objet d'un remixage (1 à 4 équipes, ordre croissant de moyennes) :",
             options=ordre_eq_noms,
+            max_selections=max_sel_rmx,
             format_func=lambda e: labels_eq_map.get(e, e),
             key=k_sel_remix,
         )
@@ -40674,9 +40751,9 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
         c_rmx1, c_rmx2 = st.columns([1.8, 1.2])
         with c_rmx1:
             if st.button(
-                "🔀 Remixer les équipes sélectionnées",
+                f"🔀 Remixer ({len(equipes_choisies_remix)} équipe{'s' if len(equipes_choisies_remix) > 1 else ''})",
                 use_container_width=True,
-                disabled=len(equipes_choisies_remix) < 2,
+                disabled=not (1 <= len(equipes_choisies_remix) <= max_sel_rmx),
                 key=f"{key_prefix}_btn_exec_remix",
             ):
                 sigs_vues = list(st.session_state.get(k_sigs_vues) or [])
