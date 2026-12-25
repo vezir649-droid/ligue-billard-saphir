@@ -146,7 +146,7 @@
       "telephone": "4185806222",
       "courriel": "s.blaquiere@icloud.com",
       "actif": true,
-      "capitaine": false,
+      "capitaine": true,
       "equipe": "Golf",
       "lundi": true,
       "mardi": true,
