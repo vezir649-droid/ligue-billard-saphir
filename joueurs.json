@@ -16,7 +16,7 @@
     "nom": "Guy Vézina",
     "telephone": "4184077542",
     "courriel": "guyvez@hotmail.com",
-    "actif": true,
+    "actif": false,
     "capitaine": false,
     "lundi": true,
     "mardi": true,
