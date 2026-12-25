@@ -33,7 +33,7 @@
       "nom": "André St-Pierre",
       "telephone": "4189311177",
       "courriel": "andrest-p@hotmail.com",
-      "actif": true,
+      "actif": false,
       "capitaine": false,
       "equipe": "Echo",
       "lundi": true,
@@ -355,9 +355,9 @@
   "nb_semaines": 14,
   "equipes": {
     "Echo": [
-      "André St-Pierre",
       "Gilles Dumais",
-      "Guy Vézina"
+      "Guy Vézina",
+      "Joueur 3"
     ],
     "Golf": [
       "Yves Pilon",
