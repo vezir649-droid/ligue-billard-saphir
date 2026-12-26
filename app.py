@@ -39041,7 +39041,7 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button
 
 /* Bouton / Popover discret Admin à droite de la barre #menu */
 div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button,
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .saphir-admin-discret-wrap .stButton > button {
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button {
     background-color: transparent !important;
     color: rgba(238, 238, 238, 0.45) !important;
     border: none !important;
@@ -39054,7 +39054,7 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .saphir-admin-disc
 }
 
 div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button:hover,
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .saphir-admin-discret-wrap .stButton > button:hover {
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button:hover {
     color: #ffffff !important;
     background-color: rgba(0, 151, 167, 0.55) !important;
 }
@@ -39944,6 +39944,12 @@ tbody tr:nth-child(odd) {{ background: #E0F7FA; }}
 </html>"""
 
 
+def _rendre_html_saphir(bloc_html):
+    """Rend un bloc HTML dans Streamlit sans indentation ni ligne vide afin d'éviter toute interprétation Markdown en bloc de code."""
+    lignes_propres = [ln.lstrip() for ln in str(bloc_html or "").splitlines() if ln.strip()]
+    st.markdown("\n".join(lignes_propres), unsafe_allow_html=True)
+
+
 def afficher_site_classique_saphir():
     """Affiche le site classique visuellement fidèle à https://saphirbillard.com/ (100 % Streamlit)."""
     import html as _html
@@ -40051,10 +40057,9 @@ def afficher_site_classique_saphir():
     with cols_menu[-1]:
         if afficher_admin_discret:
             if est_deja_admin:
-                st.markdown('<div class="saphir-admin-discret-wrap">', unsafe_allow_html=True)
+                st.markdown('<span class="saphir-admin-discret-marker" style="display:none;"></span>', unsafe_allow_html=True)
                 if st.button("⚙️", key="site_classique_admin_direct", help="Basculer vers le volet Administration"):
                     _basculer_vers_volet_admin()
-                st.markdown("</div>", unsafe_allow_html=True)
             else:
                 with st.popover("⚙️", help="Accès discret au volet Administration"):
                     st.markdown("##### 🛡️ Accès Administration")
@@ -40082,7 +40087,7 @@ def afficher_site_classique_saphir():
         if hero_b64
         else '<div style="height:200px;background:linear-gradient(120deg,#006064,#263238);"></div>'
     )
-    st.markdown(
+    _rendre_html_saphir(
         f"""
         <div class="saphir-image-container">{hero_img_html}</div>
         <div class="saphir-title-container">
@@ -40090,8 +40095,7 @@ def afficher_site_classique_saphir():
             <div class="saphir-border-main"></div>
             <div class="saphir-border-secondary"></div>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
     # ===== 3. CONTENU SELON LA PAGE ACTIVE =====
@@ -40115,16 +40119,14 @@ def afficher_site_classique_saphir():
         p2 = _html.escape(str(cfg_comm.get("accueil_p2") or ""))
         sig = _html.escape(str(cfg_comm.get("accueil_signature") or ""))
 
-        st.markdown(
+        _rendre_html_saphir(
             f"""
             <div class="saphir-page-wrapper">
                 <p><strong>{intro_gras}</strong></p>
                 <p>{p1}</p>
                 <p>{p2}</p>
                 <p><em>{sig}</em></p>
-
                 <h2 class="saphir-h2">Tout connaître sur la ligue</h2>
-
                 <div class="saphir-zone-centrale">
                     <div class="saphir-zone-col">
                         {_card_html(img_b2, "Classement des joueurs", "classement")}
@@ -40136,8 +40138,7 @@ def afficher_site_classique_saphir():
                     </div>
                 </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
     elif page_courante == "classement":
@@ -40183,7 +40184,7 @@ def afficher_site_classique_saphir():
             </div>
             """
         )
-        st.markdown(table_html, unsafe_allow_html=True)
+        _rendre_html_saphir(table_html)
 
         # Contrôles discrets centrés (Fiche rapide + choix de source si les deux existent)
         with st.container():
@@ -40290,7 +40291,7 @@ def afficher_site_classique_saphir():
                     + "".join(f'<div class="saphir-match-info">{m_l}</div>' for m_l in matchs_trouves[:8])
                 )
 
-            st.markdown(
+            _rendre_html_saphir(
                 f"""
                 <div class="saphir-page-wrapper">
                     <div class="saphir-tx-billard">
@@ -40323,8 +40324,7 @@ def afficher_site_classique_saphir():
                         {affilies_html}
                     </div>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
 
             # Graphique de progression si le joueur a des matchs détaillés dans historique_matchs.json
@@ -40386,7 +40386,7 @@ def afficher_site_classique_saphir():
                 f'</tr>'
             )
 
-        st.markdown(
+        _rendre_html_saphir(
             f"""
             <div class="saphir-page-wrapper">
                 <div class="saphir-tx-billard">
@@ -40405,8 +40405,7 @@ def afficher_site_classique_saphir():
                     </table>
                 </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
         if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
@@ -40505,7 +40504,7 @@ def afficher_site_classique_saphir():
                     tds.append(f'<td>{_html.escape(txt_c or "—")}</td>')
             rows_h_html.append("<tr>" + "".join(tds) + "</tr>")
 
-        st.markdown(
+        _rendre_html_saphir(
             f"""
             <div class="saphir-page-wrapper" style="padding-top:0;">
                 <div class="saphir-tx-billard">
@@ -40525,8 +40524,7 @@ def afficher_site_classique_saphir():
                     </table>
                 </div>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
     elif page_courante == "communiques":
@@ -40563,7 +40561,7 @@ def afficher_site_classique_saphir():
         )
         maj_html = f'&nbsp;<em>({reg_maj})</em>' if reg_maj else ""
 
-        st.markdown(
+        _rendre_html_saphir(
             f"""
             <div class="saphir-page-wrapper">
                 {annonces_html}
@@ -40571,7 +40569,6 @@ def afficher_site_classique_saphir():
                 <ul class="saphir-tri-list">
                     <li>{reg_link_html}{maj_html}</li>
                 </ul>
-
                 <h2 class="saphir-h2">Informations en dehors de notre Ligue</h2>
                 <p>{wpa_intro}</p>
                 <p><strong>Note : </strong>{wpa_note}</p>
@@ -40580,19 +40577,17 @@ def afficher_site_classique_saphir():
                     {''.join(wpa_liens_html)}
                 </ul>
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
     # ===== 4. PIED DE PAGE DISCRET =====
-    st.markdown(
+    _rendre_html_saphir(
         f"""
         <div class="saphir-classic-footer">
             <span>🎱 {titre_site} — Site classique</span>
             <span style="opacity:0.75;">Données synchronisées en temps réel</span>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
     with st.container():
         st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
