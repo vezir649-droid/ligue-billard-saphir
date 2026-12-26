@@ -38959,6 +38959,85 @@ div[data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .sap
     gap: 0 !important;
 }
 
+/* ===== STYLES CLAIRS POUR TOUS LES BOUTONS, LISTES ET POPOVERS DU SITE CLASSIQUE ===== */
+.stApp .stButton > button,
+.stApp button[data-testid="stBaseButton-secondary"],
+.stApp button[data-testid="stBaseButton-secondaryFormSubmit"] {
+    background-color: #E0F7FA !important;
+    color: #006064 !important;
+    border: 1.5px solid #0097A7 !important;
+    border-radius: 6px !important;
+    font-family: 'Open Sans', sans-serif !important;
+    font-weight: 600 !important;
+    box-shadow: none !important;
+    transition: background-color 0.2s ease, color 0.2s ease !important;
+}
+
+.stApp .stButton > button:hover,
+.stApp button[data-testid="stBaseButton-secondary"]:hover,
+.stApp button[data-testid="stBaseButton-secondaryFormSubmit"]:hover {
+    background-color: #0097A7 !important;
+    color: #ffffff !important;
+    border-color: #007c8a !important;
+}
+
+.stApp .stButton > button[kind="primary"],
+.stApp button[data-testid="stBaseButton-primary"],
+.stApp button[data-testid="stBaseButton-primaryFormSubmit"] {
+    background-color: #0097A7 !important;
+    color: #ffffff !important;
+    border: 1.5px solid #007c8a !important;
+    border-radius: 6px !important;
+    font-family: 'Open Sans', sans-serif !important;
+    font-weight: 600 !important;
+}
+
+.stApp .stButton > button[kind="primary"]:hover,
+.stApp button[data-testid="stBaseButton-primary"]:hover,
+.stApp button[data-testid="stBaseButton-primaryFormSubmit"]:hover {
+    background-color: #007c8a !important;
+    color: #ffffff !important;
+}
+
+/* Listes déroulantes, champs texte et popovers forcés en thème clair Saphir */
+.stApp [data-baseweb="select"] > div,
+.stApp [data-baseweb="input"] > div,
+.stApp [data-baseweb="base-input"] {
+    background-color: #ffffff !important;
+    color: #222222 !important;
+    border: 1.5px solid #B2DFDB !important;
+    border-radius: 6px !important;
+}
+
+.stApp [data-baseweb="select"] span,
+.stApp [data-baseweb="select"] input,
+.stApp [data-baseweb="select"] svg,
+.stApp [data-baseweb="input"] input {
+    color: #222222 !important;
+    fill: #0097A7 !important;
+    -webkit-text-fill-color: #222222 !important;
+}
+
+[data-baseweb="popover"],
+[data-baseweb="menu"],
+ul[role="listbox"],
+[data-testid="stPopoverBody"] {
+    background-color: #ffffff !important;
+    color: #222222 !important;
+    border-color: #B2DFDB !important;
+}
+
+ul[role="listbox"] li[role="option"] {
+    background-color: #ffffff !important;
+    color: #222222 !important;
+}
+
+ul[role="listbox"] li[role="option"]:hover,
+ul[role="listbox"] li[role="option"][aria-selected="true"] {
+    background-color: #E0F7FA !important;
+    color: #006064 !important;
+}
+
 /* ===== BARRE #menu DU SITE (#333 + filet bas 4px #0097A7) ===== */
 div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) {
     background-color: #333333 !important;
@@ -38980,7 +39059,8 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid=
     padding: 0 !important;
 }
 
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button {
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button,
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) button[data-testid="stBaseButton-secondary"] {
     background-color: transparent !important;
     color: #eeeeee !important;
     border: none !important;
@@ -38996,22 +39076,31 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button
     white-space: nowrap !important;
 }
 
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button:hover {
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button:hover,
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) button[data-testid="stBaseButton-secondary"]:hover {
     background-color: #0097A7 !important;
     color: #ffffff !important;
+    border: none !important;
 }
 
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button[kind="primary"] {
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button[kind="primary"],
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) button[data-testid="stBaseButton-primary"] {
     background-color: #0097A7 !important;
     color: #ffffff !important;
+    border: none !important;
+    border-radius: 0 !important;
+    font-family: 'Roboto', sans-serif !important;
+    font-size: 16px !important;
     font-weight: 400 !important;
+    padding: 14px 12px !important;
+    min-height: 52px !important;
 }
 
 /* Bouton / Popover discret Admin à droite de la barre #menu */
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button,
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button {
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button,
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button {
     background-color: transparent !important;
-    color: rgba(238, 238, 238, 0.45) !important;
+    color: rgba(238, 238, 238, 0.55) !important;
     border: none !important;
     border-radius: 4px !important;
     padding: 6px 8px !important;
@@ -39021,8 +39110,8 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="s
     transition: color 0.2s ease, background-color 0.2s ease !important;
 }
 
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button:hover,
-div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button:hover {
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button:hover,
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button:hover {
     color: #ffffff !important;
     background-color: rgba(0, 151, 167, 0.55) !important;
 }
