@@ -40008,6 +40008,187 @@ def charger_photo_joueur_base64(nom_joueur, max_taille=(320, 320)):
         return ""
 
 
+def _compter_medias_locaux_saphir():
+    """Compte les portraits joueurs, écussons, bannières et documents PDF présents en local."""
+    exts_img = (".jpg", ".jpeg", ".png", ".webp")
+    dir_j = os.path.join(BASE_DIR, "static", "saphir", "joueurs")
+    dir_eq = os.path.join(BASE_DIR, "static", "saphir", "equipes")
+    dir_sp = os.path.join(BASE_DIR, "static", "saphir")
+    dir_doc = os.path.join(BASE_DIR, "static", "documents")
+
+    nb_joueurs = len([f for f in os.listdir(dir_j) if f.lower().endswith(exts_img)]) if os.path.isdir(dir_j) else 0
+    nb_equipes = len([f for f in os.listdir(dir_eq) if f.lower().endswith(exts_img)]) if os.path.isdir(dir_eq) else 0
+    nb_bannieres = len([f for f in os.listdir(dir_sp) if os.path.isfile(os.path.join(dir_sp, f)) and f.lower().endswith(exts_img)]) if os.path.isdir(dir_sp) else 0
+    pdfs = [f for f in os.listdir(dir_doc) if f.lower().endswith(".pdf")] if os.path.isdir(dir_doc) else []
+    return {
+        "joueurs": nb_joueurs,
+        "equipes": nb_equipes,
+        "bannieres": nb_bannieres,
+        "pdfs": pdfs,
+        "pdf_reglement_present": "reglements_jeu_8_billard.pdf" in [p.lower() for p in pdfs],
+    }
+
+
+def pousser_fichier_binaire_github(rel_path, raw_bytes, commit_message=None, branch_override=None):
+    """Pousse un fichier binaire (image, PDF) vers GitHub via l'API Contents."""
+    token, repo, branch_def = obtenir_parametres_github()
+    if not token or not repo:
+        return False, "Token ou dépôt GitHub non configuré."
+    branch_cible = branch_override or branch_def or "data-backup"
+    rel_clean = str(rel_path or "").replace("\\", "/").lstrip("/")
+    if not rel_clean or not raw_bytes:
+        return False, "Chemin ou contenu invalide."
+    try:
+        import urllib.parse as _up
+        import urllib.request as _ur
+        import urllib.error as _ue
+        headers = {
+            "Authorization": f"token {token}",
+            "Accept": "application/vnd.github.v3+json",
+            "User-Agent": "LigueSaphirApp",
+        }
+        api_url = f"https://api.github.com/repos/{repo}/contents/{_up.quote(rel_clean, safe='/')}"
+        sha_ex = None
+        try:
+            req_g = _ur.Request(f"{api_url}?ref={_up.quote(branch_cible)}", headers=headers)
+            with _ur.urlopen(req_g, timeout=12) as resp_g:
+                sha_ex = json.loads(resp_g.read().decode("utf-8")).get("sha")
+        except Exception:
+            sha_ex = None
+
+        payload = {
+            "message": commit_message or f"Mise a jour {rel_clean}",
+            "content": base64.b64encode(raw_bytes).decode("ascii"),
+            "branch": branch_cible,
+        }
+        if sha_ex:
+            payload["sha"] = sha_ex
+        data_p = json.dumps(payload).encode("utf-8")
+        req_p = _ur.Request(api_url, data=data_p, headers={**headers, "Content-Type": "application/json"}, method="PUT")
+        with _ur.urlopen(req_p, timeout=20) as resp_p:
+            if resp_p.status in (200, 201):
+                return True, f"Poussé sur GitHub ({branch_cible}) : {rel_clean}"
+        return False, "Réponse inattendue de GitHub."
+    except Exception as e_ghb:
+        return False, f"Erreur GitHub : {e_ghb}"
+
+
+def recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=False):
+    """Récupère depuis GitHub tous les portraits joueurs, écussons, bannières (static/saphir/)
+    et les PDF de règlements (static/documents/) vers le disque local."""
+    token, repo, branch_def = obtenir_parametres_github()
+    if not repo:
+        return False, "Dépôt GitHub non configuré.", {}
+
+    import urllib.parse as _up
+    import urllib.request as _ur
+
+    headers = {
+        "Accept": "application/vnd.github.v3+json",
+        "User-Agent": "LigueSaphirApp",
+    }
+    if token:
+        headers["Authorization"] = f"token {token}"
+
+    branches_a_tester = []
+    for br in (branch_def, "data-backup", "migration-ubuntu-pg", "main"):
+        if br and br not in branches_a_tester:
+            branches_a_tester.append(br)
+
+    prefixes_valides = ("static/saphir/", "static/documents/")
+    fichiers_trouves = []
+    branche_source = None
+
+    for br in branches_a_tester:
+        try:
+            url_tree = f"https://api.github.com/repos/{repo}/git/trees/{_up.quote(br)}?recursive=1"
+            req_t = _ur.Request(url_tree, headers=headers)
+            with _ur.urlopen(req_t, timeout=15) as resp_t:
+                tree_data = json.loads(resp_t.read().decode("utf-8"))
+            candidats = [
+                item["path"]
+                for item in (tree_data.get("tree") or [])
+                if item.get("type") == "blob"
+                and any(str(item.get("path") or "").startswith(px) for px in prefixes_valides)
+            ]
+            if candidats:
+                fichiers_trouves = sorted(candidats)
+                branche_source = br
+                break
+        except Exception:
+            continue
+
+    if not fichiers_trouves or not branche_source:
+        return False, "Aucun média (`static/saphir/` ou `static/documents/`) trouvé sur GitHub.", {}
+
+    nb_telecharges = 0
+    nb_ignores = 0
+    nb_erreurs = 0
+    nb_portraits = 0
+    nb_pdfs = 0
+
+    for rel_p in fichiers_trouves:
+        dest_abs = os.path.join(BASE_DIR, *rel_p.split("/"))
+        if os.path.isfile(dest_abs) and os.path.getsize(dest_abs) > 0 and not forcer_ecrasement:
+            nb_ignores += 1
+            continue
+        raw_b = None
+        # 1. Raw GitHub direct (rapide, supporte les binaires)
+        try:
+            raw_url = f"https://raw.githubusercontent.com/{repo}/{_up.quote(branche_source)}/{_up.quote(rel_p, safe='/')}"
+            req_r = _ur.Request(raw_url, headers=headers)
+            with _ur.urlopen(req_r, timeout=15) as resp_r:
+                raw_b = resp_r.read()
+        except Exception:
+            raw_b = None
+        # 2. Repli API Contents (utile si dépôt privé avec restrictions raw)
+        if not raw_b:
+            try:
+                c_url = f"https://api.github.com/repos/{repo}/contents/{_up.quote(rel_p, safe='/')}?ref={_up.quote(branche_source)}"
+                req_c = _ur.Request(c_url, headers=headers)
+                with _ur.urlopen(req_c, timeout=15) as resp_c:
+                    c_json = json.loads(resp_c.read().decode("utf-8"))
+                    if c_json.get("content"):
+                        raw_b = base64.b64decode(c_json["content"])
+            except Exception:
+                raw_b = None
+
+        if raw_b:
+            try:
+                os.makedirs(os.path.dirname(dest_abs), exist_ok=True)
+                with open(dest_abs, "wb") as f_out:
+                    f_out.write(raw_b)
+                nb_telecharges += 1
+                if rel_p.startswith("static/saphir/joueurs/"):
+                    nb_portraits += 1
+                elif rel_p.startswith("static/documents/"):
+                    nb_pdfs += 1
+            except Exception:
+                nb_erreurs += 1
+        else:
+            nb_erreurs += 1
+
+    try:
+        _CACHE_IMAGES_SAPHIR_MEM.clear()
+    except Exception:
+        pass
+
+    stats_res = {
+        "branche": branche_source,
+        "total_github": len(fichiers_trouves),
+        "telecharges": nb_telecharges,
+        "ignores": nb_ignores,
+        "erreurs": nb_erreurs,
+        "portraits": nb_portraits,
+        "pdfs": nb_pdfs,
+    }
+    msg = (
+        f"Branche `{branche_source}` : **{nb_telecharges} fichier(s) récupéré(s)** "
+        f"({nb_ignores} déjà présent(s), {nb_erreurs} erreur(s)) sur {len(fichiers_trouves)} disponible(s)."
+    )
+    return (nb_erreurs == 0 or nb_telecharges > 0), msg, stats_res
+
+
 def _rendre_html_saphir(bloc_html):
     """Rend un bloc HTML dans Streamlit sans indentation ni ligne vide afin d'éviter toute interprétation Markdown en bloc de code."""
     lignes_propres = [ln.lstrip() for ln in str(bloc_html or "").splitlines() if ln.strip()]
@@ -40789,6 +40970,37 @@ def _afficher_admin_site_classique():
         st.caption(f"📄 Règlement PDF hébergé localement : `static/documents/reglements_jeu_8_billard.pdf` ({os.path.getsize(pdf_loc_chk) // 1024} Ko).")
 
     st.divider()
+    st.markdown("##### 🐙 Récupérer les images et le PDF de règlements depuis GitHub")
+    st_med = _compter_medias_locaux_saphir()
+    pdf_lbl_st = "✅ PDF règlement présent" if st_med["pdf_reglement_present"] else "⚠️ PDF règlement absent"
+    st.caption(
+        f"État local actuel : **{st_med['joueurs']} portrait(s) joueurs** • "
+        f"**{st_med['equipes']} écusson(s)** • **{st_med['bannieres']} image(s) de fond** • **{pdf_lbl_st}**."
+    )
+    c_ghm1, c_ghm2 = st.columns([1.4, 1.6])
+    with c_ghm1:
+        forcer_med_gh = st.checkbox(
+            "Remplacer les fichiers déjà présents",
+            value=False,
+            key="adm_sc_forcer_medias_gh",
+            help="Si décoché, seuls les portraits, images ou PDF manquants seront téléchargés.",
+        )
+    with c_ghm2:
+        if st.button(
+            "📥 Récupérer images & PDF depuis GitHub",
+            type="secondary",
+            use_container_width=True,
+            key="btn_adm_sc_pull_medias_gh",
+        ):
+            with st.spinner("Téléchargement des portraits, images Saphir et PDF de règlements depuis GitHub..."):
+                ok_med, msg_med, _ = recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=forcer_med_gh)
+            if ok_med:
+                st.success(f"✅ {msg_med}")
+                st.rerun()
+            else:
+                st.error(f"❌ {msg_med}")
+
+    st.divider()
     st.markdown("##### 🖼️ Photos des joueurs (Fiche individuelle du Site classique)")
     st.caption("Les portraits sont enregistrés localement dans `static/saphir/joueurs/`. Ajoutez ou remplacez la photo d'un joueur ici.")
     reg_photos = charger_registre_joueurs() or []
@@ -40827,7 +41039,16 @@ def _afficher_admin_site_classique():
                         dest_ph = os.path.join(dir_j_ph, f"{slug_up}.jpg")
                         im_up.save(dest_ph, format="JPEG", quality=88, optimize=True)
                         _CACHE_IMAGES_SAPHIR_MEM.clear()
-                        st.success(f"✅ Photo enregistrée pour **{j_photo_sel}** (`static/saphir/joueurs/{slug_up}.jpg`).")
+                        try:
+                            with open(dest_ph, "rb") as f_phb:
+                                pousser_fichier_binaire_github(
+                                    f"static/saphir/joueurs/{slug_up}.jpg",
+                                    f_phb.read(),
+                                    commit_message=f"Photo joueur {j_photo_sel}",
+                                )
+                        except Exception:
+                            pass
+                        st.success(f"✅ Photo enregistrée pour **{j_photo_sel}** (`static/saphir/joueurs/{slug_up}.jpg`) et synchronisée sur GitHub.")
                         st.rerun()
                     except Exception as e_ph:
                         st.error(f"Erreur lors du traitement de l'image : {e_ph}")
@@ -49663,6 +49884,37 @@ def _afficher_admin_sauvegardes():
 
 
 
+
+    st.divider()
+
+    st.markdown("#### 🖼️ Images du Site classique & PDF de règlements (GitHub)")
+
+    st_med_sv = _compter_medias_locaux_saphir()
+    pdf_sv_lbl = "✅ PDF règlement présent" if st_med_sv["pdf_reglement_present"] else "⚠️ PDF règlement absent"
+    st.caption(
+        f"En local : **{st_med_sv['joueurs']} portrait(s) joueurs**, **{st_med_sv['equipes']} écusson(s)**, "
+        f"**{st_med_sv['bannieres']} image(s) de fond**, **{pdf_sv_lbl}**."
+    )
+    c_sv_m1, c_sv_m2 = st.columns([1.4, 1.6])
+    with c_sv_m1:
+        forcer_med_sv = st.checkbox(
+            "Remplacer les fichiers déjà présents",
+            value=False,
+            key="adm_sauv_forcer_medias_gh",
+        )
+    with c_sv_m2:
+        if st.button(
+            "🐙 Récupérer images & PDF règlements depuis GitHub",
+            use_container_width=True,
+            key="btn_adm_sauv_pull_medias_gh",
+        ):
+            with st.spinner("Récupération des images et du PDF de règlements depuis GitHub..."):
+                ok_msv, msg_msv, _ = recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=forcer_med_sv)
+            if ok_msv:
+                st.success(f"✅ {msg_msv}")
+                st.rerun()
+            else:
+                st.error(f"❌ {msg_msv}")
 
     st.divider()
 
