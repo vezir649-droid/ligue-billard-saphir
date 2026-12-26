@@ -40618,38 +40618,10 @@ def afficher_site_classique_saphir():
         )
         _rendre_html_saphir(table_html)
 
-        # Contrôles discrets centrés (Fiche rapide + choix de source + bouton Imprimer en bas de page)
+        # Bouton Imprimer aligné à droite en bas de page (fidèle à saphirbillard.com)
         with st.container():
             st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
-            c_cl1, c_cl2, c_cl3 = st.columns([2.0, 1.4, 0.9])
-            with c_cl1:
-                noms_fiches = ["— Consulter une fiche individuelle —"] + [r["nom"] for r in joueurs_sc]
-                ver_sel_f = int(st.session_state.get("_site_classique_sel_fiche_ver", 0))
-                sel_fiche = st.selectbox(
-                    "Fiche individuelle",
-                    noms_fiches,
-                    index=0,
-                    key=f"site_classique_sel_fiche_rapide_{ver_sel_f}",
-                    label_visibility="collapsed",
-                )
-                if sel_fiche and sel_fiche != noms_fiches[0]:
-                    st.session_state["_site_classique_sel_fiche_ver"] = ver_sel_f + 1
-                    _naviguer_site("joueur", sel_fiche)
-            with c_cl2:
-                if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
-                    opts_src = [f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)", "Stats importées (joueurs_stats.csv)"]
-                    idx_src = 0 if donnees_sc["source_effective"] == "matchs" else 1
-                    ch_src = st.selectbox(
-                        "Source stats",
-                        opts_src,
-                        index=idx_src,
-                        key="site_classique_src_cls_j",
-                        label_visibility="collapsed",
-                    )
-                    nv_pref = "matchs" if ch_src == opts_src[0] else "csv"
-                    if nv_pref != donnees_sc["source_effective"]:
-                        st.session_state["site_classique_source_stats"] = nv_pref
-                        st.rerun()
+            _, c_cl3 = st.columns([3.4, 0.9])
             with c_cl3:
                 html_print_cj = json.dumps(
                     _generer_html_imprimable_classement_joueurs_classique(
@@ -40880,22 +40852,7 @@ def afficher_site_classique_saphir():
 
         with st.container():
             st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
-            col_eq_sp, col_src_eq, col_prt_eq = st.columns([1.8, 1.5, 0.9])
-            with col_src_eq:
-                if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
-                    opts_src = [f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)", "Stats importées (joueurs_stats.csv)"]
-                    idx_src = 0 if donnees_sc["source_effective"] == "matchs" else 1
-                    ch_src = st.selectbox(
-                        "Source stats équipes",
-                        opts_src,
-                        index=idx_src,
-                        key="site_classique_src_cls_eq",
-                        label_visibility="collapsed",
-                    )
-                    nv_pref = "matchs" if ch_src == opts_src[0] else "csv"
-                    if nv_pref != donnees_sc["source_effective"]:
-                        st.session_state["site_classique_source_stats"] = nv_pref
-                        st.rerun()
+            _, col_prt_eq = st.columns([3.4, 0.9])
             with col_prt_eq:
                 html_print_ce = json.dumps(
                     _generer_html_imprimable_classement_equipes_classique(
