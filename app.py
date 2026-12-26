@@ -17917,6 +17917,18 @@ def _normaliser_totaux_matchs_liste(liste_matchs):
     return liste_matchs
 
 
+def _invalider_cache_historique_matchs():
+    """Invalide toutes les entrées du cache mémoire liées à l'historique des matchs et aux statistiques."""
+    try:
+        for k_hm in [
+            k for k in list(_FILE_MEM_CACHE.keys())
+            if k == "historique_matchs" or str(k).startswith("historique_matchs_") or k == "stats_prog_cache"
+        ]:
+            _FILE_MEM_CACHE.pop(k_hm, None)
+    except Exception:
+        pass
+
+
 def charger_historique_matchs(num_saison=None):
     """Charge la liste des matchs archivés pour une saison donnée.
     Si num_saison est None : retourne les matchs de l'historique actif (historique_matchs.json).
@@ -18161,6 +18173,7 @@ def sauvegarder_historique_matchs(historique_list, forcer_reset=False, num_saiso
                 except Exception:
                     pass
 
+        _invalider_cache_historique_matchs()
         _ecrire_cache_fichier(cle_cache, fichier_cible, historique_list)
 
         if forcer_reset:
@@ -18182,6 +18195,7 @@ def sauvegarder_historique_matchs(historique_list, forcer_reset=False, num_saiso
         try:
             with open(fichier_cible, "w", encoding="utf-8") as f_direct:
                 json.dump(historique_list, f_direct, ensure_ascii=False, indent=4)
+            _invalider_cache_historique_matchs()
             _ecrire_cache_fichier(cle_cache, fichier_cible, historique_list)
             if forcer_reset:
                 synchroniser_fichier_cloud(fichier_cible, commit_message="Réinitialisation historique", forcer=True)
@@ -39116,23 +39130,23 @@ ts_backup_courant = (
 )
 sauvegarde_modifiee = (ts_backup_courant != st.session_state.get("_dernier_ts_sauvegarde_restaure"))
 
+# Initialisation systématique de la saison courante si absente de la session
+if "saison_active_selectionnee" not in st.session_state:
+    try:
+        cfg_init_s = charger_config_saison()
+        d_init_str = str(cfg_init_s.get("date_debut_saison", "") or "").strip()
+        if d_init_str:
+            d_init_obj = datetime.strptime(d_init_str, "%Y-%m-%d").date()
+            s_courante, _ = calculer_numero_saison(d_init_obj)
+        else:
+            s_courante, _ = calculer_numero_saison(datetime.today().date())
+        st.session_state["saison_active_selectionnee"] = s_courante
+    except Exception:
+        st.session_state["saison_active_selectionnee"] = 1
+
 if demande_rechargement or premiere_init or ((not est_editeur) and sauvegarde_modifiee):
 
     st.session_state.app_initialisee = True
-
-    # Initialisation automatique de la saison courante au démarrage de l'application
-    if "saison_active_selectionnee" not in st.session_state:
-        try:
-            cfg_init_s = charger_config_saison()
-            d_init_str = str(cfg_init_s.get("date_debut_saison", "") or "").strip()
-            if d_init_str:
-                d_init_obj = datetime.strptime(d_init_str, "%Y-%m-%d").date()
-                s_courante, _ = calculer_numero_saison(d_init_obj)
-            else:
-                s_courante, _ = calculer_numero_saison(datetime.today().date())
-            st.session_state["saison_active_selectionnee"] = s_courante
-        except Exception:
-            st.session_state["saison_active_selectionnee"] = 1
 
     if scores_sauvegarde:
 
@@ -43966,6 +43980,8 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                     mode_c = st.session_state.get("mode_consultation", False)
 
+                    saison_act = st.session_state.get("saison_active_selectionnee")
+
                     st.session_state.clear()
 
                     st.session_state["authentifie"] = auth_ok
@@ -43979,6 +43995,10 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
                         st.session_state["user_session_id"] = user_sess
 
                     st.session_state["mode_consultation"] = mode_c
+
+                    if saison_act is not None:
+
+                        st.session_state["saison_active_selectionnee"] = saison_act
 
                     st.session_state["app_initialisee"] = True
 
@@ -44057,7 +44077,11 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
     historique_matchs_brut = charger_historique_matchs(num_saison_en_cours)
 
-    historique_matchs = filtrer_matchs_par_saison(historique_matchs_brut, num_saison_en_cours) if historique_matchs_brut else []
+    historique_matchs_saison = filtrer_matchs_par_saison(historique_matchs_brut, num_saison_en_cours) if historique_matchs_brut else []
+
+    historique_matchs_actifs_tous = charger_historique_matchs(None) or []
+
+    historique_matchs = _fusionner_listes_matchs(historique_matchs_saison, historique_matchs_actifs_tous)
 
 
 
@@ -44067,7 +44091,7 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
     label_saphir = "🌐 Consulter https://saphirbillard.com (Joueurs, Équipes, Horaire)"
 
-    # L'historique des matchs contient uniquement le match en direct et les rencontres archivées de la saison courante
+    # L'historique des matchs contient le match en direct, les rencontres de la saison courante et celles présentes dans historique_matchs.json
     options_matchs = [label_direct]
 
     mapping_matchs = {}
@@ -44084,7 +44108,11 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
         tot_r, tot_v = obtenir_totaux_match_fiables(m)
 
-        base_label = f"📜 {date_m} — {rec_m} ({tot_r}) vs {vis_m} ({tot_v})"
+        saison_m = deduire_saison_match(m)
+
+        tag_saison_m = f" [Saison {saison_m}]" if int(saison_m or 0) != int(num_saison_en_cours or 0) else ""
+
+        base_label = f"📜 {date_m} — {rec_m} ({tot_r}) vs {vis_m} ({tot_v}){tag_saison_m}"
 
         label = base_label
 
@@ -44402,15 +44430,25 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
 
                             idx_arch = -1
 
-                            for idx_h, item_h in enumerate(historique_matchs):
+                            historique_disque_del = charger_historique_matchs(None) or []
 
-                                if item_h is m_arch or (
+                            cle_m_arch = _cle_match_unique(m_arch)
 
-                                    item_h.get("date_enregistrement") == m_arch.get("date_enregistrement")
+                            for idx_h, item_h in enumerate(historique_disque_del):
 
-                                    and item_h.get("receveur") == m_arch.get("receveur")
+                                if (
 
-                                    and item_h.get("visiteur") == m_arch.get("visiteur")
+                                    (cle_m_arch and _cle_match_unique(item_h) == cle_m_arch)
+
+                                    or (
+
+                                        item_h.get("date_enregistrement") == m_arch.get("date_enregistrement")
+
+                                        and item_h.get("receveur") == m_arch.get("receveur")
+
+                                        and item_h.get("visiteur") == m_arch.get("visiteur")
+
+                                    )
 
                                 ):
 
@@ -46939,13 +46977,7 @@ def _afficher_admin_sauvegardes():
                                         except Exception:
                                             pass
 
-                                    try:
-
-                                        _FILE_MEM_CACHE.pop("historique_matchs", None)
-
-                                    except Exception:
-
-                                        pass
+                                    _invalider_cache_historique_matchs()
 
                                     st.session_state.pop("select_match_to_rectify", None)
 
@@ -47033,13 +47065,7 @@ def _afficher_admin_sauvegardes():
                                         except Exception:
                                             pass
 
-                                    try:
-
-                                        _FILE_MEM_CACHE.pop("historique_matchs", None)
-
-                                    except Exception:
-
-                                        pass
+                                    _invalider_cache_historique_matchs()
 
                                     st.session_state.pop("select_match_to_rectify", None)
 
