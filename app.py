@@ -38978,18 +38978,27 @@ html, body,
     color: #222222 !important;
     font-family: 'Open Sans', sans-serif !important;
     color-scheme: light !important;
+    overflow-x: hidden !important;
 }
 
 .stApp .block-container,
-[data-testid="stMainBlockContainer"] {
+[data-testid="stMainBlockContainer"],
+.stMainBlockContainer {
     padding: 0 0 80px 0 !important;
     margin: 0 !important;
     max-width: 100% !important;
     width: 100% !important;
 }
 
+.stMarkdown,
+[data-testid="stMarkdownContainer"] {
+    width: 100% !important;
+    max-width: 100% !important;
+}
+
 /* Supprimer les espacements verticaux parasites autour de la barre #menu et de la bannière */
-div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-classic-top-anchor) {
+div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-classic-top-anchor),
+div[data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .saphir-classic-top-anchor) {
     gap: 0 !important;
 }
 
@@ -38998,11 +39007,13 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) {
     background-color: #333333 !important;
     border-bottom: 4px solid #0097A7 !important;
     padding: 0 18px !important;
-    margin: 0 !important;
+    margin: 0 calc(50% - 50vw) !important;
     gap: 4px !important;
     align-items: center !important;
     justify-content: center !important;
-    width: 100% !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    box-sizing: border-box !important;
 }
 
 div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid="stColumn"] {
@@ -39061,21 +39072,28 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="s
 
 /* ===== BANNIÈRE IMAGE PLEINE LARGEUR ===== */
 .saphir-image-container {
-    position: relative;
-    width: 100%;
-    max-height: 46vh;
-    overflow: hidden;
-    border-bottom: 4px solid #0097A7;
-    background: #1a2428;
-    line-height: 0;
+    position: relative !important;
+    width: 100vw !important;
+    max-width: 100vw !important;
+    margin-left: calc(50% - 50vw) !important;
+    margin-right: calc(50% - 50vw) !important;
+    height: 44vh !important;
+    min-height: 240px !important;
+    max-height: 480px !important;
+    overflow: hidden !important;
+    border-bottom: 4px solid #0097A7 !important;
+    background: #1a2428 !important;
+    line-height: 0 !important;
 }
 
-.saphir-filtered-image {
-    display: block;
-    width: 100%;
-    max-height: 46vh;
-    object-fit: cover;
-    object-position: center 45%;
+.saphir-image-container img.saphir-filtered-image {
+    display: block !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    height: 100% !important;
+    object-fit: cover !important;
+    object-position: center 45% !important;
 }
 
 /* ===== TITRE PRINCIPAL + DOUBLE FILET ===== */
@@ -39170,10 +39188,12 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="s
 }
 
 .saphir-accueil-card img {
-    width: 100%;
-    height: 220px;
-    object-fit: cover;
-    display: block;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: none !important;
+    height: 220px !important;
+    object-fit: cover !important;
+    display: block !important;
     opacity: 0.7;
     transition: transform 0.35s ease, opacity 0.3s ease;
 }
@@ -39633,7 +39653,8 @@ ul.saphir-tri-list li a:hover {
 }
 
 /* Zone de contrôles centrée alignée sur 1000px */
-div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-controls-centered) {
+div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-controls-centered),
+div[data-testid="stVerticalBlock"]:has(> [data-testid="stElementContainer"] .saphir-controls-centered) {
     max-width: 1000px !important;
     margin: 0 auto !important;
     padding: 0 20px !important;
@@ -39656,9 +39677,10 @@ div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-controls-cen
 
 /* Responsive mobile */
 @media (max-width: 768px) {
-    .saphir-image-container,
-    .saphir-filtered-image {
-        max-height: 24vh;
+    .saphir-image-container {
+        height: 24vh !important;
+        min-height: 150px !important;
+        max-height: 24vh !important;
     }
     .saphir-title {
         font-size: 2rem !important;
@@ -40080,7 +40102,7 @@ def afficher_site_classique_saphir():
                         _quitter_vers_accueil_app()
 
     # ===== 2. BANNIÈRE PHOTO PLEINE LARGEUR + TITRE DOUBLE FILET =====
-    hero_b64 = charger_image_saphir_base64("billardv2.jpg", max_taille=(1600, 700), fmt="JPEG", qualite=86)
+    hero_b64 = charger_image_saphir_base64("billardv2.jpg", max_taille=(1800, 1200), fmt="JPEG", qualite=88)
     titre_site = _html.escape(str(cfg_comm.get("titre_site") or "Ligue de billard du Saphir"))
     hero_img_html = (
         f'<img src="{hero_b64}" alt="Billard" class="saphir-filtered-image" />'
