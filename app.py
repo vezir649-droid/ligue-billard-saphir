@@ -40230,6 +40230,7 @@ def afficher_site_classique_saphir():
 
     def _naviguer_site(dest_page, dest_joueur=""):
         st.session_state["site_classique_page"] = dest_page
+        st.session_state.pop("site_classique_sel_fiche_rapide", None)
         if dest_joueur:
             st.session_state["site_classique_joueur"] = dest_joueur
         elif dest_page != "joueur":
@@ -40437,14 +40438,16 @@ def afficher_site_classique_saphir():
             c_cl1, c_cl2 = st.columns([2.2, 1.5])
             with c_cl1:
                 noms_fiches = ["— Consulter une fiche individuelle —"] + [r["nom"] for r in joueurs_sc]
+                ver_sel_f = int(st.session_state.get("_site_classique_sel_fiche_ver", 0))
                 sel_fiche = st.selectbox(
                     "Fiche individuelle",
                     noms_fiches,
                     index=0,
-                    key="site_classique_sel_fiche_rapide",
+                    key=f"site_classique_sel_fiche_rapide_{ver_sel_f}",
                     label_visibility="collapsed",
                 )
                 if sel_fiche and sel_fiche != noms_fiches[0]:
+                    st.session_state["_site_classique_sel_fiche_ver"] = ver_sel_f + 1
                     _naviguer_site("joueur", sel_fiche)
             with c_cl2:
                 if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
