@@ -184,6 +184,8 @@ REPECHAGE_SAISON_FILE = get_data_path("repechage_saison.json")
 
 STATS_ANTERIEURS_PDF_FILE = get_data_path("stats-anterieurs.pdf")
 
+COMMUNIQUES_SAPHIR_FILE = get_data_path("communiques_saphir.json")
+
 STATS_ANTERIEURS_CACHE_FILE = get_data_path("stats_anterieurs_cache.json")
 
 ARMOIRIES_FILE = find_armoiries_path()
@@ -4302,13 +4304,26 @@ def restaurer_depuis_github_au_reveil(forcer=False):
 
                     if not os.path.exists(dest_p) or os.path.getsize(dest_p) != len(raw_bytes_dyn):
 
-                        with open(dest_p, "wb") as f_dyn:
+                        ignorer_horaire_invalide = False
+                        if f_nom.lower().startswith("horaire_") and f_nom.lower().endswith(".json") and os.path.exists(dest_p):
+                            try:
+                                d_rem_h = json.loads(raw_bytes_dyn.decode("utf-8-sig"))
+                                d_loc_h = json.load(open(dest_p, "r", encoding="utf-8"))
+                                rem_ok = isinstance(d_rem_h, list) and any(isinstance(r, list) and len(r) >= 2 for r in d_rem_h)
+                                loc_ok = isinstance(d_loc_h, list) and any(isinstance(r, list) and len(r) >= 2 for r in d_loc_h)
+                                if loc_ok and not rem_ok:
+                                    ignorer_horaire_invalide = True
+                            except Exception:
+                                pass
 
-                            f_dyn.write(raw_bytes_dyn)
+                        if not ignorer_horaire_invalide:
+                            with open(dest_p, "wb") as f_dyn:
 
-                        nb_maj += 1
+                                f_dyn.write(raw_bytes_dyn)
 
-                        details.append(f_nom)
+                            nb_maj += 1
+
+                            details.append(f_nom)
 
     except Exception:
 
@@ -15950,9 +15965,13 @@ def initialiser_donnees_saphir_au_demarrage():
 
                     sauvegarder_equipes_csv(eq_dict)
 
-                if donnees.get("horaire"):
-
-                    sauvegarder_horaire_json(donnees.get("horaire"))
+                horaire_ext = donnees.get("horaire") or []
+                horaire_valide = any(
+                    isinstance(r_h, list) and len(r_h) >= 2 and any(parser_ligne_horaire_match(str(c_h or "")) for c_h in r_h[1:])
+                    for r_h in horaire_ext
+                )
+                if horaire_valide:
+                    sauvegarder_horaire_json(horaire_ext)
 
         except Exception:
 
@@ -38828,6 +38847,1850 @@ def modal_documentation_readme():
 
 
 # ==============================================================================
+# MODE SITE CLASSIQUE SAPHIR (Reproduction visuelle fidèle de saphirbillard.com)
+# Accessible via le bouton « 🌐 Ouvrir le site classique » ou ?view=site
+# ==============================================================================
+
+def _communiques_saphir_defaut():
+    """Contenu par défaut du site classique Saphir (fidèle à saphirbillard.com)."""
+    return {
+        "titre_site": "Ligue de billard du Saphir",
+        "afficher_lien_admin_discret": True,
+        "accueil_intro_gras": (
+            "Bienvenue sur le site officiel de la Ligue les boules en mains — "
+            "là où chaque coup compte et chaque match fait vibrer la passion du jeu."
+        ),
+        "accueil_p1": (
+            "Retrouvez ici l’horaire des matchs à venir, les classements individuels "
+            "et par équipe, ainsi que toutes les infos sur les tournois à venir."
+        ),
+        "accueil_p2": (
+            "Ce site est votre tableau de bord : tout ce qu’il faut pour suivre, "
+            "jouer et briller au sein de la ligue."
+        ),
+        "accueil_signature": "On ne garantit pas les victoires, mais on garantit les horaires.",
+        "reglement_titre": "Jeu du 8 - Règlement de notre Ligue",
+        "reglement_url": "https://saphirbillard.com/fileadmin/documents/reglements_jeu_8_billard.pdf",
+        "reglement_maj": "mis à jour le 18 septembre 2025",
+        "wpa_intro": (
+            "Pour votre culture personnelle, le 15 septembre 2025, les règles spécifiques à chaque jeu, "
+            "dont le 8, et les règlements généraux du billard ont été mis à jour par la World Pool-Billiard Association (WPA)."
+        ),
+        "wpa_note": "Pour ceux que ça intéresse, les règles sont en anglais seulement.",
+        "wpa_prevalence": "À noter que notre propre règlement prévaut sur celui de la WPA en cas de divergence.",
+        "wpa_liens": [
+            {"titre": "Règles spécifiques", "url": "https://wpapool.com/wp-content/uploads/2025/09/2025.09.15-WPA-Rules.pdf"},
+            {"titre": "Règlements généraux", "url": "https://wpapool.com/wp-content/uploads/2025/09/2025.09.15-WPA-Regs.pdf"},
+        ],
+        "annonces": [],
+    }
+
+
+def charger_communiques_saphir():
+    """Charge la configuration textuelle et les communiqués du site classique Saphir."""
+    base = _communiques_saphir_defaut()
+    data = None
+    if os.path.exists(COMMUNIQUES_SAPHIR_FILE):
+        try:
+            with open(COMMUNIQUES_SAPHIR_FILE, "r", encoding="utf-8") as f:
+                data = json.load(f)
+        except Exception:
+            data = None
+    if data is None:
+        try:
+            raw_pg = telecharger_fichier_postgres_local("communiques_saphir.json")
+            if raw_pg:
+                data = json.loads(raw_pg)
+        except Exception:
+            data = None
+    if isinstance(data, dict):
+        for k, v in data.items():
+            if k in base and v is not None:
+                base[k] = v
+    return base
+
+
+def sauvegarder_communiques_saphir(data):
+    """Sauvegarde les communiqués du site classique (local + PostgreSQL + GitHub)."""
+    if not isinstance(data, dict):
+        return False
+    try:
+        with open(COMMUNIQUES_SAPHIR_FILE, "w", encoding="utf-8") as f:
+            json.dump(data, f, ensure_ascii=False, indent=2)
+        mode_s = obtenir_mode_stockage()
+        msg_c = "Sauvegarde communiques_saphir.json (Site classique)"
+        if mode_s in ("postgres_local", "postgres_github"):
+            try:
+                synchroniser_fichier_postgres_local(COMMUNIQUES_SAPHIR_FILE, msg_c)
+            except Exception:
+                pass
+        if mode_s in ("postgres_github", "github"):
+            declencher_sync_github_arriere_plan(
+                delai=1.0,
+                commit_prefix=msg_c,
+                filepath=COMMUNIQUES_SAPHIR_FILE,
+            )
+        return True
+    except Exception:
+        return False
+
+
+def _formater_nom_saphir_tableau(nom_brut):
+    """Formate 'Prénom Nom' en 'Nom, Prénom' comme sur saphirbillard.com/classement."""
+    txt = str(nom_brut or "").strip()
+    if not txt or "," in txt:
+        return txt
+    morceaux = txt.split()
+    if len(morceaux) < 2:
+        return txt
+    return f"{morceaux[-1]}, {' '.join(morceaux[:-1])}"
+
+
+def _injecter_css_site_classique_saphir():
+    """Injecte le CSS reproduisant fidèlement /fileadmin/templates/css/general.css de saphirbillard.com."""
+    st.markdown(
+        """<style>
+@import url('https://fonts.googleapis.com/css2?family=Roboto:wght@400;700&family=Open+Sans:wght@400;600;700&family=Karla:wght@400;600;700;800&display=swap');
+
+:root {
+    --bleu: #0097A7;
+}
+
+/* Masquer l'interface par défaut de Streamlit pour un rendu 100 % site web */
+header[data-testid="stHeader"],
+#MainMenu,
+footer,
+[data-testid="stToolbar"],
+[data-testid="stDecoration"],
+[data-testid="stStatusWidget"],
+section[data-testid="stSidebar"],
+button[data-testid="collapsedControl"] {
+    display: none !important;
+    visibility: hidden !important;
+}
+
+html, body,
+.stApp,
+[data-testid="stAppViewContainer"],
+[data-testid="stMain"],
+.main {
+    background-color: #ffffff !important;
+    color: #222222 !important;
+    font-family: 'Open Sans', sans-serif !important;
+    color-scheme: light !important;
+}
+
+.stApp .block-container,
+[data-testid="stMainBlockContainer"] {
+    padding: 0 0 80px 0 !important;
+    margin: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+}
+
+/* Supprimer les espacements verticaux parasites autour de la barre #menu et de la bannière */
+div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-classic-top-anchor) {
+    gap: 0 !important;
+}
+
+/* ===== BARRE #menu DU SITE (#333 + filet bas 4px #0097A7) ===== */
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) {
+    background-color: #333333 !important;
+    border-bottom: 4px solid #0097A7 !important;
+    padding: 0 18px !important;
+    margin: 0 !important;
+    gap: 4px !important;
+    align-items: center !important;
+    justify-content: center !important;
+    width: 100% !important;
+}
+
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid="stColumn"] {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 0 !important;
+}
+
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button {
+    background-color: transparent !important;
+    color: #eeeeee !important;
+    border: none !important;
+    border-radius: 0 !important;
+    font-family: 'Roboto', sans-serif !important;
+    font-size: 16px !important;
+    font-weight: 400 !important;
+    padding: 14px 12px !important;
+    min-height: 52px !important;
+    line-height: 1.2 !important;
+    box-shadow: none !important;
+    transition: background-color 0.2s ease !important;
+    white-space: nowrap !important;
+}
+
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button:hover {
+    background-color: #0097A7 !important;
+    color: #ffffff !important;
+}
+
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .stButton > button[kind="primary"] {
+    background-color: #0097A7 !important;
+    color: #ffffff !important;
+    font-weight: 400 !important;
+}
+
+/* Bouton / Popover discret Admin à droite de la barre #menu */
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button,
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .saphir-admin-discret-wrap .stButton > button {
+    background-color: transparent !important;
+    color: rgba(238, 238, 238, 0.45) !important;
+    border: none !important;
+    border-radius: 4px !important;
+    padding: 6px 8px !important;
+    min-height: 36px !important;
+    font-size: 14px !important;
+    box-shadow: none !important;
+    transition: color 0.2s ease, background-color 0.2s ease !important;
+}
+
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button:hover,
+div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) .saphir-admin-discret-wrap .stButton > button:hover {
+    color: #ffffff !important;
+    background-color: rgba(0, 151, 167, 0.55) !important;
+}
+
+/* ===== BANNIÈRE IMAGE PLEINE LARGEUR ===== */
+.saphir-image-container {
+    position: relative;
+    width: 100%;
+    max-height: 46vh;
+    overflow: hidden;
+    border-bottom: 4px solid #0097A7;
+    background: #1a2428;
+    line-height: 0;
+}
+
+.saphir-filtered-image {
+    display: block;
+    width: 100%;
+    max-height: 46vh;
+    object-fit: cover;
+    object-position: center 45%;
+}
+
+/* ===== TITRE PRINCIPAL + DOUBLE FILET ===== */
+.saphir-title-container {
+    position: relative;
+    text-align: left;
+    max-width: 1000px;
+    margin: 22px auto 10px auto;
+    padding: 0 20px;
+}
+
+.saphir-title {
+    font-family: 'Karla', sans-serif !important;
+    font-size: 3rem !important;
+    font-weight: 700 !important;
+    color: #333333 !important;
+    margin: 0 0 10px 0 !important;
+    line-height: 1.15 !important;
+    letter-spacing: -0.01em;
+}
+
+.saphir-border-main {
+    width: 361px;
+    max-width: 78%;
+    height: 12px;
+    background-color: #0097A7;
+    position: relative;
+    left: 72px;
+    top: -10px;
+}
+
+.saphir-border-secondary {
+    width: 60%;
+    height: 8px;
+    background-color: #EEEEEE;
+    position: relative;
+    margin-top: -6px;
+    top: -7px;
+    left: 100px;
+}
+
+/* ===== CONTENEUR CENTRÉ #page-wrapper / #contenu ===== */
+.saphir-page-wrapper {
+    max-width: 1000px;
+    margin: 0 auto;
+    padding: 8px 20px 28px 20px;
+    font-family: 'Open Sans', sans-serif;
+    font-size: 16px;
+    color: #222222;
+}
+
+.saphir-page-wrapper p {
+    font-family: 'Open Sans', sans-serif;
+    font-size: 16px;
+    line-height: 1.65;
+    color: #222222;
+    margin: 0 0 14px 0;
+}
+
+.saphir-h2 {
+    font-family: 'Karla', sans-serif !important;
+    font-size: 25px !important;
+    font-weight: 700 !important;
+    color: #222222 !important;
+    border-bottom: 4px solid #0097A7 !important;
+    display: inline-block !important;
+    padding-right: 25px !important;
+    padding-bottom: 4px !important;
+    margin: 18px 0 18px 0 !important;
+}
+
+/* ===== GRILLE 2x2 ACCUEIL (#zone-centrale) ===== */
+.saphir-zone-centrale {
+    display: flex;
+    gap: 35px;
+    margin-top: 12px;
+}
+
+.saphir-zone-col {
+    flex: 1 1 0;
+    display: flex;
+    flex-direction: column;
+    gap: 35px;
+}
+
+.saphir-accueil-card {
+    position: relative;
+    width: 100%;
+    background-color: rgba(0, 151, 167, 0.5);
+    overflow: hidden;
+    line-height: 0;
+}
+
+.saphir-accueil-card img {
+    width: 100%;
+    height: 220px;
+    object-fit: cover;
+    display: block;
+    opacity: 0.7;
+    transition: transform 0.35s ease, opacity 0.3s ease;
+}
+
+.saphir-accueil-card:hover img {
+    transform: scale(1.03);
+    opacity: 0.8;
+}
+
+.saphir-accueil-card a {
+    position: absolute;
+    top: 50%;
+    left: 50%;
+    width: 240px;
+    max-width: 86%;
+    text-align: center;
+    transform: translate(-50%, -50%);
+    background-color: #eeeeee;
+    color: #333333 !important;
+    text-decoration: none !important;
+    font-size: 1.15rem;
+    font-family: 'Karla', sans-serif;
+    font-weight: 700;
+    line-height: 1.3;
+    padding: 10px 20px;
+    border: 2px solid #333333;
+    border-radius: 50px;
+    box-shadow: 0 4px 6px rgba(0, 0, 0, 0.12);
+    transition: all 0.25s ease-in-out;
+}
+
+.saphir-accueil-card a:hover {
+    background-color: #0097A7;
+    color: #ffffff !important;
+    border-color: #ffffff;
+}
+
+/* ===== TABLEAUX .tx-billard ===== */
+.saphir-tx-billard table {
+    border-collapse: collapse;
+    width: 100%;
+    font-family: Arial, 'Open Sans', sans-serif;
+    font-size: 15px;
+    margin-bottom: 18px;
+}
+
+.saphir-tx-billard thead {
+    background-color: #0097A7;
+    color: #ffffff;
+    text-align: left;
+}
+
+.saphir-tx-billard thead th {
+    padding: 10px 12px;
+    font-weight: bold;
+    border: 1px solid #00838F;
+    color: #ffffff;
+}
+
+.saphir-tx-billard thead th.joueur-td {
+    width: 68%;
+}
+
+.saphir-tx-billard tbody tr:nth-child(odd) {
+    background-color: #E0F7FA;
+}
+
+.saphir-tx-billard tbody tr:nth-child(even) {
+    background-color: #ffffff;
+}
+
+.saphir-tx-billard tbody tr:hover {
+    background-color: #B2EBF2;
+}
+
+.saphir-tx-billard td {
+    padding: 10px 12px;
+    border: 1px solid #B2DFDB;
+    color: #111111;
+    vertical-align: middle;
+}
+
+.saphir-tx-billard tr td:first-child {
+    text-align: right;
+    white-space: nowrap;
+}
+
+.saphir-tx-billard .top-1 {
+    color: #343434;
+    font-weight: bold;
+}
+
+.saphir-tx-billard .top-2,
+.saphir-tx-billard .top-3 {
+    color: #656565;
+    font-weight: bold;
+}
+
+.saphir-tx-billard .points-asterisk {
+    font-weight: bold;
+}
+
+.saphir-tx-billard .top-classement {
+    padding: 0;
+}
+
+.saphir-tx-billard .top-classement a {
+    text-decoration: none;
+    color: #111111;
+    display: block;
+    padding: 10px 12px;
+}
+
+.saphir-tx-billard .top-classement a:hover {
+    color: #006064;
+    text-decoration: underline;
+}
+
+/* Équipes */
+.saphir-tx-billard .equipe-info {
+    display: flex;
+    align-items: center;
+}
+
+.saphir-tx-billard .equipe-info img {
+    width: 72px;
+    height: auto;
+    max-height: 82px;
+    object-fit: contain;
+    display: block;
+}
+
+.saphir-tx-billard .equipe-info .equipe-joueurs {
+    margin-left: 15px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.saphir-tx-billard .equipe-nom {
+    font-weight: bold;
+    font-size: 16px;
+    color: #111111;
+}
+
+.saphir-tx-billard .equipe-liste {
+    font-style: italic;
+    font-size: 0.85em;
+    color: #37474F;
+    margin-top: 2px;
+}
+
+/* Horaire */
+.saphir-tx-billard table.saphir-horaire td,
+.saphir-tx-billard table.saphir-horaire th {
+    text-align: center !important;
+}
+
+.saphir-tx-billard table.saphir-horaire tr td:first-child {
+    vertical-align: top;
+    width: 11%;
+}
+
+.saphir-tx-billard table.saphir-horaire .semaine-nbr {
+    font-size: 1.9em;
+    font-weight: bold;
+    color: #263238;
+    line-height: 1.1;
+}
+
+.saphir-tx-billard table.saphir-horaire .date-match {
+    display: block;
+    font-weight: bold;
+    font-size: 0.9em;
+    margin-bottom: 10px;
+    color: #263238;
+}
+
+.saphir-tx-billard table.saphir-horaire .equipe-badge {
+    display: inline-block;
+    min-width: 76px;
+    padding: 2px 6px;
+    margin: 2px 0;
+    border-radius: 3px;
+    transition: all 0.2s ease;
+}
+
+.saphir-tx-billard table.saphir-horaire .equipe-badge.highlight {
+    background-color: #0097A7;
+    font-weight: bold;
+    color: #ffffff;
+}
+
+/* ===== FICHE INDIVIDUELLE JOUEUR (.player-card) ===== */
+.saphir-player-card {
+    display: flex;
+    align-items: stretch;
+    max-width: 1000px;
+    overflow: hidden;
+    margin: 10px 0 24px 0;
+    background: #ffffff;
+}
+
+.saphir-photo-section {
+    width: 240px;
+    min-width: 220px;
+    min-height: 240px;
+    background: linear-gradient(135deg, #263238 0%, #37474f 100%);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    color: #ffffff;
+    font-family: 'Karla', sans-serif;
+}
+
+.saphir-photo-initials {
+    font-size: 72px;
+    font-weight: 800;
+    letter-spacing: 2px;
+    color: #E0F7FA;
+    line-height: 1;
+}
+
+.saphir-photo-sub {
+    margin-top: 10px;
+    font-size: 13px;
+    text-transform: uppercase;
+    letter-spacing: 1.5px;
+    color: #80DEEA;
+}
+
+.saphir-colored-border {
+    position: relative;
+    width: 10px;
+    min-width: 10px;
+    background-color: #0097A7;
+    z-index: 2;
+    margin-left: 10px;
+}
+
+.saphir-colored-border::after {
+    content: '';
+    position: absolute;
+    top: 50%;
+    right: -20px;
+    transform: translateY(-50%);
+    width: 0;
+    height: 0;
+    border-top: 20px solid transparent;
+    border-bottom: 20px solid transparent;
+    border-left: 20px solid #0097A7;
+    z-index: 1;
+}
+
+.saphir-info-section {
+    background-color: #ECEFF1;
+    padding: 20px 30px 20px 36px;
+    position: relative;
+    flex-grow: 1;
+    z-index: 1;
+    margin-left: 10px;
+    display: flex;
+    justify-content: space-between;
+    overflow: hidden;
+}
+
+.saphir-info-section::before {
+    content: '';
+    position: absolute;
+    left: 0;
+    top: 50%;
+    transform: translateY(-50%);
+    width: 0;
+    height: 0;
+    border-top: 20px solid transparent;
+    border-bottom: 20px solid transparent;
+    border-left: 20px solid #ffffff;
+    z-index: 2;
+}
+
+.saphir-status-banner {
+    position: absolute;
+    top: 10px;
+    right: -30px;
+    width: 100px;
+    height: 30px;
+    transform: rotate(45deg);
+    z-index: 2;
+}
+
+.saphir-status-banner.actif {
+    background-color: #34914b;
+}
+
+.saphir-status-banner.inactif {
+    background-color: #878787;
+}
+
+.saphir-player-team-bg img {
+    position: absolute;
+    height: 240px;
+    width: auto;
+    top: 0;
+    right: 120px;
+    opacity: 0.1;
+    pointer-events: none;
+}
+
+.saphir-player-info {
+    width: 64%;
+    position: relative;
+    z-index: 2;
+}
+
+.saphir-player-meta {
+    font-size: 14px;
+    color: #444444;
+    margin-bottom: 6px;
+}
+
+.saphir-player-name {
+    font-family: 'Karla', sans-serif;
+    font-size: 28px;
+    font-weight: bold;
+    color: #222222;
+    margin-bottom: 4px;
+}
+
+.saphir-player-draft {
+    font-size: 14px;
+    color: #333333;
+    margin-bottom: 10px;
+}
+
+.saphir-player-enbref {
+    font-size: 19px;
+    font-weight: bold;
+    color: #222222;
+    margin: 6px 0;
+    border-bottom: 3px solid #0097A7;
+    display: inline-block;
+    padding-right: 20px;
+}
+
+.saphir-player-droite {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    position: relative;
+    z-index: 2;
+    min-width: 140px;
+}
+
+.saphir-player-moyenne {
+    font-family: 'Karla', sans-serif;
+    font-size: 50px;
+    font-weight: bold;
+    color: #222222;
+    line-height: 1.05;
+}
+
+/* Listes avec puces triangle sarcelle (Communiqués + En bref) */
+ul.saphir-tri-list {
+    list-style: none !important;
+    padding: 0 !important;
+    margin: 10px 10px 14px 10px !important;
+}
+
+ul.saphir-tri-list li {
+    position: relative;
+    padding-left: 22px;
+    margin: 8px 0;
+    line-height: 1.55;
+    color: #222222;
+}
+
+ul.saphir-tri-list li::before {
+    content: '';
+    position: absolute;
+    top: 10px;
+    left: 0;
+    width: 0;
+    height: 0;
+    border-style: solid;
+    border-width: 0 6px 10px 6px;
+    border-color: transparent transparent #0097A7 transparent;
+}
+
+ul.saphir-tri-list li a {
+    color: #0097A7 !important;
+    text-decoration: none !important;
+    border-bottom: 1px solid #0097A7;
+    font-weight: 600;
+}
+
+ul.saphir-tri-list li a:hover {
+    color: #006064 !important;
+}
+
+.saphir-match-info {
+    padding: 8px 0;
+    border-bottom: 1px solid #eeeeee;
+    font-size: 15.5px;
+    color: #222222;
+}
+
+.saphir-affilies-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 28px;
+    margin: 12px 0 20px 0;
+}
+
+.saphir-affilie-item {
+    text-align: center;
+    text-decoration: none !important;
+    padding: 12px 16px;
+    border-radius: 8px;
+    transition: transform 0.2s ease, box-shadow 0.2s ease;
+    background: #F8FAFC;
+    border: 1px solid #E2E8F0;
+    min-width: 150px;
+}
+
+.saphir-affilie-item:hover {
+    box-shadow: 0 0 10px rgba(0, 151, 167, 0.28);
+    transform: scale(1.04);
+}
+
+.saphir-affilie-avatar {
+    width: 74px;
+    height: 74px;
+    border-radius: 50%;
+    margin: 0 auto 8px auto;
+    background: linear-gradient(135deg, #0097A7, #263238);
+    color: #ffffff;
+    font-family: 'Karla', sans-serif;
+    font-size: 26px;
+    font-weight: 700;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.saphir-affilie-nom {
+    font-weight: bold;
+    color: #0097A7;
+    font-size: 15px;
+}
+
+.saphir-affilie-pos {
+    color: #455A64;
+    font-size: 13px;
+}
+
+/* Zone de contrôles centrée alignée sur 1000px */
+div[data-testid="stVerticalBlock"]:has(> .element-container .saphir-controls-centered) {
+    max-width: 1000px !important;
+    margin: 0 auto !important;
+    padding: 0 20px !important;
+}
+
+/* Pied de page discret */
+.saphir-classic-footer {
+    max-width: 1000px;
+    margin: 36px auto 0 auto;
+    padding: 14px 20px 0 20px;
+    border-top: 1px solid #E0E0E0;
+    color: #78909C;
+    font-size: 13px;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+/* Responsive mobile */
+@media (max-width: 768px) {
+    .saphir-image-container,
+    .saphir-filtered-image {
+        max-height: 24vh;
+    }
+    .saphir-title {
+        font-size: 2rem !important;
+    }
+    .saphir-border-main {
+        left: 24px;
+        width: 210px;
+    }
+    .saphir-border-secondary {
+        left: 40px;
+    }
+    .saphir-zone-centrale {
+        flex-direction: column;
+        gap: 20px;
+    }
+    .saphir-zone-col {
+        gap: 20px;
+    }
+    .saphir-player-card {
+        flex-direction: column;
+    }
+    .saphir-photo-section {
+        width: 100%;
+        min-height: 150px;
+    }
+    .saphir-colored-border {
+        display: none;
+    }
+    .saphir-info-section {
+        margin-left: 0;
+        flex-direction: column;
+        padding: 18px;
+    }
+    .saphir-info-section::before {
+        display: none;
+    }
+    .saphir-player-info {
+        width: 100%;
+    }
+}
+</style>""",
+        unsafe_allow_html=True,
+    )
+
+
+def _construire_donnees_site_classique(source_pref="auto"):
+    """Assemble les classements joueurs/équipes et l'horaire pour le site classique Saphir."""
+    if "saison_active_selectionnee" not in st.session_state:
+        try:
+            cfg_init = charger_config_saison()
+            d_str = str(cfg_init.get("date_debut_saison", "") or "").strip()
+            d_obj = datetime.strptime(d_str, "%Y-%m-%d").date() if d_str else datetime.today().date()
+            st.session_state["saison_active_selectionnee"] = calculer_numero_saison(d_obj)[0]
+        except Exception:
+            st.session_state["saison_active_selectionnee"] = 4
+
+    num_saison = int(st.session_state.get("saison_active_selectionnee", 4) or 4)
+    hist_saison = filtrer_matchs_par_saison(charger_historique_matchs(num_saison), num_saison)
+    if not hist_saison:
+        hist_saison = charger_historique_matchs(None) or []
+
+    stats_equipes, df_prog_equipes, stats_joueurs, meta_global = calculer_statistiques_et_progression(hist_saison)
+    joueurs_csv_raw = charger_joueurs_stats_csv() or {}
+    equipes_off = charger_equipes_csv() or {}
+    registre = charger_registre_joueurs() or []
+    horaire_lignes = charger_horaire_json(num_saison) or charger_horaire_json() or []
+
+    # Dédupliquer joueurs_csv_raw (qui indexe nom normal et nom inversé)
+    csv_uniques = {}
+    for info_c in joueurs_csv_raw.values():
+        if not isinstance(info_c, dict):
+            continue
+        nom_c = str(info_c.get("nom") or "").strip()
+        if nom_c and nom_c not in csv_uniques:
+            csv_uniques[nom_c] = info_c
+
+    # Déterminer le statut actif/inactif depuis le registre
+    actifs_map = {}
+    for jr in registre:
+        if isinstance(jr, dict):
+            n_j = str(jr.get("nom") or jr.get("joueur") or "").strip()
+            if n_j:
+                actifs_map[normaliser_nom_joueur(n_j)] = bool(jr.get("actif", True))
+
+    # Calculer le nombre max de semaines dans chaque source
+    max_sem_hist = max((len(v.get("matchs_joues", set())) for v in stats_joueurs.values()), default=0)
+    max_sem_csv = 0
+    for info_c in csv_uniques.values():
+        try:
+            max_sem_csv = max(max_sem_csv, int(float(info_c.get("semaines", 0) or 0)))
+        except Exception:
+            pass
+
+    a_donnees_hist = any(int(v.get("total_pts", 0) or 0) > 0 for v in stats_joueurs.values())
+    a_donnees_csv = len(csv_uniques) > 0 and max_sem_csv > 0
+
+    if source_pref == "matchs" and a_donnees_hist:
+        source_effective = "matchs"
+    elif source_pref == "csv" and a_donnees_csv:
+        source_effective = "csv"
+    else:
+        source_effective = "csv" if (a_donnees_csv and max_sem_csv > max_sem_hist) else ("matchs" if a_donnees_hist else "csv")
+
+    # 1. Construction du classement individuel
+    joueurs_rows = []
+    if source_effective == "csv" and a_donnees_csv:
+        for nom_c, info_c in csv_uniques.items():
+            try:
+                pts_c = int(float(info_c.get("points", 0) or 0))
+            except Exception:
+                pts_c = 0
+            try:
+                sem_c = int(float(info_c.get("semaines", 0) or 0))
+            except Exception:
+                sem_c = 0
+            try:
+                moy_c = float(info_c.get("moyenne", 0.0) or 0.0)
+            except Exception:
+                moy_c = (pts_c / (sem_c * 24.0)) if sem_c > 0 else 0.0
+            eq_c = str(info_c.get("equipe") or "").strip()
+            if not eq_c:
+                for eq_k, m_list in equipes_off.items():
+                    if any(normaliser_nom_joueur(x) == normaliser_nom_joueur(nom_c) for x in (m_list or [])):
+                        eq_c = eq_k
+                        break
+            st_live = stats_joueurs.get(nom_c, {})
+            joueurs_rows.append({
+                "nom": nom_c,
+                "nom_affichage": _formater_nom_saphir_tableau(nom_c),
+                "equipe": eq_c or st_live.get("equipe", ""),
+                "semaines": sem_c,
+                "points": pts_c,
+                "max_points": sem_c * 24,
+                "moyenne": moy_c,
+                "actif": actifs_map.get(normaliser_nom_joueur(nom_c), True),
+                "nb_24pts": sum(
+                    1 for ms in (st_live.get("matchs_synthese") or {}).values()
+                    if isinstance(ms, dict) and int(ms.get("pts", 0) or 0) >= 24
+                ),
+                "matchs_synthese": st_live.get("matchs_synthese", {}),
+                "nb_8pts": int(st_live.get("nb_8pts", 0) or 0),
+                "v": int(st_live.get("v", 0) or 0),
+                "d": int(st_live.get("d", 0) or 0),
+            })
+    else:
+        for nom_j, st_j in stats_joueurs.items():
+            sem_j = len(st_j.get("matchs_joues", set()))
+            pts_j = int(st_j.get("total_pts", 0) or 0)
+            manches_j = int(st_j.get("manches", 0) or 0)
+            max_j = manches_j * 8 if manches_j > 0 else sem_j * 24
+            moy_j = (pts_j / float(max_j)) if max_j > 0 else float(st_j.get("moyenne_officielle", 0.0) or 0.0)
+            joueurs_rows.append({
+                "nom": nom_j,
+                "nom_affichage": _formater_nom_saphir_tableau(nom_j),
+                "equipe": str(st_j.get("equipe") or "").strip(),
+                "semaines": sem_j,
+                "points": pts_j,
+                "max_points": max_j,
+                "moyenne": moy_j,
+                "actif": actifs_map.get(normaliser_nom_joueur(nom_j), True),
+                "nb_24pts": sum(
+                    1 for ms in (st_j.get("matchs_synthese") or {}).values()
+                    if isinstance(ms, dict) and int(ms.get("pts", 0) or 0) >= 24
+                ),
+                "matchs_synthese": st_j.get("matchs_synthese", {}),
+                "nb_8pts": int(st_j.get("nb_8pts", 0) or 0),
+                "v": int(st_j.get("v", 0) or 0),
+                "d": int(st_j.get("d", 0) or 0),
+            })
+
+    joueurs_rows.sort(key=lambda r: (r["points"], r["moyenne"], r["semaines"]), reverse=True)
+    for idx_r, row_r in enumerate(joueurs_rows, 1):
+        row_r["rang"] = idx_r
+
+    # 2. Construction du classement par équipe
+    equipes_rows = []
+    noms_equipes_tous = sorted(set(list(equipes_off.keys()) + list(stats_equipes.keys())))
+    for eq_nom in noms_equipes_tous:
+        membres = list(equipes_off.get(eq_nom) or [])
+        if not membres:
+            membres = [r["nom"] for r in joueurs_rows if r["equipe"] == eq_nom]
+        if source_effective == "csv" and a_donnees_csv:
+            pts_eq = sum(
+                r["points"] for r in joueurs_rows
+                if normaliser_nom_joueur(r["equipe"]) == normaliser_nom_joueur(eq_nom)
+            )
+            st_e = stats_equipes.get(eq_nom, {})
+            if pts_eq == 0 and st_e:
+                pts_eq = int(st_e.get("pour", 0) or 0)
+            pj_eq = max_sem_csv if pts_eq > 0 else int(st_e.get("pj", 0) or 0)
+        else:
+            st_e = stats_equipes.get(eq_nom, {})
+            pts_eq = int(st_e.get("pour", 0) or 0)
+            pj_eq = int(st_e.get("pj", 0) or 0)
+        equipes_rows.append({
+            "equipe": eq_nom,
+            "membres": membres,
+            "points": pts_eq,
+            "pj": pj_eq,
+        })
+
+    equipes_rows.sort(key=lambda e: (e["points"], e["equipe"]), reverse=True)
+    for idx_e, eq_r in enumerate(equipes_rows, 1):
+        eq_r["rang"] = idx_e
+
+    return {
+        "num_saison": num_saison,
+        "source_effective": source_effective,
+        "a_donnees_hist": a_donnees_hist,
+        "a_donnees_csv": a_donnees_csv,
+        "nb_matchs_hist": len(hist_saison),
+        "joueurs": joueurs_rows,
+        "equipes": equipes_rows,
+        "horaire": horaire_lignes,
+    }
+
+
+def _formater_date_horaire_classique(info_m):
+    """Formate 'jour' + 'mois' issus de parser_ligne_horaire_match en '29 octobre'."""
+    if not isinstance(info_m, dict):
+        return ""
+    mois_fr = {
+        1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
+        7: "juillet", 8: "août", 9: "septembre", 10: "octobre", 11: "novembre", 12: "décembre",
+    }
+    j = info_m.get("jour")
+    m = info_m.get("mois")
+    if j and m in mois_fr:
+        return f"{int(j)} {mois_fr[int(m)]}"
+    txt = str(info_m.get("texte") or "").strip()
+    parts = txt.split()
+    return " ".join(parts[:2]) if len(parts) >= 2 else txt
+
+
+def _generer_html_imprimable_horaire_classique(lignes_horaire, titre_saison="Horaire de la saison"):
+    """Génère une page HTML épurée prête à imprimer pour l'horaire du site classique."""
+    import html as _html
+    rows_html = []
+    for row in (lignes_horaire or []):
+        if not isinstance(row, list) or len(row) < 2:
+            continue
+        sem_txt = str(row[0] or "").strip()
+        m_num = re.search(r"(\d+)", sem_txt)
+        sem_aff = f'<div class="semaine-nbr">{_html.escape(m_num.group(1))}</div><div style="font-size:11px;">Semaine</div>' if m_num else _html.escape(sem_txt)
+        tds = [f"<td>{sem_aff}</td>"]
+        for cell in row[1:5]:
+            txt_c = str(cell or "").strip()
+            info_m = parser_ligne_horaire_match(txt_c) if txt_c and txt_c != "—" else None
+            if info_m:
+                d_lbl = _html.escape(_formater_date_horaire_classique(info_m))
+                r_lbl = _html.escape(str(info_m.get("receveur") or ""))
+                v_lbl = _html.escape(str(info_m.get("visiteur") or ""))
+                tds.append(f'<td><span class="date-match">{d_lbl}</span><div><b>{r_lbl}</b><br/>vs<br/>{v_lbl}</div></td>')
+            else:
+                tds.append(f"<td>{_html.escape(txt_c or '—')}</td>")
+        rows_html.append("<tr>" + "".join(tds) + "</tr>")
+
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>{_html.escape(titre_saison)} — Ligue de billard du Saphir</title>
+<style>
+body {{ font-family: 'Open Sans', Arial, sans-serif; color: #222; margin: 20px; }}
+h1 {{ font-family: 'Karla', Arial, sans-serif; color: #333; margin-bottom: 4px; }}
+.bar {{ height: 6px; width: 220px; background: #0097A7; margin-bottom: 18px; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 13px; }}
+thead {{ background: #0097A7; color: #fff; }}
+th, td {{ border: 1px solid #B2DFDB; padding: 8px; text-align: center; }}
+tbody tr:nth-child(odd) {{ background: #E0F7FA; }}
+.semaine-nbr {{ font-size: 20px; font-weight: bold; }}
+.date-match {{ display: block; font-weight: bold; margin-bottom: 6px; }}
+</style>
+</head>
+<body>
+<h1>Ligue de billard du Saphir — {_html.escape(titre_saison)}</h1>
+<div class="bar"></div>
+<table>
+<thead><tr><th>Semaine</th><th>Lundi</th><th>Mardi</th><th>Mercredi</th><th>Jeudi</th></tr></thead>
+<tbody>{''.join(rows_html)}</tbody>
+</table>
+</body>
+</html>"""
+
+
+def afficher_site_classique_saphir():
+    """Affiche le site classique visuellement fidèle à https://saphirbillard.com/ (100 % Streamlit)."""
+    import html as _html
+    import urllib.parse as _urlparse
+    import altair as alt
+
+    _injecter_css_site_classique_saphir()
+    cfg_comm = charger_communiques_saphir()
+    afficher_admin_discret = bool(cfg_comm.get("afficher_lien_admin_discret", True))
+    est_deja_admin = bool(st.session_state.get("est_admin", False) and st.session_state.get("authentifie", False))
+
+    # Synchronisation initiale depuis les query params (?view=site&page=...&joueur=...)
+    pages_valides = ("accueil", "classement", "equipes", "horaire", "communiques", "joueur")
+    q_page = st.query_params.get("page", "")
+    if isinstance(q_page, (list, tuple)):
+        q_page = q_page[0] if q_page else ""
+    q_page = str(q_page).strip().lower()
+
+    q_joueur = st.query_params.get("joueur", "")
+    if isinstance(q_joueur, (list, tuple)):
+        q_joueur = q_joueur[0] if q_joueur else ""
+    q_joueur = str(q_joueur).strip()
+
+    if q_page in pages_valides and st.session_state.get("_site_classique_last_qpage") != (q_page, q_joueur):
+        st.session_state["site_classique_page"] = q_page
+        if q_joueur:
+            st.session_state["site_classique_joueur"] = q_joueur
+        st.session_state["_site_classique_last_qpage"] = (q_page, q_joueur)
+
+    page_courante = st.session_state.get("site_classique_page", "accueil")
+    if page_courante not in pages_valides:
+        page_courante = "accueil"
+
+    def _naviguer_site(dest_page, dest_joueur=""):
+        st.session_state["site_classique_page"] = dest_page
+        if dest_joueur:
+            st.session_state["site_classique_joueur"] = dest_joueur
+        elif dest_page != "joueur":
+            st.session_state.pop("site_classique_joueur", None)
+        st.session_state["_site_classique_last_qpage"] = (dest_page, dest_joueur)
+        try:
+            st.query_params["view"] = "site"
+            st.query_params["page"] = dest_page
+            if dest_joueur:
+                st.query_params["joueur"] = dest_joueur
+            elif "joueur" in st.query_params:
+                del st.query_params["joueur"]
+        except Exception:
+            pass
+        st.rerun()
+
+    def _basculer_vers_volet_admin():
+        st.session_state["mode_site_classique"] = False
+        st.session_state["authentifie"] = True
+        st.session_state["est_admin"] = True
+        st.session_state["est_spectateur"] = False
+        st.session_state["mode_consultation"] = False
+        st.session_state["nav_onglet_principal"] = "⚙️ Administration"
+        for qk in ("view", "page", "joueur"):
+            try:
+                if qk in st.query_params:
+                    del st.query_params[qk]
+            except Exception:
+                pass
+        st.rerun()
+
+    def _quitter_vers_accueil_app():
+        st.session_state["mode_site_classique"] = False
+        for qk in ("view", "page", "joueur"):
+            try:
+                if qk in st.query_params:
+                    del st.query_params[qk]
+            except Exception:
+                pass
+        st.rerun()
+
+    # Ancre supérieure pour compacter les marges
+    st.markdown('<div class="saphir-classic-top-anchor" style="display:none;"></div>', unsafe_allow_html=True)
+
+    # ===== 1. BARRE DE NAVIGATION #menu (fidèle à saphirbillard.com) =====
+    nav_items = [
+        ("accueil", "Accueil"),
+        ("classement", "Classement des joueurs"),
+        ("equipes", "Classement par équipe"),
+        ("horaire", "Horaire"),
+        ("communiques", "Communiqués"),
+    ]
+    col_widths = [0.7, 1.0, 1.6, 1.65, 0.95, 1.15, 0.7] if afficher_admin_discret else [0.8, 1.0, 1.6, 1.65, 0.95, 1.15, 0.8]
+    cols_menu = st.columns(col_widths, gap="small")
+
+    with cols_menu[0]:
+        st.markdown('<span class="saphir-menu-marker" style="display:none;"></span>', unsafe_allow_html=True)
+
+    for idx_n, (slug_n, lbl_n) in enumerate(nav_items):
+        est_actif = (page_courante == slug_n) or (page_courante == "joueur" and slug_n == "classement")
+        with cols_menu[idx_n + 1]:
+            if st.button(
+                lbl_n,
+                key=f"site_classique_nav_{slug_n}",
+                type="primary" if est_actif else "secondary",
+                use_container_width=True,
+            ):
+                _naviguer_site(slug_n)
+
+    with cols_menu[-1]:
+        if afficher_admin_discret:
+            if est_deja_admin:
+                st.markdown('<div class="saphir-admin-discret-wrap">', unsafe_allow_html=True)
+                if st.button("⚙️", key="site_classique_admin_direct", help="Basculer vers le volet Administration"):
+                    _basculer_vers_volet_admin()
+                st.markdown("</div>", unsafe_allow_html=True)
+            else:
+                with st.popover("⚙️", help="Accès discret au volet Administration"):
+                    st.markdown("##### 🛡️ Accès Administration")
+                    with st.form("form_site_classique_admin_discret", clear_on_submit=True):
+                        mdp_sc = st.text_input(
+                            "Mot de passe administrateur",
+                            type="password",
+                            key="site_classique_mdp_admin",
+                            placeholder="Mot de passe...",
+                        )
+                        ok_sub_sc = st.form_submit_button("Ouvrir Administration", type="primary", use_container_width=True)
+                        if ok_sub_sc:
+                            if verifier_mot_de_passe_super_admin(mdp_sc):
+                                _basculer_vers_volet_admin()
+                            else:
+                                st.error("Mot de passe incorrect.")
+                    if st.button("← Écran d'ouverture", key="site_classique_pop_back", use_container_width=True):
+                        _quitter_vers_accueil_app()
+
+    # ===== 2. BANNIÈRE PHOTO PLEINE LARGEUR + TITRE DOUBLE FILET =====
+    hero_b64 = charger_image_saphir_base64("billardv2.jpg", max_taille=(1600, 700), fmt="JPEG", qualite=86)
+    titre_site = _html.escape(str(cfg_comm.get("titre_site") or "Ligue de billard du Saphir"))
+    hero_img_html = (
+        f'<img src="{hero_b64}" alt="Billard" class="saphir-filtered-image" />'
+        if hero_b64
+        else '<div style="height:200px;background:linear-gradient(120deg,#006064,#263238);"></div>'
+    )
+    st.markdown(
+        f"""
+        <div class="saphir-image-container">{hero_img_html}</div>
+        <div class="saphir-title-container">
+            <h1 class="saphir-title">{titre_site}</h1>
+            <div class="saphir-border-main"></div>
+            <div class="saphir-border-secondary"></div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # ===== 3. CONTENU SELON LA PAGE ACTIVE =====
+    if page_courante == "accueil":
+        img_b2 = charger_image_saphir_base64("billard2.jpg", max_taille=(900, 450), fmt="JPEG", qualite=82)
+        img_b4 = charger_image_saphir_base64("billard4.jpg", max_taille=(900, 450), fmt="JPEG", qualite=82)
+        img_b3 = charger_image_saphir_base64("billard3.jpg", max_taille=(900, 450), fmt="JPEG", qualite=82)
+        img_b5 = charger_image_saphir_base64("billard5.jpg", max_taille=(900, 450), fmt="JPEG", qualite=82)
+
+        def _card_html(img_uri, label_btn, target_slug):
+            img_tag = f'<img src="{img_uri}" alt="{_html.escape(label_btn)}" />' if img_uri else '<div style="height:220px;background:#007c8a;"></div>'
+            return (
+                f'<div class="saphir-accueil-card">'
+                f'{img_tag}'
+                f'<a href="?view=site&page={target_slug}" target="_self">{_html.escape(label_btn)}</a>'
+                f'</div>'
+            )
+
+        intro_gras = _html.escape(str(cfg_comm.get("accueil_intro_gras") or ""))
+        p1 = _html.escape(str(cfg_comm.get("accueil_p1") or ""))
+        p2 = _html.escape(str(cfg_comm.get("accueil_p2") or ""))
+        sig = _html.escape(str(cfg_comm.get("accueil_signature") or ""))
+
+        st.markdown(
+            f"""
+            <div class="saphir-page-wrapper">
+                <p><strong>{intro_gras}</strong></p>
+                <p>{p1}</p>
+                <p>{p2}</p>
+                <p><em>{sig}</em></p>
+
+                <h2 class="saphir-h2">Tout connaître sur la ligue</h2>
+
+                <div class="saphir-zone-centrale">
+                    <div class="saphir-zone-col">
+                        {_card_html(img_b2, "Classement des joueurs", "classement")}
+                        {_card_html(img_b4, "Classement des équipes", "equipes")}
+                    </div>
+                    <div class="saphir-zone-col">
+                        {_card_html(img_b3, "Horaire", "horaire")}
+                        {_card_html(img_b5, "Communiqués", "communiques")}
+                    </div>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    elif page_courante == "classement":
+        src_pref = st.session_state.get("site_classique_source_stats", "auto")
+        donnees_sc = _construire_donnees_site_classique(source_pref=src_pref)
+        joueurs_sc = donnees_sc["joueurs"]
+
+        rows_html = []
+        for r in joueurs_sc:
+            rg = r["rang"]
+            cls_rg = "top-1" if rg == 1 else ("top-2" if rg == 2 else ("top-3" if rg == 3 else ""))
+            nom_q = _urlparse.quote(r["nom"])
+            rows_html.append(
+                f'<tr>'
+                f'<td class="{cls_rg}">#{rg}</td>'
+                f'<td class="top-classement"><a href="?view=site&page=joueur&joueur={nom_q}" target="_self">{_html.escape(r["nom_affichage"])}</a></td>'
+                f'<td style="text-align:center;">{r["semaines"]}</td>'
+                f'<td class="points-asterisk" style="text-align:center;">{r["points"]}</td>'
+                f'<td style="text-align:center;">{r["moyenne"]:.3f}</td>'
+                f'</tr>'
+            )
+
+        table_html = (
+            f"""
+            <div class="saphir-page-wrapper">
+                <div class="saphir-tx-billard">
+                    <h2 class="saphir-h2">Classement des joueurs</h2>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Rang</th>
+                                <th class="joueur-td">Joueur</th>
+                                <th style="text-align:center;">#&nbsp;Sem.</th>
+                                <th style="text-align:center;">Points</th>
+                                <th style="text-align:center;">Moyenne</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {''.join(rows_html) if rows_html else '<tr><td colspan="5" style="text-align:center;">Aucun joueur enregistré pour le moment.</td></tr>'}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            """
+        )
+        st.markdown(table_html, unsafe_allow_html=True)
+
+        # Contrôles discrets centrés (Fiche rapide + choix de source si les deux existent)
+        with st.container():
+            st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+            c_cl1, c_cl2 = st.columns([2.2, 1.5])
+            with c_cl1:
+                noms_fiches = ["— Consulter une fiche individuelle —"] + [r["nom"] for r in joueurs_sc]
+                sel_fiche = st.selectbox(
+                    "Fiche individuelle",
+                    noms_fiches,
+                    index=0,
+                    key="site_classique_sel_fiche_rapide",
+                    label_visibility="collapsed",
+                )
+                if sel_fiche and sel_fiche != noms_fiches[0]:
+                    _naviguer_site("joueur", sel_fiche)
+            with c_cl2:
+                if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
+                    opts_src = ["Cumulatif officiel (CSV)", f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)"]
+                    idx_src = 0 if donnees_sc["source_effective"] == "csv" else 1
+                    ch_src = st.selectbox(
+                        "Source stats",
+                        opts_src,
+                        index=idx_src,
+                        key="site_classique_src_cls_j",
+                        label_visibility="collapsed",
+                    )
+                    nv_pref = "csv" if ch_src == opts_src[0] else "matchs"
+                    if nv_pref != donnees_sc["source_effective"]:
+                        st.session_state["site_classique_source_stats"] = nv_pref
+                        st.rerun()
+
+    elif page_courante == "joueur":
+        src_pref = st.session_state.get("site_classique_source_stats", "auto")
+        donnees_sc = _construire_donnees_site_classique(source_pref=src_pref)
+        joueurs_sc = donnees_sc["joueurs"]
+        cible_nom = str(st.session_state.get("site_classique_joueur") or "").strip()
+        j_obj = next(
+            (r for r in joueurs_sc if normaliser_nom_joueur(r["nom"]) == normaliser_nom_joueur(cible_nom)),
+            joueurs_sc[0] if joueurs_sc else None,
+        )
+
+        if not j_obj:
+            st.markdown('<div class="saphir-page-wrapper"><p>Aucune fiche joueur disponible.</p></div>', unsafe_allow_html=True)
+        else:
+            parts_n = j_obj["nom"].split()
+            initiales = "".join(p[0].upper() for p in parts_n[:2]) if parts_n else "?"
+            eq_j = j_obj.get("equipe") or "—"
+            logo_eq_b64 = charger_logo_equipe_base64(eq_j, max_taille=(260, 260)) if eq_j != "—" else ""
+            watermark_html = f'<div class="saphir-player-team-bg"><img src="{logo_eq_b64}" alt="" /></div>' if logo_eq_b64 else ""
+            statut_cls = "actif" if j_obj.get("actif", True) else "inactif"
+            rg_suffix = "er" if j_obj["rang"] == 1 else "ème"
+
+            en_bref_items = [f"Fier membre de l'équipe <b>{_html.escape(eq_j)}</b>"]
+            if j_obj.get("nb_24pts", 0) > 0:
+                en_bref_items.append(f"<b>{j_obj['nb_24pts']} fois</b> 24 points dans l'historique enregistré")
+            if j_obj.get("nb_8pts", 0) > 0:
+                en_bref_items.append(f"<b>{j_obj['nb_8pts']}</b> manches de 8 points enregistrées")
+            if j_obj.get("semaines", 0) > 0:
+                en_bref_items.append(f"<b>{j_obj['semaines']} semaine(s)</b> jouée(s) — total de <b>{j_obj['points']} points</b>")
+
+            # Coéquipiers affiliés
+            affilies = [
+                r for r in joueurs_sc
+                if eq_j != "—"
+                and normaliser_nom_joueur(r["equipe"]) == normaliser_nom_joueur(eq_j)
+                and normaliser_nom_joueur(r["nom"]) != normaliser_nom_joueur(j_obj["nom"])
+            ]
+            affilies_html = ""
+            if affilies:
+                cards_aff = []
+                for af in affilies:
+                    p_af = af["nom"].split()
+                    init_af = "".join(p[0].upper() for p in p_af[:2]) if p_af else "?"
+                    nom_af_q = _urlparse.quote(af["nom"])
+                    suf_af = "er" if af["rang"] == 1 else "ème"
+                    cards_aff.append(
+                        f'<a class="saphir-affilie-item" href="?view=site&page=joueur&joueur={nom_af_q}" target="_self">'
+                        f'<div class="saphir-affilie-avatar">{_html.escape(init_af)}</div>'
+                        f'<div class="saphir-affilie-nom">{_html.escape(af["nom"])}</div>'
+                        f'<div class="saphir-affilie-pos">{af["rang"]}{suf_af} au classement</div>'
+                        f'</a>'
+                    )
+                affilies_html = f'<h2 class="saphir-h2">Joueurs affiliés</h2><div class="saphir-affilies-row">{"".join(cards_aff)}</div>'
+
+            # Prochains matchs de son équipe depuis l'horaire
+            matchs_equipe_html = ""
+            matchs_trouves = []
+            for row_h in (donnees_sc.get("horaire") or []):
+                if not isinstance(row_h, list) or len(row_h) < 2:
+                    continue
+                sem_h = str(row_h[0] or "").strip()
+                for cell_h in row_h[1:]:
+                    info_h = parser_ligne_horaire_match(str(cell_h or ""))
+                    if info_h and eq_j != "—":
+                        rec_h = str(info_h.get("receveur") or "")
+                        vis_h = str(info_h.get("visiteur") or "")
+                        if normaliser_nom_joueur(eq_j) in (normaliser_nom_joueur(rec_h), normaliser_nom_joueur(vis_h)):
+                            d_h = _formater_date_horaire_classique(info_h)
+                            matchs_trouves.append(f"📅 <b>{_html.escape(sem_h)}</b> — {_html.escape(d_h)} : <b>{_html.escape(rec_h)}</b> vs <b>{_html.escape(vis_h)}</b>")
+            if matchs_trouves:
+                matchs_equipe_html = (
+                    '<h2 class="saphir-h2">Matchs à l\'horaire</h2>'
+                    + "".join(f'<div class="saphir-match-info">{m_l}</div>' for m_l in matchs_trouves[:8])
+                )
+
+            st.markdown(
+                f"""
+                <div class="saphir-page-wrapper">
+                    <div class="saphir-tx-billard">
+                        <h2 class="saphir-h2">{_html.escape(j_obj['nom'])} - Fiche individuelle</h2>
+                        <div class="saphir-player-card">
+                            <div class="saphir-photo-section">
+                                <div class="saphir-photo-initials">{_html.escape(initiales)}</div>
+                                <div class="saphir-photo-sub">Équipe {_html.escape(eq_j)}</div>
+                            </div>
+                            <div class="saphir-colored-border"></div>
+                            <div class="saphir-info-section">
+                                <div class="saphir-status-banner {statut_cls}"></div>
+                                {watermark_html}
+                                <div class="saphir-player-info">
+                                    <div class="saphir-player-meta">{j_obj['rang']}{rg_suffix} au classement actuel</div>
+                                    <div class="saphir-player-name">{_html.escape(j_obj['nom'])}</div>
+                                    <div class="saphir-player-draft">Saison active : {donnees_sc['num_saison']}</div>
+                                    <div class="saphir-player-enbref">En bref</div>
+                                    <ul class="saphir-tri-list">
+                                        {''.join(f'<li>{it}</li>' for it in en_bref_items)}
+                                    </ul>
+                                </div>
+                                <div class="saphir-player-droite">
+                                    <div class="saphir-player-moyenne">{j_obj['moyenne']:.3f}</div>
+                                    <span style="color:#37474F;font-size:15px;">{j_obj['points']} sur {j_obj['max_points']}</span>
+                                </div>
+                            </div>
+                        </div>
+                        {matchs_equipe_html}
+                        {affilies_html}
+                    </div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+            # Graphique de progression si le joueur a des matchs détaillés dans historique_matchs.json
+            synth_j = j_obj.get("matchs_synthese") or {}
+            if synth_j:
+                pts_series = []
+                for idx_s, (_, ms_val) in enumerate(synth_j.items(), 1):
+                    if isinstance(ms_val, dict):
+                        pts_series.append({
+                            "Match": f"M{idx_s}",
+                            "Points": int(ms_val.get("pts", 0) or 0),
+                        })
+                if pts_series:
+                    with st.container():
+                        st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+                        df_j_chart = pd.DataFrame(pts_series)
+                        chart_j = (
+                            alt.Chart(df_j_chart)
+                            .mark_line(point=alt.OverlayMarkDef(color="#0097A7", size=70), color="#0097A7", strokeWidth=3)
+                            .encode(
+                                x=alt.X("Match:N", sort=None, title="Matchs enregistrés"),
+                                y=alt.Y("Points:Q", scale=alt.Scale(domain=[0, 24]), title="Points (sur 24)"),
+                                tooltip=["Match", "Points"],
+                            )
+                            .properties(height=240)
+                        )
+                        st.altair_chart(chart_j, use_container_width=True)
+
+        with st.container():
+            st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+            if st.button("← Retour vers le classement des joueurs", key="site_classique_retour_cls"):
+                _naviguer_site("classement")
+
+    elif page_courante == "equipes":
+        src_pref = st.session_state.get("site_classique_source_stats", "auto")
+        donnees_sc = _construire_donnees_site_classique(source_pref=src_pref)
+        equipes_sc = donnees_sc["equipes"]
+
+        rows_eq = []
+        for eq_r in equipes_sc:
+            rg = eq_r["rang"]
+            cls_rg = "top-1" if rg == 1 else ("top-2" if rg == 2 else ("top-3" if rg == 3 else ""))
+            logo_b64 = charger_logo_equipe_base64(eq_r["equipe"], max_taille=(120, 120))
+            img_eq_html = f'<img src="{logo_b64}" alt="{_html.escape(eq_r["equipe"])}" />' if logo_b64 else '<div style="width:68px;height:68px;border-radius:50%;background:#0097A7;color:#fff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:22px;">' + _html.escape(eq_r["equipe"][:2].upper()) + '</div>'
+            membres_txt = ", ".join(eq_r["membres"]) if eq_r["membres"] else "Composition à venir"
+            rows_eq.append(
+                f'<tr>'
+                f'<td class="{cls_rg}">#{rg}</td>'
+                f'<td>'
+                f'  <div class="equipe-info">'
+                f'    <div>{img_eq_html}</div>'
+                f'    <div class="equipe-joueurs">'
+                f'      <span class="equipe-nom">{_html.escape(eq_r["equipe"])}</span>'
+                f'      <span class="equipe-liste">({_html.escape(membres_txt)})</span>'
+                f'    </div>'
+                f'  </div>'
+                f'</td>'
+                f'<td class="points-asterisk" style="text-align:center;font-size:17px;">{eq_r["points"]}</td>'
+                f'</tr>'
+            )
+
+        st.markdown(
+            f"""
+            <div class="saphir-page-wrapper">
+                <div class="saphir-tx-billard">
+                    <h2 class="saphir-h2">Classement des équipes</h2>
+                    <table>
+                        <thead>
+                            <tr>
+                                <th>Rang</th>
+                                <th class="joueur-td">Équipe</th>
+                                <th style="text-align:center;">Points</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {''.join(rows_eq) if rows_eq else '<tr><td colspan="3" style="text-align:center;">Aucune équipe configurée.</td></tr>'}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
+            with st.container():
+                st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+                _, col_src_eq = st.columns([2.2, 1.5])
+                with col_src_eq:
+                    opts_src = ["Cumulatif officiel (CSV)", f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)"]
+                    idx_src = 0 if donnees_sc["source_effective"] == "csv" else 1
+                    ch_src = st.selectbox(
+                        "Source stats équipes",
+                        opts_src,
+                        index=idx_src,
+                        key="site_classique_src_cls_eq",
+                        label_visibility="collapsed",
+                    )
+                    nv_pref = "csv" if ch_src == opts_src[0] else "matchs"
+                    if nv_pref != donnees_sc["source_effective"]:
+                        st.session_state["site_classique_source_stats"] = nv_pref
+                        st.rerun()
+
+    elif page_courante == "horaire":
+        donnees_sc = _construire_donnees_site_classique()
+        lignes_h = donnees_sc["horaire"]
+        equipes_noms_h = sorted({e["equipe"] for e in donnees_sc["equipes"] if e.get("equipe")})
+
+        with st.container():
+            st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+            c_h1, c_h2, c_h3 = st.columns([1.8, 1.4, 0.9])
+            with c_h1:
+                st.markdown(f'<h2 class="saphir-h2" style="margin-top:8px !important;">Horaire — Saison {donnees_sc["num_saison"]}</h2>', unsafe_allow_html=True)
+            with c_h2:
+                st.write("")
+                eq_hl = st.selectbox(
+                    "Mettre une équipe en surbrillance",
+                    ["— Toutes les équipes —"] + equipes_noms_h,
+                    index=0,
+                    key="site_classique_horaire_hl",
+                    label_visibility="collapsed",
+                )
+            with c_h3:
+                st.write("")
+                html_print_h = json.dumps(_generer_html_imprimable_horaire_classique(lignes_h, f"Horaire Saison {donnees_sc['num_saison']}"))
+                st.components.v1.html(
+                    f"""
+                    <button onclick="imprimerHoraireSaphir()" style="width:100%;height:38px;background:#0097A7;color:#fff;border:none;border-radius:6px;font-family:'Open Sans',sans-serif;font-size:14px;font-weight:600;cursor:pointer;">
+                        🖨️ Imprimer
+                    </button>
+                    <script>
+                    function imprimerHoraireSaphir() {{
+                        var w = window.open('', '_blank');
+                        w.document.open();
+                        w.document.write({html_print_h});
+                        w.document.close();
+                        w.focus();
+                        setTimeout(function() {{ w.print(); }}, 250);
+                    }}
+                    </script>
+                    """,
+                    height=44,
+                )
+
+        eq_hl_norm = normaliser_nom_joueur(eq_hl) if eq_hl and eq_hl != "— Toutes les équipes —" else ""
+        lignes_valides = [r for r in (lignes_h or []) if isinstance(r, list) and len(r) >= 2]
+
+        rows_h_html = []
+        for row_h in lignes_valides:
+            sem_txt = str(row_h[0] or "").strip()
+            m_num = re.search(r"(\d+)", sem_txt)
+            sem_html = (
+                f'<div class="semaine-nbr">{_html.escape(m_num.group(1))}</div><div style="font-size:12px;color:#455A64;">Semaine</div>'
+                if m_num
+                else _html.escape(sem_txt)
+            )
+            tds = [f"<td>{sem_html}</td>"]
+            for cell_h in row_h[1:5]:
+                txt_c = str(cell_h or "").strip()
+                info_m = parser_ligne_horaire_match(txt_c) if txt_c and txt_c != "—" else None
+                if info_m:
+                    d_lbl = _html.escape(_formater_date_horaire_classique(info_m))
+                    rec_lbl = str(info_m.get("receveur") or "")
+                    vis_lbl = str(info_m.get("visiteur") or "")
+                    cls_r = " highlight" if (eq_hl_norm and normaliser_nom_joueur(rec_lbl) == eq_hl_norm) else ""
+                    cls_v = " highlight" if (eq_hl_norm and normaliser_nom_joueur(vis_lbl) == eq_hl_norm) else ""
+                    tds.append(
+                        f'<td>'
+                        f'<span class="date-match">{d_lbl}</span>'
+                        f'<div class="equipe-match">'
+                        f'<span class="equipe-badge{cls_r}">{_html.escape(rec_lbl)}</span><br/>'
+                        f'<span style="font-size:12px;color:#607D8B;">vs</span><br/>'
+                        f'<span class="equipe-badge{cls_v}">{_html.escape(vis_lbl)}</span>'
+                        f'</div>'
+                        f'</td>'
+                    )
+                else:
+                    tds.append(f'<td>{_html.escape(txt_c or "—")}</td>')
+            rows_h_html.append("<tr>" + "".join(tds) + "</tr>")
+
+        st.markdown(
+            f"""
+            <div class="saphir-page-wrapper" style="padding-top:0;">
+                <div class="saphir-tx-billard">
+                    <table class="saphir-horaire">
+                        <thead>
+                            <tr>
+                                <th>Semaine</th>
+                                <th>Lundi</th>
+                                <th>Mardi</th>
+                                <th>Mercredi</th>
+                                <th>Jeudi</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {''.join(rows_h_html) if rows_h_html else '<tr><td colspan="5" style="text-align:center;padding:24px;">Aucun horaire de saison disponible pour le moment.</td></tr>'}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    elif page_courante == "communiques":
+        reg_titre = _html.escape(str(cfg_comm.get("reglement_titre") or "Jeu du 8 - Règlement de notre Ligue"))
+        reg_url = _html.escape(str(cfg_comm.get("reglement_url") or ""))
+        reg_maj = _html.escape(str(cfg_comm.get("reglement_maj") or ""))
+        wpa_intro = _html.escape(str(cfg_comm.get("wpa_intro") or ""))
+        wpa_note = _html.escape(str(cfg_comm.get("wpa_note") or ""))
+        wpa_prev = _html.escape(str(cfg_comm.get("wpa_prevalence") or ""))
+
+        wpa_liens_html = []
+        for l_item in (cfg_comm.get("wpa_liens") or []):
+            if isinstance(l_item, dict) and l_item.get("titre") and l_item.get("url"):
+                wpa_liens_html.append(
+                    f'<li><a href="{_html.escape(str(l_item["url"]))}" target="_blank" rel="noreferrer">{_html.escape(str(l_item["titre"]))}</a></li>'
+                )
+
+        annonces_html = ""
+        annonces_list = [a for a in (cfg_comm.get("annonces") or []) if isinstance(a, dict) and (a.get("titre") or a.get("texte"))]
+        if annonces_list:
+            blocs_a = []
+            for a_it in annonces_list:
+                t_a = _html.escape(str(a_it.get("titre") or "Annonce"))
+                d_a = _html.escape(str(a_it.get("date") or ""))
+                txt_a = _html.escape(str(a_it.get("texte") or "")).replace("\n", "<br/>")
+                badge_d = f' <span style="font-size:13px;color:#607D8B;font-weight:400;">({d_a})</span>' if d_a else ""
+                blocs_a.append(f'<li><strong>{t_a}</strong>{badge_d}<br/><span>{txt_a}</span></li>')
+            annonces_html = f'<h2 class="saphir-h2">Communiqués de la Ligue</h2><ul class="saphir-tri-list">{"".join(blocs_a)}</ul>'
+
+        reg_link_html = (
+            f'<a href="{reg_url}" target="_blank" rel="noreferrer">{reg_titre}</a>'
+            if reg_url
+            else f'<strong>{reg_titre}</strong>'
+        )
+        maj_html = f'&nbsp;<em>({reg_maj})</em>' if reg_maj else ""
+
+        st.markdown(
+            f"""
+            <div class="saphir-page-wrapper">
+                {annonces_html}
+                <h2 class="saphir-h2">Règlement</h2>
+                <ul class="saphir-tri-list">
+                    <li>{reg_link_html}{maj_html}</li>
+                </ul>
+
+                <h2 class="saphir-h2">Informations en dehors de notre Ligue</h2>
+                <p>{wpa_intro}</p>
+                <p><strong>Note : </strong>{wpa_note}</p>
+                <p>👉 <em>{wpa_prev}</em></p>
+                <ul class="saphir-tri-list">
+                    {''.join(wpa_liens_html)}
+                </ul>
+            </div>
+            """,
+            unsafe_allow_html=True,
+        )
+
+    # ===== 4. PIED DE PAGE DISCRET =====
+    st.markdown(
+        f"""
+        <div class="saphir-classic-footer">
+            <span>🎱 {titre_site} — Site classique</span>
+            <span style="opacity:0.75;">Données synchronisées en temps réel</span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+    with st.container():
+        st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+        col_f1, col_f2, col_f3 = st.columns([2.2, 1.0, 1.0])
+        with col_f2:
+            if st.button("← Écran d'ouverture", key="site_classique_footer_home", use_container_width=True):
+                _quitter_vers_accueil_app()
+        with col_f3:
+            if afficher_admin_discret and est_deja_admin:
+                if st.button("⚙️ Volet Admin", key="site_classique_footer_admin", use_container_width=True):
+                    _basculer_vers_volet_admin()
+
+
+def _afficher_admin_site_classique():
+    """Interface d'administration optionnelle pour le texte d'accueil et les communiqués du Site classique."""
+    st.markdown("#### 🌐 Configuration du Site classique (style saphirbillard.com)")
+    st.caption(
+        "Personnalisez le texte de la page d'accueil, les communiqués de la ligue et l'affichage "
+        "du bouton discret permettant de basculer vers le volet Administration."
+    )
+
+    cfg = charger_communiques_saphir()
+    with st.form("form_admin_site_classique"):
+        c_sc1, c_sc2 = st.columns([2, 1])
+        with c_sc1:
+            titre_s = st.text_input("Titre principal du site", value=str(cfg.get("titre_site") or ""))
+        with c_sc2:
+            st.write("")
+            aff_adm = st.checkbox(
+                "Afficher l'accès discret ⚙️ Admin",
+                value=bool(cfg.get("afficher_lien_admin_discret", True)),
+                help="Affiche une petite icône ⚙️ discrète à droite de la barre de menu du site classique.",
+            )
+
+        intro_g = st.text_area("Paragraphe d'accueil (en gras)", value=str(cfg.get("accueil_intro_gras") or ""), height=75)
+        p1_s = st.text_area("Paragraphe 2", value=str(cfg.get("accueil_p1") or ""), height=70)
+        p2_s = st.text_area("Paragraphe 3", value=str(cfg.get("accueil_p2") or ""), height=70)
+        sig_s = st.text_input("Phrase de conclusion (italique)", value=str(cfg.get("accueil_signature") or ""))
+
+        st.markdown("##### 📜 Lien vers le règlement de la ligue")
+        c_rg1, c_rg2, c_rg3 = st.columns([1.4, 2.0, 1.1])
+        with c_rg1:
+            reg_t = st.text_input("Libellé du lien", value=str(cfg.get("reglement_titre") or ""))
+        with c_rg2:
+            reg_u = st.text_input("URL du PDF", value=str(cfg.get("reglement_url") or ""))
+        with c_rg3:
+            reg_m = st.text_input("Mention de mise à jour", value=str(cfg.get("reglement_maj") or ""))
+
+        if st.form_submit_button("💾 Enregistrer les paramètres du site classique", type="primary", use_container_width=True):
+            cfg["titre_site"] = titre_s.strip() or "Ligue de billard du Saphir"
+            cfg["afficher_lien_admin_discret"] = bool(aff_adm)
+            cfg["accueil_intro_gras"] = intro_g.strip()
+            cfg["accueil_p1"] = p1_s.strip()
+            cfg["accueil_p2"] = p2_s.strip()
+            cfg["accueil_signature"] = sig_s.strip()
+            cfg["reglement_titre"] = reg_t.strip()
+            cfg["reglement_url"] = reg_u.strip()
+            cfg["reglement_maj"] = reg_m.strip()
+            if sauvegarder_communiques_saphir(cfg):
+                st.success("✅ Paramètres du site classique enregistrés !")
+                st.rerun()
+            else:
+                st.error("Erreur lors de la sauvegarde de communiques_saphir.json.")
+
+    st.divider()
+    st.markdown("##### 📢 Communiqués / Annonces de la ligue")
+    annonces = list(cfg.get("annonces") or [])
+    with st.form("form_ajout_communique_saphir", clear_on_submit=True):
+        c_na1, c_na2 = st.columns([2, 1])
+        with c_na1:
+            nv_titre_a = st.text_input("Titre du communiqué", placeholder="Ex. : Inscription au tournoi d'hiver")
+        with c_na2:
+            nv_date_a = st.text_input("Date", value=datetime.now().strftime("%d/%m/%Y"))
+        nv_texte_a = st.text_area("Message", height=80, placeholder="Détails du communiqué...")
+        if st.form_submit_button("➕ Publier ce communiqué", use_container_width=True):
+            if nv_titre_a.strip() or nv_texte_a.strip():
+                annonces.insert(0, {"titre": nv_titre_a.strip(), "date": nv_date_a.strip(), "texte": nv_texte_a.strip()})
+                cfg["annonces"] = annonces
+                if sauvegarder_communiques_saphir(cfg):
+                    st.success("✅ Communiqué publié sur le site classique !")
+                    st.rerun()
+            else:
+                st.warning("Veuillez saisir au moins un titre ou un message.")
+
+    if annonces:
+        for idx_a, an_it in enumerate(annonces):
+            ca1, ca2 = st.columns([4, 1])
+            with ca1:
+                st.markdown(f"**{an_it.get('titre', 'Annonce')}** *({an_it.get('date', '')})* — {an_it.get('texte', '')}")
+            with ca2:
+                if st.button("🗑️ Supprimer", key=f"btn_del_comm_{idx_a}", use_container_width=True):
+                    annonces.pop(idx_a)
+                    cfg["annonces"] = annonces
+                    sauvegarder_communiques_saphir(cfg)
+                    st.rerun()
+
+
+# ==============================================================================
 
 # MODE TÉLÉVISEUR / CASTING TV (Plein écran & Rafraîchissement automatique)
 
@@ -38856,6 +40719,17 @@ if est_vue_tv:
     st.stop()
 
 
+est_vue_site_classique = (
+    st.session_state.get("mode_site_classique", False)
+    or (str(_q_view).strip().lower() == "site")
+)
+
+if est_vue_site_classique:
+    st.session_state["mode_site_classique"] = True
+    afficher_site_classique_saphir()
+    st.stop()
+
+
 if traiter_lien_approbation_courriel():
 
     st.stop()
@@ -38881,6 +40755,36 @@ if not est_connecte and not est_spectateur:
             avec_ball=False,
             compact=True,
         )
+
+        with st.container(border=True):
+
+            st.markdown("### 🌐 Site classique (Style saphirbillard.com)")
+
+            st.caption("Ouvre la présentation visuelle fidèle au site officiel (Accueil, Classement des joueurs, Classement par équipe, Horaire, Communiqués) avec basculement discret optionnel vers le volet Administration.")
+
+            if st.button("🌐 Ouvrir le site classique", type="primary", use_container_width=True, key="btn_open_site_classique_accueil"):
+
+                st.session_state["mode_site_classique"] = True
+
+                st.session_state["site_classique_page"] = "accueil"
+
+                try:
+
+                    st.query_params["view"] = "site"
+
+                    st.query_params["page"] = "accueil"
+
+                except Exception:
+
+                    pass
+
+                st.rerun()
+
+
+
+        st.markdown("<div style='text-align:center; font-weight:bold; margin: 16px 0;'>OU</div>", unsafe_allow_html=True)
+
+
 
         with st.container(border=True):
 
@@ -48128,13 +50032,14 @@ def _afficher_admin_securite():
 
 
 def _afficher_admin_avance():
-    """Regroupe les onglets avancés d'administration (réinitialisation saison, sauvegardes, API, SMTP, sécurité)."""
-    tab_saison, tab_export, tab_api_saphir, tab_smtp, tab_secu = st.tabs([
+    """Regroupe les onglets avancés d'administration (réinitialisation saison, sauvegardes, API, SMTP, sécurité, site classique)."""
+    tab_saison, tab_export, tab_api_saphir, tab_smtp, tab_secu, tab_site_cl = st.tabs([
         "🚨 Réinitialiser saison",
         "💾 Sauvegardes",
         "🌐 Test POST Saphir",
         "📧 SMTP",
         "🔑 Sécurité",
+        "🌐 Site classique",
     ])
 
     with tab_saison:
@@ -48152,11 +50057,26 @@ def _afficher_admin_avance():
     with tab_secu:
         _afficher_admin_securite()
 
+    with tab_site_cl:
+        _afficher_admin_site_classique()
+
 
 if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
     if True:
 
-        st.markdown("### ⚙️ Espace Administration de la Ligue")
+        c_adm_hdr1, c_adm_hdr2 = st.columns([3.2, 1.1])
+        with c_adm_hdr1:
+            st.markdown("### ⚙️ Espace Administration de la Ligue")
+        with c_adm_hdr2:
+            if st.button("🌐 Voir le site classique", key="btn_admin_vers_site_classique", use_container_width=True, help="Basculer vers le site classique (votre session administrateur reste active)"):
+                st.session_state["mode_site_classique"] = True
+                st.session_state["site_classique_page"] = "accueil"
+                try:
+                    st.query_params["view"] = "site"
+                    st.query_params["page"] = "accueil"
+                except Exception:
+                    pass
+                st.rerun()
 
         st.caption(
             "Suivez l'ordre des 4 étapes pour préparer une saison (**1️⃣ Joueurs inscrits → 2️⃣ Formation des équipes → "
