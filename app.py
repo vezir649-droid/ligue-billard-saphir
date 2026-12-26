@@ -15919,9 +15919,10 @@ def afficher_vue_scanner_feuille_match(label_direct):
 
 def initialiser_donnees_saphir_au_demarrage():
 
-    """Au démarrage de l'application, applique immédiatement le match du jour selon l'horaire
+    """Au démarrage de l'application, applique immédiatement le match du jour selon l'horaire local.
 
-    et synchronise silencieusement les données depuis saphirbillard.com en arrière-plan."""
+    La synchronisation des statistiques depuis saphirbillard.com s'effectue désormais uniquement à la demande
+    depuis le volet Administration afin de préserver l'autonomie des données gérées par app.py."""
 
     today_key = datetime.today().strftime("%Y-%m-%d")
 
@@ -15939,51 +15940,7 @@ def initialiser_donnees_saphir_au_demarrage():
 
                 appliquer_match_du_jour(rencontre, forcer=True)
 
-
-
-    if st.session_state.get("saphir_demarrage_effectue", False):
-
-        return
-
     st.session_state["saphir_demarrage_effectue"] = True
-
-
-
-    def _sync_bg():
-
-        try:
-
-            donnees = extraire_donnees_saphirbillard()
-
-            if donnees and donnees.get("succes"):
-
-                sauvegarder_joueurs_stats_csv(donnees.get("joueurs", []), donnees.get("equipes", []))
-
-                eq_dict = {e["equipe"]: e["joueurs"] for e in donnees.get("equipes", []) if e.get("equipe") and e.get("joueurs")}
-
-                if eq_dict and not os.path.exists(JOUEURS_FILE) and not os.path.exists(EQUIPES_CSV_FILE):
-
-                    sauvegarder_equipes_csv(eq_dict)
-
-                horaire_ext = donnees.get("horaire") or []
-                horaire_valide = any(
-                    isinstance(r_h, list) and len(r_h) >= 2 and any(parser_ligne_horaire_match(str(c_h or "")) for c_h in r_h[1:])
-                    for r_h in horaire_ext
-                )
-                if horaire_valide:
-                    sauvegarder_horaire_json(horaire_ext)
-
-        except Exception:
-
-            pass
-
-
-
-    import threading
-
-    t = threading.Thread(target=_sync_bg, daemon=True)
-
-    t.start()
 
 
 
@@ -38870,7 +38827,7 @@ def _communiques_saphir_defaut():
         ),
         "accueil_signature": "On ne garantit pas les victoires, mais on garantit les horaires.",
         "reglement_titre": "Jeu du 8 - Règlement de notre Ligue",
-        "reglement_url": "https://saphirbillard.com/fileadmin/documents/reglements_jeu_8_billard.pdf",
+        "reglement_url": "app/static/documents/reglements_jeu_8_billard.pdf",
         "reglement_maj": "mis à jour le 18 septembre 2025",
         "wpa_intro": (
             "Pour votre culture personnelle, le 15 septembre 2025, les règles spécifiques à chaque jeu, "
@@ -39777,12 +39734,12 @@ def _construire_donnees_site_classique(source_pref="auto"):
     a_donnees_hist = any(int(v.get("total_pts", 0) or 0) > 0 for v in stats_joueurs.values())
     a_donnees_csv = len(csv_uniques) > 0 and max_sem_csv > 0
 
-    if source_pref == "matchs" and a_donnees_hist:
-        source_effective = "matchs"
-    elif source_pref == "csv" and a_donnees_csv:
+    if source_pref == "csv" and a_donnees_csv:
         source_effective = "csv"
+    elif source_pref == "matchs" and a_donnees_hist:
+        source_effective = "matchs"
     else:
-        source_effective = "csv" if (a_donnees_csv and max_sem_csv > max_sem_hist) else ("matchs" if a_donnees_hist else "csv")
+        source_effective = "matchs" if a_donnees_hist else "csv"
 
     # 1. Construction du classement individuel
     joueurs_rows = []
@@ -40225,8 +40182,8 @@ def afficher_site_classique_saphir():
                     _naviguer_site("joueur", sel_fiche)
             with c_cl2:
                 if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
-                    opts_src = ["Cumulatif officiel (CSV)", f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)"]
-                    idx_src = 0 if donnees_sc["source_effective"] == "csv" else 1
+                    opts_src = [f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)", "Stats importées (joueurs_stats.csv)"]
+                    idx_src = 0 if donnees_sc["source_effective"] == "matchs" else 1
                     ch_src = st.selectbox(
                         "Source stats",
                         opts_src,
@@ -40234,7 +40191,7 @@ def afficher_site_classique_saphir():
                         key="site_classique_src_cls_j",
                         label_visibility="collapsed",
                     )
-                    nv_pref = "csv" if ch_src == opts_src[0] else "matchs"
+                    nv_pref = "matchs" if ch_src == opts_src[0] else "csv"
                     if nv_pref != donnees_sc["source_effective"]:
                         st.session_state["site_classique_source_stats"] = nv_pref
                         st.rerun()
@@ -40435,8 +40392,8 @@ def afficher_site_classique_saphir():
                 st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
                 _, col_src_eq = st.columns([2.2, 1.5])
                 with col_src_eq:
-                    opts_src = ["Cumulatif officiel (CSV)", f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)"]
-                    idx_src = 0 if donnees_sc["source_effective"] == "csv" else 1
+                    opts_src = [f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)", "Stats importées (joueurs_stats.csv)"]
+                    idx_src = 0 if donnees_sc["source_effective"] == "matchs" else 1
                     ch_src = st.selectbox(
                         "Source stats équipes",
                         opts_src,
@@ -40444,7 +40401,7 @@ def afficher_site_classique_saphir():
                         key="site_classique_src_cls_eq",
                         label_visibility="collapsed",
                     )
-                    nv_pref = "csv" if ch_src == opts_src[0] else "matchs"
+                    nv_pref = "matchs" if ch_src == opts_src[0] else "csv"
                     if nv_pref != donnees_sc["source_effective"]:
                         st.session_state["site_classique_source_stats"] = nv_pref
                         st.rerun()
@@ -40576,6 +40533,14 @@ def afficher_site_classique_saphir():
                 blocs_a.append(f'<li><strong>{t_a}</strong>{badge_d}<br/><span>{txt_a}</span></li>')
             annonces_html = f'<h2 class="saphir-h2">Communiqués de la Ligue</h2><ul class="saphir-tri-list">{"".join(blocs_a)}</ul>'
 
+        reg_url_brut = str(cfg_comm.get("reglement_url") or "").strip()
+        pdf_local_rel = os.path.join("static", "documents", "reglements_jeu_8_billard.pdf")
+        if os.path.isfile(os.path.join(BASE_DIR, pdf_local_rel)) and (
+            not reg_url_brut or "saphirbillard.com/fileadmin/documents/reglements_jeu_8_billard.pdf" in reg_url_brut
+        ):
+            reg_url_brut = "app/static/documents/reglements_jeu_8_billard.pdf"
+        reg_url = _html.escape(reg_url_brut)
+
         reg_link_html = (
             f'<a href="{reg_url}" target="_blank" rel="noreferrer">{reg_titre}</a>'
             if reg_url
@@ -40673,6 +40638,58 @@ def _afficher_admin_site_classique():
                 st.rerun()
             else:
                 st.error("Erreur lors de la sauvegarde de communiques_saphir.json.")
+
+    st.divider()
+    st.markdown("##### 📥 Charger les statistiques depuis le site officiel (`saphirbillard.com`)")
+    st.caption(
+        "L'application fonctionne désormais de manière 100 % autonome sur ses propres données (`historique_matchs.json` et PostgreSQL). "
+        "Utilisez ce bouton à la demande si vous souhaitez importer manuellement les statistiques publiées sur `https://saphirbillard.com`."
+    )
+    c_imp1, c_imp2, c_imp3 = st.columns(3)
+    with c_imp1:
+        imp_stats_j = st.checkbox("Stats joueurs (`joueurs_stats.csv`)", value=True, key="adm_saphir_imp_stats")
+    with c_imp2:
+        imp_eq_csv = st.checkbox("Équipes (`equipes-saphir.csv`)", value=False, key="adm_saphir_imp_eq")
+    with c_imp3:
+        imp_hor_json = st.checkbox("Horaire (`horaire_saphir.json`)", value=False, key="adm_saphir_imp_hor")
+
+    if st.button("🌐 Charger les stats depuis le site officiel", type="secondary", use_container_width=True, key="btn_adm_import_saphir_officiel"):
+        with st.spinner("Extraction des données depuis https://saphirbillard.com ..."):
+            donnees_ext = extraire_donnees_saphirbillard()
+        if donnees_ext and donnees_ext.get("succes"):
+            actions_imp = []
+            j_ext = donnees_ext.get("joueurs", []) or []
+            eq_ext = donnees_ext.get("equipes", []) or []
+            if imp_stats_j and j_ext:
+                sauvegarder_joueurs_stats_csv(j_ext, eq_ext)
+                actions_imp.append(f"{len(j_ext)} joueur(s) dans `joueurs_stats.csv`")
+            if imp_eq_csv and eq_ext:
+                eq_dict_ext = {e["equipe"]: e["joueurs"] for e in eq_ext if e.get("equipe") and e.get("joueurs")}
+                if eq_dict_ext:
+                    sauvegarder_equipes_csv(eq_dict_ext)
+                    actions_imp.append(f"{len(eq_dict_ext)} équipe(s) dans `equipes-saphir.csv`")
+            if imp_hor_json:
+                hor_ext = donnees_ext.get("horaire") or []
+                hor_ok = any(
+                    isinstance(r_h, list) and len(r_h) >= 2 and any(parser_ligne_horaire_match(str(c_h or "")) for c_h in r_h[1:])
+                    for r_h in hor_ext
+                )
+                if hor_ok:
+                    sauvegarder_horaire_json(hor_ext)
+                    actions_imp.append(f"{len(hor_ext)} semaine(s) dans `horaire_saphir.json`")
+                else:
+                    st.warning("⚠️ L'horaire actuellement publié sur `saphirbillard.com` ne contient pas de grille de semaines valide : votre horaire local a été conservé.")
+            _invalider_cache_historique_matchs()
+            if actions_imp:
+                st.success("✅ Importation réussie depuis `saphirbillard.com` : " + ", ".join(actions_imp) + ".")
+            else:
+                st.info("ℹ️ Aucune donnée sélectionnée ou disponible à importer.")
+        else:
+            st.error("❌ Impossible de récupérer les données depuis `https://saphirbillard.com`.")
+
+    pdf_loc_chk = os.path.join(BASE_DIR, "static", "documents", "reglements_jeu_8_billard.pdf")
+    if os.path.isfile(pdf_loc_chk):
+        st.caption(f"📄 Règlement PDF hébergé localement : `static/documents/reglements_jeu_8_billard.pdf` ({os.path.getsize(pdf_loc_chk) // 1024} Ko).")
 
     st.divider()
     st.markdown("##### 📢 Communiqués / Annonces de la ligue")
