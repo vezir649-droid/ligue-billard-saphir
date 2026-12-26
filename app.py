@@ -40881,45 +40881,6 @@ def afficher_site_classique_saphir():
     elif page_courante == "horaire":
         donnees_sc = _construire_donnees_site_classique()
         lignes_h = donnees_sc["horaire"]
-        equipes_noms_h = sorted({e["equipe"] for e in donnees_sc["equipes"] if e.get("equipe")})
-
-        with st.container():
-            st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
-            c_h1, c_h2, c_h3 = st.columns([1.8, 1.4, 0.9])
-            with c_h1:
-                st.markdown(f'<h2 class="saphir-h2" style="margin-top:8px !important;">Horaire — Saison {donnees_sc["num_saison"]}</h2>', unsafe_allow_html=True)
-            with c_h2:
-                st.write("")
-                eq_hl = st.selectbox(
-                    "Mettre une équipe en surbrillance",
-                    ["— Toutes les équipes —"] + equipes_noms_h,
-                    index=0,
-                    key="site_classique_horaire_hl",
-                    label_visibility="collapsed",
-                )
-            with c_h3:
-                st.write("")
-                html_print_h = json.dumps(_generer_html_imprimable_horaire_classique(lignes_h, f"Horaire Saison {donnees_sc['num_saison']}"))
-                st.components.v1.html(
-                    f"""
-                    <button onclick="imprimerHoraireSaphir()" style="width:100%;height:38px;background:#0097A7;color:#fff;border:none;border-radius:6px;font-family:'Open Sans',sans-serif;font-size:14px;font-weight:600;cursor:pointer;">
-                        🖨️ Imprimer
-                    </button>
-                    <script>
-                    function imprimerHoraireSaphir() {{
-                        var w = window.open('', '_blank');
-                        w.document.open();
-                        w.document.write({html_print_h});
-                        w.document.close();
-                        w.focus();
-                        setTimeout(function() {{ w.print(); }}, 250);
-                    }}
-                    </script>
-                    """,
-                    height=44,
-                )
-
-        eq_hl_norm = normaliser_nom_joueur(eq_hl) if eq_hl and eq_hl != "— Toutes les équipes —" else ""
         lignes_valides = [r for r in (lignes_h or []) if isinstance(r, list) and len(r) >= 2]
 
         rows_h_html = []
@@ -40939,15 +40900,13 @@ def afficher_site_classique_saphir():
                     d_lbl = _html.escape(_formater_date_horaire_classique(info_m))
                     rec_lbl = str(info_m.get("receveur") or "")
                     vis_lbl = str(info_m.get("visiteur") or "")
-                    cls_r = " highlight" if (eq_hl_norm and normaliser_nom_joueur(rec_lbl) == eq_hl_norm) else ""
-                    cls_v = " highlight" if (eq_hl_norm and normaliser_nom_joueur(vis_lbl) == eq_hl_norm) else ""
                     tds.append(
                         f'<td>'
                         f'<span class="date-match">{d_lbl}</span>'
                         f'<div class="equipe-match">'
-                        f'<span class="equipe-badge{cls_r}">{_html.escape(rec_lbl)}</span><br/>'
+                        f'<span class="equipe-badge">{_html.escape(rec_lbl)}</span><br/>'
                         f'<span style="font-size:12px;color:#607D8B;">vs</span><br/>'
-                        f'<span class="equipe-badge{cls_v}">{_html.escape(vis_lbl)}</span>'
+                        f'<span class="equipe-badge">{_html.escape(vis_lbl)}</span>'
                         f'</div>'
                         f'</td>'
                     )
@@ -40957,8 +40916,9 @@ def afficher_site_classique_saphir():
 
         _rendre_html_saphir(
             f"""
-            <div class="saphir-page-wrapper" style="padding-top:0;">
+            <div class="saphir-page-wrapper">
                 <div class="saphir-tx-billard">
+                    <h2 class="saphir-h2">Horaire — Saison {donnees_sc["num_saison"]}</h2>
                     <table class="saphir-horaire">
                         <thead>
                             <tr>
@@ -40977,6 +40937,30 @@ def afficher_site_classique_saphir():
             </div>
             """
         )
+
+        with st.container():
+            st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+            _, c_h3 = st.columns([3.4, 0.9])
+            with c_h3:
+                html_print_h = json.dumps(_generer_html_imprimable_horaire_classique(lignes_h, f"Horaire Saison {donnees_sc['num_saison']}"))
+                st.components.v1.html(
+                    f"""
+                    <button onclick="imprimerHoraireSaphir()" onmouseover="this.style.backgroundColor='#007c8a'" onmouseout="this.style.backgroundColor='#0097A7'" style="width:100%;height:38px;background-color:#0097A7;color:#ffffff;border:none;border-radius:6px;font-family:'Open Sans',sans-serif;font-size:15px;font-weight:600;cursor:pointer;transition:background-color 0.25s ease;">
+                        🖨️ Imprimer
+                    </button>
+                    <script>
+                    function imprimerHoraireSaphir() {{
+                        var w = window.open('', '_blank');
+                        w.document.open();
+                        w.document.write({html_print_h});
+                        w.document.close();
+                        w.focus();
+                        setTimeout(function() {{ w.print(); }}, 250);
+                    }}
+                    </script>
+                    """,
+                    height=44,
+                )
 
     elif page_courante == "communiques":
         reg_titre = _html.escape(str(cfg_comm.get("reglement_titre") or "Jeu du 8 - Règlement de notre Ligue"))
