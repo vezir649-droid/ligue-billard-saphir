@@ -39368,6 +39368,15 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="s
     font-family: 'Karla', sans-serif;
 }
 
+.saphir-photo-section img {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: none !important;
+    object-fit: cover !important;
+    object-position: center top !important;
+    display: block !important;
+}
+
 .saphir-photo-initials {
     font-size: 72px;
     font-weight: 800;
@@ -39596,6 +39605,17 @@ ul.saphir-tri-list li a:hover {
     display: flex;
     align-items: center;
     justify-content: center;
+}
+
+.saphir-affilie-photo {
+    width: 92px !important;
+    height: 92px !important;
+    border-radius: 50% !important;
+    object-fit: cover !important;
+    object-position: center top !important;
+    display: block !important;
+    margin: 0 auto 8px auto !important;
+    border: 2px solid #B2DFDB;
 }
 
 .saphir-affilie-nom {
@@ -39923,6 +39943,71 @@ tbody tr:nth-child(odd) {{ background: #E0F7FA; }}
 </html>"""
 
 
+def _slug_photo_joueur_saphir(nom_joueur):
+    """Normalise un nom de joueur en slug ASCII 'prenom_nom' pour static/saphir/joueurs/."""
+    import unicodedata as _ud
+    txt = str(nom_joueur or "").strip()
+    if "," in txt:
+        parts_v = [p.strip() for p in txt.split(",", 1)]
+        if len(parts_v) == 2 and parts_v[0] and parts_v[1]:
+            txt = f"{parts_v[1]} {parts_v[0]}"
+    txt = _ud.normalize("NFKD", txt)
+    txt = "".join(c for c in txt if not _ud.combining(c)).lower()
+    return re.sub(r"[^a-z0-9]+", "_", txt).strip("_")
+
+
+def _trouver_chemin_photo_joueur(nom_joueur):
+    """Recherche le fichier photo local d'un joueur dans static/saphir/joueurs/."""
+    slug = _slug_photo_joueur_saphir(nom_joueur)
+    if not slug:
+        return ""
+    dossiers = [
+        os.path.join(BASE_DIR, "static", "saphir", "joueurs"),
+        os.path.join(os.getcwd(), "static", "saphir", "joueurs"),
+    ]
+    exts = (".jpg", ".jpeg", ".png", ".webp")
+    for d_j in dossiers:
+        if not os.path.isdir(d_j):
+            continue
+        for ext in exts:
+            cand = os.path.join(d_j, f"{slug}{ext}")
+            if os.path.isfile(cand):
+                return cand
+        # Fallback tolérant sur l'ordre des mots (nom_prenom vs prenom_nom)
+        parts = slug.split("_")
+        if len(parts) >= 2:
+            slug_inv = "_".join(parts[1:] + [parts[0]])
+            for ext in exts:
+                cand2 = os.path.join(d_j, f"{slug_inv}{ext}")
+                if os.path.isfile(cand2):
+                    return cand2
+    return ""
+
+
+def charger_photo_joueur_base64(nom_joueur, max_taille=(320, 320)):
+    """Retourne le data URI base64 de la photo locale d'un joueur (ou '' si absente)."""
+    img_path = _trouver_chemin_photo_joueur(nom_joueur)
+    if not img_path:
+        return ""
+    try:
+        st_f = os.stat(img_path)
+        cache_key = ("photo_joueur", img_path, st_f.st_mtime_ns, tuple(max_taille))
+        if cache_key in _CACHE_IMAGES_SAPHIR_MEM:
+            return _CACHE_IMAGES_SAPHIR_MEM[cache_key]
+        fmt_out = "PNG" if img_path.lower().endswith(".png") else "JPEG"
+        data_uri, _, _ = _encoder_image_bytes_saphir(
+            img_path=img_path,
+            max_taille=max_taille,
+            fmt=fmt_out,
+            qualite=86,
+        )
+        if data_uri:
+            _CACHE_IMAGES_SAPHIR_MEM[cache_key] = data_uri
+        return data_uri or ""
+    except Exception:
+        return ""
+
+
 def _rendre_html_saphir(bloc_html):
     """Rend un bloc HTML dans Streamlit sans indentation ni ligne vide afin d'éviter toute interprétation Markdown en bloc de code."""
     lignes_propres = [ln.lstrip() for ln in str(bloc_html or "").splitlines() if ln.strip()]
@@ -40238,11 +40323,17 @@ def afficher_site_classique_saphir():
                 for af in affilies:
                     p_af = af["nom"].split()
                     init_af = "".join(p[0].upper() for p in p_af[:2]) if p_af else "?"
+                    photo_af_b64 = charger_photo_joueur_base64(af["nom"], max_taille=(160, 160))
+                    avatar_af_html = (
+                        f'<img class="saphir-affilie-photo" src="{photo_af_b64}" alt="{_html.escape(af["nom"])}" />'
+                        if photo_af_b64
+                        else f'<div class="saphir-affilie-avatar">{_html.escape(init_af)}</div>'
+                    )
                     nom_af_q = _urlparse.quote(af["nom"])
                     suf_af = "er" if af["rang"] == 1 else "ème"
                     cards_aff.append(
                         f'<a class="saphir-affilie-item" href="?view=site&page=joueur&joueur={nom_af_q}" target="_self">'
-                        f'<div class="saphir-affilie-avatar">{_html.escape(init_af)}</div>'
+                        f'{avatar_af_html}'
                         f'<div class="saphir-affilie-nom">{_html.escape(af["nom"])}</div>'
                         f'<div class="saphir-affilie-pos">{af["rang"]}{suf_af} au classement</div>'
                         f'</a>'
@@ -40270,6 +40361,13 @@ def afficher_site_classique_saphir():
                     + "".join(f'<div class="saphir-match-info">{m_l}</div>' for m_l in matchs_trouves[:8])
                 )
 
+            photo_j_b64 = charger_photo_joueur_base64(j_obj["nom"], max_taille=(360, 360))
+            photo_section_html = (
+                f'<img src="{photo_j_b64}" alt="{_html.escape(j_obj["nom"])}" />'
+                if photo_j_b64
+                else f'<div class="saphir-photo-initials">{_html.escape(initiales)}</div><div class="saphir-photo-sub">Équipe {_html.escape(eq_j)}</div>'
+            )
+
             _rendre_html_saphir(
                 f"""
                 <div class="saphir-page-wrapper">
@@ -40277,8 +40375,7 @@ def afficher_site_classique_saphir():
                         <h2 class="saphir-h2">{_html.escape(j_obj['nom'])} - Fiche individuelle</h2>
                         <div class="saphir-player-card">
                             <div class="saphir-photo-section">
-                                <div class="saphir-photo-initials">{_html.escape(initiales)}</div>
-                                <div class="saphir-photo-sub">Équipe {_html.escape(eq_j)}</div>
+                                {photo_section_html}
                             </div>
                             <div class="saphir-colored-border"></div>
                             <div class="saphir-info-section">
@@ -40690,6 +40787,56 @@ def _afficher_admin_site_classique():
     pdf_loc_chk = os.path.join(BASE_DIR, "static", "documents", "reglements_jeu_8_billard.pdf")
     if os.path.isfile(pdf_loc_chk):
         st.caption(f"📄 Règlement PDF hébergé localement : `static/documents/reglements_jeu_8_billard.pdf` ({os.path.getsize(pdf_loc_chk) // 1024} Ko).")
+
+    st.divider()
+    st.markdown("##### 🖼️ Photos des joueurs (Fiche individuelle du Site classique)")
+    st.caption("Les portraits sont enregistrés localement dans `static/saphir/joueurs/`. Ajoutez ou remplacez la photo d'un joueur ici.")
+    reg_photos = charger_registre_joueurs() or []
+    noms_photos = sorted({
+        str(j.get("nom") or j.get("joueur") or "").strip()
+        for j in reg_photos
+        if isinstance(j, dict) and str(j.get("nom") or j.get("joueur") or "").strip()
+    })
+    if noms_photos:
+        c_ph1, c_ph2 = st.columns([1.6, 1.4])
+        with c_ph1:
+            j_photo_sel = st.selectbox("Joueur :", noms_photos, key="adm_site_classique_photo_joueur")
+            up_photo_j = st.file_uploader(
+                "Téléverser une nouvelle photo (JPG, PNG, WEBP)",
+                type=["jpg", "jpeg", "png", "webp"],
+                key="adm_site_classique_photo_upload",
+            )
+            if up_photo_j is not None:
+                if st.button("💾 Enregistrer la photo du joueur", type="primary", use_container_width=True, key="btn_save_photo_joueur_sc"):
+                    try:
+                        im_up = Image.open(up_photo_j)
+                        im_up = ImageOps.exif_transpose(im_up).convert("RGB")
+                        if max(im_up.size) > 420:
+                            im_up.thumbnail((420, 420), Image.Resampling.LANCZOS)
+                        dir_j_ph = os.path.join(BASE_DIR, "static", "saphir", "joueurs")
+                        os.makedirs(dir_j_ph, exist_ok=True)
+                        slug_up = _slug_photo_joueur_saphir(j_photo_sel)
+                        # Retirer d'éventuelles anciennes extensions
+                        for ext_old in (".png", ".jpeg", ".webp", ".jpg"):
+                            p_old = os.path.join(dir_j_ph, f"{slug_up}{ext_old}")
+                            if os.path.isfile(p_old):
+                                try:
+                                    os.remove(p_old)
+                                except Exception:
+                                    pass
+                        dest_ph = os.path.join(dir_j_ph, f"{slug_up}.jpg")
+                        im_up.save(dest_ph, format="JPEG", quality=88, optimize=True)
+                        _CACHE_IMAGES_SAPHIR_MEM.clear()
+                        st.success(f"✅ Photo enregistrée pour **{j_photo_sel}** (`static/saphir/joueurs/{slug_up}.jpg`).")
+                        st.rerun()
+                    except Exception as e_ph:
+                        st.error(f"Erreur lors du traitement de l'image : {e_ph}")
+        with c_ph2:
+            chemin_cur_ph = _trouver_chemin_photo_joueur(j_photo_sel)
+            if chemin_cur_ph:
+                st.image(chemin_cur_ph, caption=f"Photo actuelle — {j_photo_sel}", width=170)
+            else:
+                st.info("Aucune photo enregistrée pour ce joueur (les initiales seront affichées par défaut).")
 
     st.divider()
     st.markdown("##### 📢 Communiqués / Annonces de la ligue")
