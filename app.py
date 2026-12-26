@@ -39981,6 +39981,103 @@ def _formater_date_horaire_classique(info_m):
     return " ".join(parts[:2]) if len(parts) >= 2 else txt
 
 
+def _generer_html_imprimable_classement_joueurs_classique(joueurs_rows, titre_saison="Classement des joueurs"):
+    """Génère une page HTML A4 fidèle à saphirbillard.com pour imprimer le classement des joueurs."""
+    import html as _html
+    date_maj = datetime.now().strftime("%d/%m/%Y")
+    rows_html = []
+    for r in (joueurs_rows or []):
+        rg = r.get("rang", "")
+        cls_rg = "top-1" if rg == 1 else ("top-2" if rg == 2 else ("top-3" if rg == 3 else ""))
+        rows_html.append(
+            f'<tr>'
+            f'<td class="{cls_rg}" style="text-align:right;font-weight:bold;">#{rg}</td>'
+            f'<td>{_html.escape(str(r.get("nom_affichage") or r.get("nom") or ""))}</td>'
+            f'<td style="text-align:center;">{r.get("semaines", 0)}</td>'
+            f'<td style="text-align:center;font-weight:bold;">{r.get("points", 0)}</td>'
+            f'<td style="text-align:center;">{float(r.get("moyenne", 0.0) or 0.0):.3f}</td>'
+            f'</tr>'
+        )
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>{_html.escape(titre_saison)} — Ligue de billard du Saphir</title>
+<style>
+@page {{ size: A4 portrait; margin: 12mm; }}
+body {{ font-family: 'Open Sans', Arial, sans-serif; color: #222; margin: 0; }}
+h1 {{ font-family: 'Karla', Arial, sans-serif; color: #333; margin: 0 0 4px 0; font-size: 24px; }}
+.sub {{ color: #607D8B; font-size: 13px; margin-bottom: 10px; }}
+.bar {{ height: 6px; width: 220px; background: #0097A7; margin-bottom: 16px; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 13px; }}
+thead {{ background: #0097A7; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+th, td {{ border: 1px solid #B2DFDB; padding: 7px 10px; }}
+th {{ text-align: left; }}
+tbody tr:nth-child(odd) {{ background: #E0F7FA; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+.top-1 {{ color: #343434; }}
+.top-2, .top-3 {{ color: #656565; }}
+</style>
+</head>
+<body>
+<h1>Ligue de billard du Saphir — {_html.escape(titre_saison)}</h1>
+<div class="sub">Imprimé le {date_maj}</div>
+<div class="bar"></div>
+<table>
+<thead><tr><th style="width:8%;">Rang</th><th style="width:56%;">Joueur</th><th style="width:12%;text-align:center;"># Sem.</th><th style="width:12%;text-align:center;">Points</th><th style="width:12%;text-align:center;">Moyenne</th></tr></thead>
+<tbody>{''.join(rows_html)}</tbody>
+</table>
+</body>
+</html>"""
+
+
+def _generer_html_imprimable_classement_equipes_classique(equipes_rows, titre_saison="Classement des équipes"):
+    """Génère une page HTML A4 fidèle à saphirbillard.com pour imprimer le classement par équipe."""
+    import html as _html
+    date_maj = datetime.now().strftime("%d/%m/%Y")
+    rows_html = []
+    for eq_r in (equipes_rows or []):
+        rg = eq_r.get("rang", "")
+        eq_nom = str(eq_r.get("equipe") or "")
+        logo_b64 = charger_logo_equipe_base64(eq_nom, max_taille=(96, 96))
+        img_tag = f'<img src="{logo_b64}" style="width:46px;height:46px;object-fit:contain;margin-right:12px;" />' if logo_b64 else ""
+        membres_txt = ", ".join(eq_r.get("membres") or []) or "Composition à venir"
+        rows_html.append(
+            f'<tr>'
+            f'<td style="text-align:right;font-weight:bold;width:10%;">#{rg}</td>'
+            f'<td><div style="display:flex;align-items:center;">{img_tag}<div><div style="font-weight:bold;font-size:15px;">{_html.escape(eq_nom)}</div><div style="font-style:italic;font-size:12px;color:#37474F;">({_html.escape(membres_txt)})</div></div></div></td>'
+            f'<td style="text-align:center;font-weight:bold;font-size:16px;width:14%;">{eq_r.get("points", 0)}</td>'
+            f'</tr>'
+        )
+    return f"""<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<title>{_html.escape(titre_saison)} — Ligue de billard du Saphir</title>
+<style>
+@page {{ size: A4 portrait; margin: 12mm; }}
+body {{ font-family: 'Open Sans', Arial, sans-serif; color: #222; margin: 0; }}
+h1 {{ font-family: 'Karla', Arial, sans-serif; color: #333; margin: 0 0 4px 0; font-size: 24px; }}
+.sub {{ color: #607D8B; font-size: 13px; margin-bottom: 10px; }}
+.bar {{ height: 6px; width: 220px; background: #0097A7; margin-bottom: 16px; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 14px; }}
+thead {{ background: #0097A7; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+th, td {{ border: 1px solid #B2DFDB; padding: 8px 10px; vertical-align: middle; }}
+th {{ text-align: left; }}
+tbody tr:nth-child(odd) {{ background: #E0F7FA; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+</style>
+</head>
+<body>
+<h1>Ligue de billard du Saphir — {_html.escape(titre_saison)}</h1>
+<div class="sub">Imprimé le {date_maj}</div>
+<div class="bar"></div>
+<table>
+<thead><tr><th>Rang</th><th>Équipe</th><th style="text-align:center;">Points</th></tr></thead>
+<tbody>{''.join(rows_html)}</tbody>
+</table>
+</body>
+</html>"""
+
+
 def _generer_html_imprimable_horaire_classique(lignes_horaire, titre_saison="Horaire de la saison"):
     """Génère une page HTML épurée prête à imprimer pour l'horaire du site classique."""
     import html as _html
@@ -40521,10 +40618,10 @@ def afficher_site_classique_saphir():
         )
         _rendre_html_saphir(table_html)
 
-        # Contrôles discrets centrés (Fiche rapide + choix de source si les deux existent)
+        # Contrôles discrets centrés (Fiche rapide + choix de source + bouton Imprimer en bas de page)
         with st.container():
             st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
-            c_cl1, c_cl2 = st.columns([2.2, 1.5])
+            c_cl1, c_cl2, c_cl3 = st.columns([2.0, 1.4, 0.9])
             with c_cl1:
                 noms_fiches = ["— Consulter une fiche individuelle —"] + [r["nom"] for r in joueurs_sc]
                 ver_sel_f = int(st.session_state.get("_site_classique_sel_fiche_ver", 0))
@@ -40553,6 +40650,30 @@ def afficher_site_classique_saphir():
                     if nv_pref != donnees_sc["source_effective"]:
                         st.session_state["site_classique_source_stats"] = nv_pref
                         st.rerun()
+            with c_cl3:
+                html_print_cj = json.dumps(
+                    _generer_html_imprimable_classement_joueurs_classique(
+                        joueurs_sc, f"Classement des joueurs — Saison {donnees_sc['num_saison']}"
+                    )
+                )
+                st.components.v1.html(
+                    f"""
+                    <button onclick="imprimerClsJoueursSaphir()" onmouseover="this.style.backgroundColor='#007c8a'" onmouseout="this.style.backgroundColor='#0097A7'" style="width:100%;height:38px;background-color:#0097A7;color:#ffffff;border:none;border-radius:6px;font-family:'Open Sans',sans-serif;font-size:15px;font-weight:600;cursor:pointer;transition:background-color 0.25s ease;">
+                        🖨️ Imprimer
+                    </button>
+                    <script>
+                    function imprimerClsJoueursSaphir() {{
+                        var w = window.open('', '_blank');
+                        w.document.open();
+                        w.document.write({html_print_cj});
+                        w.document.close();
+                        w.focus();
+                        setTimeout(function() {{ w.print(); }}, 250);
+                    }}
+                    </script>
+                    """,
+                    height=44,
+                )
 
     elif page_courante == "joueur":
         src_pref = st.session_state.get("site_classique_source_stats", "auto")
@@ -40757,11 +40878,11 @@ def afficher_site_classique_saphir():
             """
         )
 
-        if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
-            with st.container():
-                st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
-                _, col_src_eq = st.columns([2.2, 1.5])
-                with col_src_eq:
+        with st.container():
+            st.markdown('<div class="saphir-controls-centered" style="display:none;"></div>', unsafe_allow_html=True)
+            col_eq_sp, col_src_eq, col_prt_eq = st.columns([1.8, 1.5, 0.9])
+            with col_src_eq:
+                if donnees_sc["a_donnees_hist"] and donnees_sc["a_donnees_csv"]:
                     opts_src = [f"Matchs enregistrés ({donnees_sc['nb_matchs_hist']} matchs)", "Stats importées (joueurs_stats.csv)"]
                     idx_src = 0 if donnees_sc["source_effective"] == "matchs" else 1
                     ch_src = st.selectbox(
@@ -40775,6 +40896,30 @@ def afficher_site_classique_saphir():
                     if nv_pref != donnees_sc["source_effective"]:
                         st.session_state["site_classique_source_stats"] = nv_pref
                         st.rerun()
+            with col_prt_eq:
+                html_print_ce = json.dumps(
+                    _generer_html_imprimable_classement_equipes_classique(
+                        equipes_sc, f"Classement des équipes — Saison {donnees_sc['num_saison']}"
+                    )
+                )
+                st.components.v1.html(
+                    f"""
+                    <button onclick="imprimerClsEquipesSaphir()" onmouseover="this.style.backgroundColor='#007c8a'" onmouseout="this.style.backgroundColor='#0097A7'" style="width:100%;height:38px;background-color:#0097A7;color:#ffffff;border:none;border-radius:6px;font-family:'Open Sans',sans-serif;font-size:15px;font-weight:600;cursor:pointer;transition:background-color 0.25s ease;">
+                        🖨️ Imprimer
+                    </button>
+                    <script>
+                    function imprimerClsEquipesSaphir() {{
+                        var w = window.open('', '_blank');
+                        w.document.open();
+                        w.document.write({html_print_ce});
+                        w.document.close();
+                        w.focus();
+                        setTimeout(function() {{ w.print(); }}, 250);
+                    }}
+                    </script>
+                    """,
+                    height=44,
+                )
 
     elif page_courante == "horaire":
         donnees_sc = _construire_donnees_site_classique()
