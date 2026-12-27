@@ -40495,37 +40495,30 @@ def afficher_site_classique_saphir():
         st.markdown(
             f"""<style>
 .stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button {{
-    background-color: rgba(0, 151, 167, 0.22) !important;
-    color: #E0F7FA !important;
-    border: 1px solid rgba(128, 222, 234, 0.45) !important;
-    border-radius: 20px !important;
-    padding: 6px 12px !important;
-    min-height: 36px !important;
-    font-family: 'Roboto', sans-serif !important;
-    font-size: 13.5px !important;
-    font-weight: 600 !important;
-    display: inline-flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    gap: 7px !important;
-    white-space: nowrap !important;
+    background-color: transparent !important;
+    background-image: url("{_ico_nouveau_site_b64}") !important;
+    background-size: 26px 26px !important;
+    background-repeat: no-repeat !important;
+    background-position: center !important;
+    color: transparent !important;
+    border: none !important;
+    border-radius: 6px !important;
+    padding: 4px !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    box-shadow: none !important;
+    opacity: 0.85 !important;
+    transition: opacity 0.2s ease, background-color 0.2s ease, transform 0.2s ease !important;
 }}
-.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button::before {{
-    content: "";
-    display: inline-block;
-    width: 20px;
-    height: 20px;
-    min-width: 20px;
-    background-image: url("{_ico_nouveau_site_b64}");
-    background-size: contain;
-    background-repeat: no-repeat;
-    background-position: center;
-    border-radius: 4px;
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button p {{
+    display: none !important;
 }}
 .stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button:hover {{
-    background-color: #0097A7 !important;
-    color: #ffffff !important;
-    border-color: #ffffff !important;
+    background-color: rgba(0, 151, 167, 0.55) !important;
+    opacity: 1 !important;
+    transform: scale(1.06) !important;
 }}
 </style>""",
             unsafe_allow_html=True,
@@ -40539,7 +40532,7 @@ def afficher_site_classique_saphir():
         ("horaire", "Horaire"),
         ("communiques", "Communiqués"),
     ]
-    col_widths = [0.35, 0.90, 1.50, 1.55, 0.85, 1.05, 1.25, 0.45] if afficher_admin_discret else [0.45, 0.95, 1.55, 1.60, 0.90, 1.10, 1.25, 0.25]
+    col_widths = [0.75, 0.95, 1.55, 1.60, 0.90, 1.10, 0.42, 0.42] if afficher_admin_discret else [0.80, 0.95, 1.55, 1.60, 0.90, 1.10, 0.45, 0.35]
     cols_menu = st.columns(col_widths, gap="small")
 
     with cols_menu[0]:
@@ -40559,10 +40552,9 @@ def afficher_site_classique_saphir():
     with cols_menu[-2]:
         st.markdown('<span class="saphir-spec-nouveau-marker" style="display:none;"></span>', unsafe_allow_html=True)
         if st.button(
-            "Nouveau site",
+            "🎱" if not _ico_nouveau_site_b64 else "\u200b",
             key="site_classique_spectateur_nouveau",
             help="Accès spectateur — Ouvrir le nouveau site (résultats en direct, statistiques et tournois)",
-            use_container_width=True,
         ):
             _basculer_vers_spectateur_nouveau_site()
 
