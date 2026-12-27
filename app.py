@@ -40448,6 +40448,20 @@ def afficher_site_classique_saphir():
                 pass
         st.rerun()
 
+    def _basculer_vers_spectateur_nouveau_site():
+        st.session_state["mode_site_classique"] = False
+        st.session_state["est_spectateur"] = True
+        st.session_state["authentifie"] = False
+        st.session_state["est_admin"] = False
+        st.session_state["mode_consultation"] = True
+        for qk in ("view", "page", "joueur"):
+            try:
+                if qk in st.query_params:
+                    del st.query_params[qk]
+            except Exception:
+                pass
+        st.rerun()
+
     def _quitter_vers_accueil_app():
         st.session_state["mode_site_classique"] = False
         for qk in ("view", "page", "joueur"):
@@ -40461,6 +40475,62 @@ def afficher_site_classique_saphir():
     # Ancre supérieure pour compacter les marges
     st.markdown('<div class="saphir-classic-top-anchor" style="display:none;"></div>', unsafe_allow_html=True)
 
+    # Icône officielle du nouveau site pour le bouton « Accès spectateur — Nouveau site »
+    _ico_nouveau_site_b64 = ""
+    for _cand_ico in (
+        os.path.join(BASE_DIR, "static", "favicon.png"),
+        os.path.join(BASE_DIR, "static", "icon-192.png"),
+        ARMOIRIES_FILE,
+    ):
+        if _cand_ico and os.path.isfile(_cand_ico):
+            try:
+                _ico_uri, _, _ = _encoder_image_bytes_saphir(img_path=_cand_ico, max_taille=(48, 48), fmt="PNG", qualite=90)
+                if _ico_uri:
+                    _ico_nouveau_site_b64 = _ico_uri
+                    break
+            except Exception:
+                pass
+
+    if _ico_nouveau_site_b64:
+        st.markdown(
+            f"""<style>
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button {{
+    background-color: rgba(0, 151, 167, 0.22) !important;
+    color: #E0F7FA !important;
+    border: 1px solid rgba(128, 222, 234, 0.45) !important;
+    border-radius: 20px !important;
+    padding: 6px 12px !important;
+    min-height: 36px !important;
+    font-family: 'Roboto', sans-serif !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 7px !important;
+    white-space: nowrap !important;
+}}
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button::before {{
+    content: "";
+    display: inline-block;
+    width: 20px;
+    height: 20px;
+    min-width: 20px;
+    background-image: url("{_ico_nouveau_site_b64}");
+    background-size: contain;
+    background-repeat: no-repeat;
+    background-position: center;
+    border-radius: 4px;
+}}
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button:hover {{
+    background-color: #0097A7 !important;
+    color: #ffffff !important;
+    border-color: #ffffff !important;
+}}
+</style>""",
+            unsafe_allow_html=True,
+        )
+
     # ===== 1. BARRE DE NAVIGATION #menu (fidèle à saphirbillard.com) =====
     nav_items = [
         ("accueil", "Accueil"),
@@ -40469,7 +40539,7 @@ def afficher_site_classique_saphir():
         ("horaire", "Horaire"),
         ("communiques", "Communiqués"),
     ]
-    col_widths = [0.7, 1.0, 1.6, 1.65, 0.95, 1.15, 0.7] if afficher_admin_discret else [0.8, 1.0, 1.6, 1.65, 0.95, 1.15, 0.8]
+    col_widths = [0.35, 0.90, 1.50, 1.55, 0.85, 1.05, 1.25, 0.45] if afficher_admin_discret else [0.45, 0.95, 1.55, 1.60, 0.90, 1.10, 1.25, 0.25]
     cols_menu = st.columns(col_widths, gap="small")
 
     with cols_menu[0]:
@@ -40485,6 +40555,16 @@ def afficher_site_classique_saphir():
                 use_container_width=True,
             ):
                 _naviguer_site(slug_n)
+
+    with cols_menu[-2]:
+        st.markdown('<span class="saphir-spec-nouveau-marker" style="display:none;"></span>', unsafe_allow_html=True)
+        if st.button(
+            "Nouveau site",
+            key="site_classique_spectateur_nouveau",
+            help="Accès spectateur — Ouvrir le nouveau site (résultats en direct, statistiques et tournois)",
+            use_container_width=True,
+        ):
+            _basculer_vers_spectateur_nouveau_site()
 
     with cols_menu[-1]:
         if afficher_admin_discret:
