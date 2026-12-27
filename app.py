@@ -39460,19 +39460,22 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid=
     margin-top: 2px;
 }
 
-/* Horaire */
+/* Horaire (compact : maximum 2 lignes par semaine) */
 .saphir-tx-billard table.saphir-horaire td,
 .saphir-tx-billard table.saphir-horaire th {
     text-align: center !important;
+    padding: 6px 8px !important;
+    line-height: 1.25 !important;
+    vertical-align: middle !important;
 }
 
 .saphir-tx-billard table.saphir-horaire tr td:first-child {
-    vertical-align: top;
-    width: 11%;
+    vertical-align: middle !important;
+    width: 9%;
 }
 
 .saphir-tx-billard table.saphir-horaire .semaine-nbr {
-    font-size: 1.9em;
+    font-size: 1.25em;
     font-weight: bold;
     color: #263238;
     line-height: 1.1;
@@ -39481,17 +39484,25 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid=
 .saphir-tx-billard table.saphir-horaire .date-match {
     display: block;
     font-weight: bold;
-    font-size: 0.9em;
-    margin-bottom: 10px;
-    color: #263238;
+    font-size: 0.85em;
+    margin-bottom: 2px;
+    color: #006064;
+    white-space: nowrap;
+}
+
+.saphir-tx-billard table.saphir-horaire .equipe-match {
+    white-space: nowrap;
+    font-size: 0.92em;
+    line-height: 1.2;
 }
 
 .saphir-tx-billard table.saphir-horaire .equipe-badge {
-    display: inline-block;
-    min-width: 76px;
-    padding: 2px 6px;
-    margin: 2px 0;
+    display: inline;
+    padding: 1px 3px;
+    margin: 0;
     border-radius: 3px;
+    font-weight: 600;
+    color: #222222;
     transition: all 0.2s ease;
 }
 
@@ -40164,7 +40175,7 @@ def _generer_html_imprimable_horaire_classique(lignes_horaire, titre_saison="Hor
                 d_lbl = _html.escape(_formater_date_horaire_classique(info_m))
                 r_lbl = _html.escape(str(info_m.get("receveur") or ""))
                 v_lbl = _html.escape(str(info_m.get("visiteur") or ""))
-                tds.append(f'<td><span class="date-match">{d_lbl}</span><div><b>{r_lbl}</b><br/>vs<br/>{v_lbl}</div></td>')
+                tds.append(f'<td><span class="date-match">{d_lbl}</span><div class="equipe-match"><b>{r_lbl}</b> <span style="color:#607D8B;">vs</span> <b>{v_lbl}</b></div></td>')
             else:
                 tds.append(f"<td>{_html.escape(txt_c or '—')}</td>")
         rows_html.append("<tr>" + "".join(tds) + "</tr>")
@@ -40175,15 +40186,17 @@ def _generer_html_imprimable_horaire_classique(lignes_horaire, titre_saison="Hor
 <meta charset="utf-8">
 <title>{_html.escape(titre_saison)} — Ligue de billard du Saphir</title>
 <style>
-body {{ font-family: 'Open Sans', Arial, sans-serif; color: #222; margin: 20px; }}
-h1 {{ font-family: 'Karla', Arial, sans-serif; color: #333; margin-bottom: 4px; }}
-.bar {{ height: 6px; width: 220px; background: #0097A7; margin-bottom: 18px; }}
-table {{ border-collapse: collapse; width: 100%; font-size: 13px; }}
-thead {{ background: #0097A7; color: #fff; }}
-th, td {{ border: 1px solid #B2DFDB; padding: 8px; text-align: center; }}
-tbody tr:nth-child(odd) {{ background: #E0F7FA; }}
-.semaine-nbr {{ font-size: 20px; font-weight: bold; }}
-.date-match {{ display: block; font-weight: bold; margin-bottom: 6px; }}
+@page {{ size: A4 portrait; margin: 10mm; }}
+body {{ font-family: 'Open Sans', Arial, sans-serif; color: #222; margin: 12px; }}
+h1 {{ font-family: 'Karla', Arial, sans-serif; color: #333; margin: 0 0 4px 0; font-size: 22px; }}
+.bar {{ height: 5px; width: 200px; background: #0097A7; margin-bottom: 14px; }}
+table {{ border-collapse: collapse; width: 100%; font-size: 12.5px; }}
+thead {{ background: #0097A7; color: #fff; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+th, td {{ border: 1px solid #B2DFDB; padding: 5px 6px; text-align: center; line-height: 1.25; vertical-align: middle; }}
+tbody tr:nth-child(odd) {{ background: #E0F7FA; -webkit-print-color-adjust: exact; print-color-adjust: exact; }}
+.semaine-nbr {{ font-size: 16px; font-weight: bold; line-height: 1.1; }}
+.date-match {{ display: block; font-weight: bold; font-size: 11.5px; color: #006064; margin-bottom: 2px; white-space: nowrap; }}
+.equipe-match {{ white-space: nowrap; }}
 </style>
 </head>
 <body>
@@ -41029,7 +41042,7 @@ def afficher_site_classique_saphir():
             sem_txt = str(row_h[0] or "").strip()
             m_num = re.search(r"(\d+)", sem_txt)
             sem_html = (
-                f'<div class="semaine-nbr">{_html.escape(m_num.group(1))}</div><div style="font-size:12px;color:#455A64;">Semaine</div>'
+                f'<div class="semaine-nbr">{_html.escape(m_num.group(1))}</div><div style="font-size:11px;line-height:1.1;color:#455A64;">Semaine</div>'
                 if m_num
                 else _html.escape(sem_txt)
             )
@@ -41045,8 +41058,8 @@ def afficher_site_classique_saphir():
                         f'<td>'
                         f'<span class="date-match">{d_lbl}</span>'
                         f'<div class="equipe-match">'
-                        f'<span class="equipe-badge">{_html.escape(rec_lbl)}</span><br/>'
-                        f'<span style="font-size:12px;color:#607D8B;">vs</span><br/>'
+                        f'<span class="equipe-badge">{_html.escape(rec_lbl)}</span>'
+                        f' <span style="font-size:11.5px;color:#607D8B;">vs</span> '
                         f'<span class="equipe-badge">{_html.escape(vis_lbl)}</span>'
                         f'</div>'
                         f'</td>'
