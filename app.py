@@ -41237,38 +41237,11 @@ def _afficher_admin_site_classique():
 
     pdf_loc_chk = os.path.join(BASE_DIR, "static", "documents", "reglements_jeu_8_billard.pdf")
     if os.path.isfile(pdf_loc_chk):
-        st.caption(f"📄 Règlement PDF hébergé localement : `static/documents/reglements_jeu_8_billard.pdf` ({os.path.getsize(pdf_loc_chk) // 1024} Ko).")
-
-    st.divider()
-    st.markdown("##### 🐙 Récupérer les images et le PDF de règlements depuis GitHub")
-    st_med = _compter_medias_locaux_saphir()
-    pdf_lbl_st = "✅ PDF règlement présent" if st_med["pdf_reglement_present"] else "⚠️ PDF règlement absent"
-    st.caption(
-        f"État local actuel : **{st_med['joueurs']} portrait(s) joueurs** • "
-        f"**{st_med['equipes']} écusson(s)** • **{st_med['bannieres']} image(s) de fond** • **{pdf_lbl_st}**."
-    )
-    c_ghm1, c_ghm2 = st.columns([1.4, 1.6])
-    with c_ghm1:
-        forcer_med_gh = st.checkbox(
-            "Remplacer les fichiers déjà présents",
-            value=False,
-            key="adm_sc_forcer_medias_gh",
-            help="Si décoché, seuls les portraits, images ou PDF manquants seront téléchargés.",
+        st.caption(
+            f"📄 Règlement PDF hébergé localement : `static/documents/reglements_jeu_8_billard.pdf` "
+            f"({os.path.getsize(pdf_loc_chk) // 1024} Ko). Pour récupérer toutes les images et le PDF depuis GitHub, "
+            f"utilisez l'onglet **💾 Sauvegardes & Restaurations**."
         )
-    with c_ghm2:
-        if st.button(
-            "📥 Récupérer images & PDF depuis GitHub",
-            type="secondary",
-            use_container_width=True,
-            key="btn_adm_sc_pull_medias_gh",
-        ):
-            with st.spinner("Téléchargement des portraits, images Saphir et PDF de règlements depuis GitHub..."):
-                ok_med, msg_med, _ = recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=forcer_med_gh)
-            if ok_med:
-                st.success(f"✅ {msg_med}")
-                st.rerun()
-            else:
-                st.error(f"❌ {msg_med}")
 
     st.divider()
     st.markdown("##### 🖼️ Photos des joueurs (Fiche individuelle du Site classique)")
@@ -41360,6 +41333,11 @@ def _afficher_admin_site_classique():
                     cfg["annonces"] = annonces
                     sauvegarder_communiques_saphir(cfg)
                     st.rerun()
+
+    st.divider()
+    with st.expander("🌐 Passerelle API Saphir (`billardImport` — Test POST)", expanded=False):
+        st.caption("Module unique de configuration et de test d'envoi des feuilles de match en HTTP POST vers `https://saphirbillard.com`.")
+        afficher_module_test_post_saphir(key_prefix="admin_tab")
 
 
 # ==============================================================================
@@ -44895,11 +44873,15 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
 
 
 
-    with st.sidebar.expander("🌐 Consulter https://saphirbillard.com", expanded=False):
-
-        st.caption("Consultez en direct les joueurs, moyennes, équipes et l'horaire officiel extraits de https://saphirbillard.com.")
-
-        st.button("🔍 Extraire les données du site", key="btn_sb_extract_saphir", on_click=cb_consulter_saphir, use_container_width=True)
+    if st.sidebar.button("🌐 Ouvrir le Site classique", key="btn_sb_open_site_classique", use_container_width=True, help="Basculer vers la vue Site classique (style saphirbillard.com)"):
+        st.session_state["mode_site_classique"] = True
+        st.session_state["site_classique_page"] = "accueil"
+        try:
+            st.query_params["view"] = "site"
+            st.query_params["page"] = "accueil"
+        except Exception:
+            pass
+        st.rerun()
 
     role_badge_sb = "🛡️ Administrateur" if st.session_state.get("est_admin", False) else "👁️ Spectateur"
 
@@ -46870,12 +46852,6 @@ if onglet_actif == "🎱 Feuille de match & Consultation":
                         time.sleep(1.0)
 
                         st.rerun()
-
-
-
-            with st.expander("🌐 Tester l'envoi de pointages vers l'API Saphir (POST billardImport)", expanded=False):
-
-                afficher_module_test_post_saphir(key_prefix="saphir_live")
 
 
 
@@ -49202,8 +49178,362 @@ def _afficher_admin_saison():
                 st.error(f"Erreur lors de l'archivage et réinitialisation : {e_hist}")
 
 
+def _invalider_tous_les_caches_donnees():
+    """Invalide l'ensemble des caches mémoire, médias et états de sélection après une restauration globale."""
+    try:
+        _FILE_MEM_CACHE.clear()
+    except Exception:
+        pass
+    try:
+        _CACHE_IMAGES_SAPHIR_MEM.clear()
+    except Exception:
+        pass
+    try:
+        _invalider_caches_joueurs_ui(incrementer_editeurs=True)
+    except Exception:
+        pass
+    for _k_pop in ("select_match_to_rectify", "choix_match_vue", "saphir_cache_data"):
+        try:
+            st.session_state.pop(_k_pop, None)
+        except Exception:
+            pass
+
+
+def _lister_fichiers_donnees_globaux():
+    """Retourne la liste triée des fichiers de données locaux (JSON/CSV) de la ligue à inclure dans une sauvegarde globale (hors secrets)."""
+    exclus = {
+        "config_admin.json",
+        "config_email.json",
+        "config_sms.json",
+        "session_lock.json",
+    }
+    candidats_fixes = [
+        "historique_matchs.json",
+        "historique_tournois.json",
+        "tournois_data.json",
+        "joueurs.json",
+        "equipes-saphir.csv",
+        "joueurs_stats.csv",
+        "config_saison.json",
+        "repechage_saison.json",
+        "horaire_saphir.json",
+        "communiques_saphir.json",
+        "sauvegarde_saisie_secours.json",
+    ]
+    trouves = set()
+    for fn in candidats_fixes:
+        p = os.path.join(BASE_DIR, fn)
+        if os.path.isfile(p):
+            trouves.add(fn)
+    try:
+        for fn in os.listdir(BASE_DIR):
+            low = fn.lower()
+            if low in exclus:
+                continue
+            if re.match(r"^(historique_matchs_saison_\d+|horaire_saison_\d+)\.json$", low):
+                if os.path.isfile(os.path.join(BASE_DIR, fn)):
+                    trouves.add(fn)
+    except Exception:
+        pass
+    return sorted(trouves)
+
+
+def creer_archive_zip_globale(inclure_medias=True):
+    """Crée en mémoire une archive ZIP complète des données de la ligue (et optionnellement portraits, écussons et PDF)."""
+    import zipfile
+    buf = io.BytesIO()
+    fichiers_inclus = []
+    with zipfile.ZipFile(buf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for fn in _lister_fichiers_donnees_globaux():
+            p_abs = os.path.join(BASE_DIR, fn)
+            if os.path.isfile(p_abs):
+                zf.write(p_abs, arcname=fn)
+                fichiers_inclus.append(fn)
+
+        if inclure_medias:
+            for sub_rel in ("static/saphir", "static/documents"):
+                sub_abs = os.path.join(BASE_DIR, *sub_rel.split("/"))
+                if not os.path.isdir(sub_abs):
+                    continue
+                for root_d, _, fnames in os.walk(sub_abs):
+                    for fn_m in sorted(fnames):
+                        p_m = os.path.join(root_d, fn_m)
+                        rel_arc = os.path.relpath(p_m, BASE_DIR).replace("\\", "/")
+                        zf.write(p_m, arcname=rel_arc)
+                        fichiers_inclus.append(rel_arc)
+
+        manifest = {
+            "application": "LigueBillardSaphir",
+            "date_creation": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "saison_active": int(st.session_state.get("saison_active_selectionnee", 4) or 4),
+            "inclut_medias": bool(inclure_medias),
+            "nb_fichiers": len(fichiers_inclus),
+            "fichiers": fichiers_inclus,
+        }
+        zf.writestr("manifest_sauvegarde.json", json.dumps(manifest, ensure_ascii=False, indent=2))
+
+    return buf.getvalue(), len(fichiers_inclus), fichiers_inclus
+
+
+def _est_chemin_zip_autorise(arcname):
+    """Vérifie qu'un chemin issu d'une archive ZIP est sûr (anti path-traversal) et autorisé."""
+    clean = str(arcname or "").replace("\\", "/").lstrip("/")
+    if not clean or clean.endswith("/") or ".." in clean.split("/"):
+        return False, ""
+    if clean == "manifest_sauvegarde.json":
+        return False, ""
+    interdits_racine = {"config_admin.json", "config_email.json", "config_sms.json", "session_lock.json"}
+    if "/" not in clean:
+        low = clean.lower()
+        if low in interdits_racine:
+            return False, ""
+        if low.endswith(".json") or low.endswith(".csv"):
+            return True, clean
+        return False, ""
+    if clean.startswith("static/saphir/") or clean.startswith("static/documents/"):
+        return True, clean
+    return False, ""
+
+
+def inspecter_archive_zip_globale(zip_bytes):
+    """Retourne la liste des fichiers autorisés présents dans une archive ZIP sans rien écrire sur disque."""
+    import zipfile
+    donnees_f = []
+    medias_f = []
+    with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+        for info_z in zf.infolist():
+            ok_p, clean_p = _est_chemin_zip_autorise(info_z.filename)
+            if not ok_p:
+                continue
+            if "/" not in clean_p:
+                donnees_f.append(clean_p)
+            else:
+                medias_f.append(clean_p)
+    return sorted(donnees_f), sorted(medias_f)
+
+
+def restaurer_archive_zip_globale(zip_bytes, resync_cloud=True, target_dir=None):
+    """Restaure en toute sécurité une archive ZIP globale (données JSON/CSV + médias/PDF), avec copies .bak."""
+    import zipfile
+    racine = target_dir or BASE_DIR
+    nb_donnees = 0
+    nb_medias = 0
+    ignores = []
+    erreurs = []
+
+    try:
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            for info_z in zf.infolist():
+                ok_p, clean_p = _est_chemin_zip_autorise(info_z.filename)
+                if not ok_p:
+                    if not info_z.is_dir() and info_z.filename != "manifest_sauvegarde.json":
+                        ignores.append(info_z.filename)
+                    continue
+                raw_z = zf.read(info_z.filename)
+                if clean_p.lower().endswith(".json"):
+                    try:
+                        json.loads(raw_z.decode("utf-8-sig"))
+                    except Exception as e_js:
+                        erreurs.append(f"{clean_p} (JSON invalide : {e_js})")
+                        continue
+                dest_abs = os.path.join(racine, *clean_p.split("/"))
+                os.makedirs(os.path.dirname(dest_abs), exist_ok=True)
+                if "/" not in clean_p and os.path.isfile(dest_abs) and os.path.getsize(dest_abs) > 0:
+                    try:
+                        with open(dest_abs, "rb") as f_old, open(f"{dest_abs}.bak", "wb") as f_bak:
+                            f_bak.write(f_old.read())
+                    except Exception:
+                        pass
+                with open(dest_abs, "wb") as f_out:
+                    f_out.write(raw_z)
+                if "/" not in clean_p:
+                    nb_donnees += 1
+                else:
+                    nb_medias += 1
+    except Exception as e_zip:
+        return False, f"Archive ZIP invalide ou illisible : {e_zip}", {}
+
+    if target_dir is None:
+        _invalider_tous_les_caches_donnees()
+        if resync_cloud and nb_donnees > 0:
+            try:
+                synchroniser_tous_les_fichiers_cloud("Restauration archive ZIP globale")
+            except Exception:
+                pass
+
+    stats = {
+        "nb_donnees": nb_donnees,
+        "nb_medias": nb_medias,
+        "ignores": ignores,
+        "erreurs": erreurs,
+    }
+    ok_res = (nb_donnees + nb_medias) > 0 and len(erreurs) == 0
+    msg = (
+        f"**{nb_donnees} fichier(s) de données** et **{nb_medias} média(s)/PDF** restauré(s) depuis l'archive ZIP"
+        + (f" ({len(erreurs)} erreur(s) : {', '.join(erreurs)})" if erreurs else ".")
+    )
+    return ok_res, msg, stats
+
+
+def _afficher_bloc_sauvegardes_globales():
+    """Panneau principal des sauvegardes et restaurations GLOBALES (PostgreSQL, GitHub et archive ZIP complète)."""
+    st.markdown("#### 🌐 Sauvegarde & Restauration globale de la ligue")
+    st.caption(
+        "Un seul endroit pour sauvegarder ou restaurer **l'intégralité des données** "
+        "(matchs, tournois, joueurs, équipes, horaire, configuration de saison, communiqués) ainsi que les **portraits, écussons et PDF de règlements**."
+    )
+
+    fichiers_loc = _lister_fichiers_donnees_globaux()
+    st_med = _compter_medias_locaux_saphir()
+    m1, m2, m3, m4 = st.columns(4)
+    m1.metric("📁 Fichiers de données", f"{len(fichiers_loc)}")
+    m2.metric("🖼️ Portraits joueurs", f"{st_med['joueurs']}")
+    m3.metric("🛡️ Écussons & fonds", f"{st_med['equipes'] + st_med['bannieres']}")
+    m4.metric("📄 PDF règlements", "Présent" if st_med["pdf_reglement_present"] else "Absent")
+
+    # 1. SAUVEGARDE GLOBALE
+    with st.container(border=True):
+        st.markdown("##### 💾 Sauvegarde globale")
+        c_sg1, c_sg2 = st.columns([1.2, 1.4])
+        with c_sg1:
+            if st.button(
+                "💾 Tout sauvegarder (PostgreSQL + GitHub)",
+                type="primary",
+                use_container_width=True,
+                key="btn_global_push_all_cloud",
+                help="Pousse tous les fichiers de données (JSON/CSV) vers PostgreSQL local et GitHub.",
+            ):
+                with st.spinner("Sauvegarde globale vers PostgreSQL local et GitHub en cours..."):
+                    nb_ok, l_ok, l_err = synchroniser_tous_les_fichiers_cloud("Sauvegarde globale Administration")
+                if nb_ok > 0 and not l_err:
+                    st.success(f"✅ {nb_ok} fichier(s) sauvegardé(s) : {', '.join(l_ok)}")
+                elif nb_ok > 0:
+                    st.warning(f"⚠️ Fichiers sauvegardés : {', '.join(l_ok)} | Erreur(s) : {'; '.join(l_err)}")
+                else:
+                    st.error(f"❌ Échec de la sauvegarde : {'; '.join(l_err)}")
+        with c_sg2:
+            incl_med_zip = st.checkbox(
+                "Inclure portraits, écussons, images et PDF de règlements dans le ZIP",
+                value=True,
+                key="chk_global_zip_incl_medias",
+            )
+            zip_bytes, nb_zip_f, _ = creer_archive_zip_globale(inclure_medias=incl_med_zip)
+            nom_zip = f"sauvegarde_saphir_{datetime.now().strftime('%Y%m%d_%H%M')}.zip"
+            st.download_button(
+                label=f"📦 Télécharger l'archive complète ({nb_zip_f} fichiers • {len(zip_bytes)//1024} Ko)",
+                data=zip_bytes,
+                file_name=nom_zip,
+                mime="application/zip",
+                use_container_width=True,
+                key="btn_global_download_zip",
+            )
+
+    # 2. RESTAURATION GLOBALE
+    with st.container(border=True):
+        st.markdown("##### 🔄 Restauration globale")
+        incl_med_gh_pull = st.checkbox(
+            "Récupérer aussi les portraits, écussons, images et le PDF de règlements lors de la restauration GitHub",
+            value=True,
+            key="chk_global_pull_gh_medias",
+        )
+        c_rg1, c_rg2 = st.columns(2)
+        with c_rg1:
+            if st.button(
+                "🐘 Tout restaurer depuis PostgreSQL",
+                use_container_width=True,
+                key="btn_global_pull_all_postgres",
+                help="Restaure l'ensemble des fichiers de la ligue depuis la table public.saphir_files de PostgreSQL local.",
+            ):
+                with st.spinner("Restauration complète depuis PostgreSQL local en cours..."):
+                    maj_ok, msg_pull = restaurer_tout_depuis_postgres_local(forcer=True)
+                    _invalider_tous_les_caches_donnees()
+                if maj_ok:
+                    st.success(f"✅ {msg_pull}")
+                    time.sleep(0.8)
+                    st.rerun()
+                else:
+                    st.info(f"ℹ️ {msg_pull}")
+        with c_rg2:
+            if st.button(
+                "🐙 Tout restaurer depuis GitHub",
+                use_container_width=True,
+                key="btn_global_pull_all_github",
+                help="Télécharge et restaure tous les fichiers de données (et les médias/PDF si coché) depuis GitHub.",
+            ):
+                with st.spinner("Restauration complète depuis GitHub en cours..."):
+                    maj_ok, msg_pull = restaurer_depuis_github_au_reveil(forcer=True)
+                    if maj_ok and obtenir_mode_stockage() != "github":
+                        try:
+                            synchroniser_tous_les_fichiers_postgres_local("Restauration complète depuis GitHub")
+                        except Exception:
+                            pass
+                    msg_med_g = ""
+                    if incl_med_gh_pull:
+                        ok_mg, msg_mg, _ = recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=False)
+                        if ok_mg:
+                            msg_med_g = f" | Médias/PDF : {msg_mg}"
+                    _invalider_tous_les_caches_donnees()
+                if maj_ok or msg_med_g:
+                    st.success(f"✅ Restauration GitHub terminée : {msg_pull}{msg_med_g}")
+                    time.sleep(0.8)
+                    st.rerun()
+                else:
+                    st.info(f"ℹ️ {msg_pull}")
+
+        with st.expander("📤 Restaurer depuis une archive locale complète (.zip)", expanded=False):
+            up_zip = st.file_uploader(
+                "Sélectionner une archive `sauvegarde_saphir_*.zip`",
+                type=["zip"],
+                key="up_global_restore_zip",
+            )
+            if up_zip is not None:
+                try:
+                    raw_zip_up = up_zip.getvalue()
+                    l_don_z, l_med_z = inspecter_archive_zip_globale(raw_zip_up)
+                    st.info(
+                        f"📦 **{up_zip.name}** : **{len(l_don_z)} fichier(s) de données** "
+                        f"({', '.join(l_don_z[:8])}{'…' if len(l_don_z) > 8 else ''}) et **{len(l_med_z)} média(s)/PDF**."
+                    )
+                    resync_z = st.checkbox(
+                        "Resynchroniser vers PostgreSQL / GitHub après restauration",
+                        value=True,
+                        key="chk_global_zip_resync",
+                    )
+                    if st.button(
+                        "📥 Confirmer la restauration globale depuis ce ZIP",
+                        type="primary",
+                        use_container_width=True,
+                        key="btn_confirm_global_zip_restore",
+                    ):
+                        with st.spinner("Restauration de l'archive ZIP en cours..."):
+                            ok_zr, msg_zr, _ = restaurer_archive_zip_globale(raw_zip_up, resync_cloud=resync_z)
+                        if ok_zr:
+                            st.success(f"✅ {msg_zr}")
+                            time.sleep(0.9)
+                            st.rerun()
+                        else:
+                            st.error(f"❌ {msg_zr}")
+                except Exception as e_upz:
+                    st.error(f"❌ Impossible de lire l'archive ZIP : {e_upz}")
+
+
 def _afficher_admin_sauvegardes():
-    """Affiche l'onglet avancé Sauvegardes, exports JSON et historique par saison."""
+    """Centre unifié Sauvegardes & Restaurations (Globales, par fichier/médias, et bilans par courriel)."""
+    tab_sv_glob, tab_sv_cible, tab_sv_mail = st.tabs([
+        "🌐 Globale (PG / GitHub / ZIP)",
+        "📁 Par fichier & Médias",
+        "📧 Bilans par courriel",
+    ])
+    with tab_sv_glob:
+        _afficher_bloc_sauvegardes_globales()
+    with tab_sv_cible:
+        _afficher_admin_sauvegardes_fichiers()
+    with tab_sv_mail:
+        _afficher_admin_exports_courriel()
+
+
+def _afficher_admin_exports_courriel():
+    """Affiche l'envoi des bilans officiels par courriel (Matchs et Tournois)."""
     st.markdown("#### 📤 Envoyer l'historique complet des matchs par courriel")
 
     st.caption("Génère un bilan officiel complet et convivial (classement général des équipes, chronologie et détails des rencontres) et l'expédie à l'adresse de votre choix.")
@@ -49433,12 +49763,11 @@ def _afficher_admin_sauvegardes():
             st.error(f"❌ {msg_exp_t}")
 
 
+def _afficher_admin_sauvegardes_fichiers():
+    """Sauvegardes et restaurations ciblées par fichier (Matchs, Tournois, Joueurs, Horaire, Médias/PDF)."""
+    st.markdown("#### 📁 Sauvegardes & Restaurations ciblées par fichier")
 
-    st.divider()
-
-    st.markdown("#### 💾 Sauvegarde locale & Restauration des fichiers JSON officiels")
-
-    st.caption("Téléchargez ou restaurez directement les fichiers d'historique officiels (`historique_matchs.json` et `historique_tournois.json`). Les fichiers ne contiennent que les données pures JSON (sans code HTML).")
+    st.caption("Téléchargez ou restaurez individuellement chaque fichier officiel (`historique_matchs.json`, `historique_tournois.json`, `joueurs.json`, `horaire_saphir.json`) ou les médias/PDF depuis GitHub.")
 
 
 
@@ -50170,44 +50499,76 @@ def _afficher_admin_sauvegardes():
 
     st.divider()
 
-    st.markdown("#### 🖼️ Images du Site classique & PDF de règlements (GitHub)")
+    # Carte ciblée Horaire + Médias & PDF côte à côte
+    col_hor_sv, col_med_sv = st.columns(2)
+    with col_hor_sv:
+        with st.container(border=True):
+            st.markdown("###### 📅 Horaire de la saison (`horaire_saphir.json`)")
+            hor_cur_sv = charger_horaire_json() or []
+            st.caption(f"**{len(hor_cur_sv)} semaine(s)** actuellement dans l'horaire actif.")
+            c_hs1, c_hs2, c_hs3 = st.columns(3)
+            with c_hs1:
+                st.download_button(
+                    label="📥 JSON",
+                    data=json.dumps(hor_cur_sv, ensure_ascii=False, indent=2),
+                    file_name="horaire_saphir.json",
+                    mime="application/json",
+                    use_container_width=True,
+                    key="btn_dl_json_horaire_sv",
+                )
+            with c_hs2:
+                if st.button("🐘 PG", use_container_width=True, key="btn_pull_pg_horaire_sv", help="Restaurer horaire_saphir.json depuis PostgreSQL local"):
+                    raw_hp = telecharger_fichier_postgres_local("horaire_saphir.json")
+                    try:
+                        d_hp = json.loads(raw_hp) if raw_hp else None
+                        if isinstance(d_hp, list) and any(isinstance(r, list) and len(r) >= 2 for r in d_hp):
+                            sauvegarder_horaire_json(d_hp)
+                            st.success(f"✅ Horaire restauré ({len(d_hp)} semaines) depuis PostgreSQL !")
+                            st.rerun()
+                        else:
+                            st.warning("⚠️ Aucun horaire multi-semaines valide dans PostgreSQL.")
+                    except Exception as e_hp:
+                        st.error(f"Erreur PostgreSQL : {e_hp}")
+            with c_hs3:
+                if st.button("🐙 GitHub", use_container_width=True, key="btn_pull_gh_horaire_sv", help="Restaurer horaire_saphir.json depuis GitHub"):
+                    raw_hg = telecharger_fichier_brut_depuis_github("horaire_saphir.json")
+                    try:
+                        d_hg = json.loads(raw_hg.decode("utf-8-sig")) if raw_hg else None
+                        if isinstance(d_hg, list) and any(isinstance(r, list) and len(r) >= 2 for r in d_hg):
+                            sauvegarder_horaire_json(d_hg)
+                            st.success(f"✅ Horaire restauré ({len(d_hg)} semaines) depuis GitHub !")
+                            st.rerun()
+                        else:
+                            st.warning("⚠️ Aucun horaire multi-semaines valide sur GitHub.")
+                    except Exception as e_hg:
+                        st.error(f"Erreur GitHub : {e_hg}")
 
-    st_med_sv = _compter_medias_locaux_saphir()
-    pdf_sv_lbl = "✅ PDF règlement présent" if st_med_sv["pdf_reglement_present"] else "⚠️ PDF règlement absent"
-    st.caption(
-        f"En local : **{st_med_sv['joueurs']} portrait(s) joueurs**, **{st_med_sv['equipes']} écusson(s)**, "
-        f"**{st_med_sv['bannieres']} image(s) de fond**, **{pdf_sv_lbl}**."
-    )
-    c_sv_m1, c_sv_m2 = st.columns([1.4, 1.6])
-    with c_sv_m1:
-        forcer_med_sv = st.checkbox(
-            "Remplacer les fichiers déjà présents",
-            value=False,
-            key="adm_sauv_forcer_medias_gh",
-        )
-    with c_sv_m2:
-        if st.button(
-            "🐙 Récupérer images & PDF règlements depuis GitHub",
-            use_container_width=True,
-            key="btn_adm_sauv_pull_medias_gh",
-        ):
-            with st.spinner("Récupération des images et du PDF de règlements depuis GitHub..."):
-                ok_msv, msg_msv, _ = recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=forcer_med_sv)
-            if ok_msv:
-                st.success(f"✅ {msg_msv}")
-                st.rerun()
-            else:
-                st.error(f"❌ {msg_msv}")
-
-    st.divider()
-
-    st.markdown("#### 🌐 Passerelle API Saphir (`billardImport`)")
-
-    st.caption("Vous pouvez tester l'envoi direct de pointages en HTTP POST vers **https://saphirbillard.com**.")
-
-    with st.expander("🚀 Ouvrir le module de test POST API Saphir", expanded=True):
-
-        afficher_module_test_post_saphir(key_prefix="export_sec")
+    with col_med_sv:
+        with st.container(border=True):
+            st.markdown("###### 🖼️ Images du Site classique & PDF règlements")
+            st_med_sv = _compter_medias_locaux_saphir()
+            pdf_sv_lbl = "✅ PDF présent" if st_med_sv["pdf_reglement_present"] else "⚠️ PDF absent"
+            st.caption(
+                f"**{st_med_sv['joueurs']} portraits** • **{st_med_sv['equipes']} écussons** • "
+                f"**{st_med_sv['bannieres']} fonds** • **{pdf_sv_lbl}**"
+            )
+            forcer_med_sv = st.checkbox(
+                "Remplacer les fichiers déjà présents",
+                value=False,
+                key="adm_sauv_forcer_medias_gh",
+            )
+            if st.button(
+                "🐙 Récupérer images & PDF depuis GitHub",
+                use_container_width=True,
+                key="btn_adm_sauv_pull_medias_gh",
+            ):
+                with st.spinner("Récupération des images et du PDF de règlements depuis GitHub..."):
+                    ok_msv, msg_msv, _ = recuperer_medias_et_reglements_depuis_github(forcer_ecrasement=forcer_med_sv)
+                if ok_msv:
+                    st.success(f"✅ {msg_msv}")
+                    st.rerun()
+                else:
+                    st.error(f"❌ {msg_msv}")
 
 
 def _afficher_admin_smtp():
@@ -50629,64 +50990,25 @@ def _afficher_admin_securite():
         )
         st.caption("Utilisée dans les courriels d'horaire de tournoi et les liens d'approbation administrateur. Surchargée par `[app].public_url` dans `.streamlit/secrets.toml` ou `APP_PUBLIC_URL`.")
 
-    col_cld_btn1, col_cld_btn2, col_cld_btn3, col_cld_btn4 = st.columns(4)
-
-    with col_cld_btn1:
-        if st.button("💾 Enregistrer la configuration", type="primary", use_container_width=True, key="btn_save_cloud_cfg"):
-            ok_m = sauvegarder_mode_stockage(nouveau_mode)
-            ok_g = sauvegarder_parametres_github(saisie_gh_token, saisie_gh_repo, saisie_gh_backup_branch)
-            ok_u = sauvegarder_app_public_url(saisie_app_url)
-            if ok_m and ok_g and ok_u:
-                with st.spinner("Configuration enregistrée ! Synchronisation des fichiers en cours..."):
-                    nb_cld, l_cld_ok, l_cld_err = synchroniser_tous_les_fichiers_cloud()
-                if nb_cld > 0 and not l_cld_err:
-                    st.success(f"✅ Configuration enregistrée et {nb_cld} fichier(s) sauvegardé(s) ({', '.join(l_cld_ok)}) !")
-                elif nb_cld > 0:
-                    st.warning(f"⚠️ Configuration enregistrée. Fichiers sauvegardés : {', '.join(l_cld_ok)} | Erreurs : {'; '.join(l_cld_err)}")
-                else:
-                    st.success("✅ Configuration enregistrée avec succès !")
-                time.sleep(1.0)
-                st.rerun()
+    if st.button("💾 Enregistrer la configuration", type="primary", use_container_width=True, key="btn_save_cloud_cfg"):
+        ok_m = sauvegarder_mode_stockage(nouveau_mode)
+        ok_g = sauvegarder_parametres_github(saisie_gh_token, saisie_gh_repo, saisie_gh_backup_branch)
+        ok_u = sauvegarder_app_public_url(saisie_app_url)
+        if ok_m and ok_g and ok_u:
+            with st.spinner("Configuration enregistrée ! Synchronisation des fichiers en cours..."):
+                nb_cld, l_cld_ok, l_cld_err = synchroniser_tous_les_fichiers_cloud()
+            if nb_cld > 0 and not l_cld_err:
+                st.success(f"✅ Configuration enregistrée et {nb_cld} fichier(s) sauvegardé(s) ({', '.join(l_cld_ok)}) !")
+            elif nb_cld > 0:
+                st.warning(f"⚠️ Configuration enregistrée. Fichiers sauvegardés : {', '.join(l_cld_ok)} | Erreurs : {'; '.join(l_cld_err)}")
             else:
-                st.error("❌ Erreur lors de l'enregistrement.")
+                st.success("✅ Configuration enregistrée avec succès !")
+            time.sleep(1.0)
+            st.rerun()
+        else:
+            st.error("❌ Erreur lors de l'enregistrement.")
 
-    with col_cld_btn2:
-        if st.button("💾 Tout sauvegarder (PG / GitHub)", use_container_width=True, key="btn_push_all_cloud"):
-            with st.spinner("Sauvegarde vers PostgreSQL local et/ou GitHub en cours..."):
-                nb_ok, l_ok, l_err = synchroniser_tous_les_fichiers_cloud()
-            if nb_ok > 0 and not l_err:
-                st.success(f"✅ {nb_ok} fichier(s) sauvegardé(s) : {', '.join(l_ok)}")
-            elif nb_ok > 0:
-                st.warning(f"⚠️ Fichiers sauvegardés : {', '.join(l_ok)} | Erreur(s) : {'; '.join(l_err)}")
-            else:
-                st.error(f"❌ Échec de la sauvegarde : {'; '.join(l_err)}")
-
-    with col_cld_btn3:
-        if st.button("🐘 Tout restaurer de PostgreSQL", use_container_width=True, key="btn_pull_all_postgres", help="Restaure l'ensemble des fichiers de la ligue depuis la table public.saphir_files de PostgreSQL local"):
-            with st.spinner("Restauration complète depuis PostgreSQL local en cours..."):
-                maj_ok, msg_pull = restaurer_tout_depuis_postgres_local(forcer=True)
-            if maj_ok:
-                st.success(f"✅ {msg_pull}")
-                time.sleep(0.8)
-                st.rerun()
-            else:
-                st.info(f"ℹ️ {msg_pull}")
-
-    with col_cld_btn4:
-        if st.button("🐙 Tout restaurer de GitHub", use_container_width=True, key="btn_pull_all_github", help="Télécharge et restaure l'ensemble des fichiers de données depuis la branche de sauvegarde GitHub (repli main)"):
-            with st.spinner("Restauration complète depuis GitHub en cours..."):
-                maj_ok, msg_pull = restaurer_depuis_github_au_reveil(forcer=True)
-                if maj_ok and obtenir_mode_stockage() != "github":
-                    try:
-                        synchroniser_tous_les_fichiers_postgres_local("Restauration complète depuis GitHub")
-                    except Exception:
-                        pass
-            if maj_ok:
-                st.success(f"✅ Données restaurées depuis GitHub : {msg_pull}")
-                time.sleep(0.8)
-                st.rerun()
-            else:
-                st.info(f"ℹ️ {msg_pull}")
+    st.caption("💡 Les boutons **Tout sauvegarder** et **Tout restaurer (PostgreSQL / GitHub / Archive .zip)** sont désormais regroupés dans l'onglet **💾 Sauvegardes & Restaurations**.")
 
     st.divider()
 
@@ -50747,25 +51069,16 @@ def _afficher_admin_securite():
             threading.Timer(1.5, _flush_et_quitter).start()
 
 
-def _afficher_admin_avance():
-    """Regroupe les onglets avancés d'administration (réinitialisation saison, sauvegardes, API, SMTP, sécurité, site classique)."""
-    tab_saison, tab_export, tab_api_saphir, tab_smtp, tab_secu, tab_site_cl = st.tabs([
-        "🚨 Réinitialiser saison",
-        "💾 Sauvegardes",
-        "🌐 Test POST Saphir",
-        "📧 SMTP",
-        "🔑 Sécurité",
-        "🌐 Site classique",
+def _afficher_admin_systeme():
+    """Regroupe les réglages techniques (Site classique & Passerelle Saphir, Courriel/SMTP, Sécurité & Connexions)."""
+    tab_site_cl, tab_smtp, tab_secu = st.tabs([
+        "🌐 Site classique & Passerelle Saphir",
+        "📧 Courriel / SMTP",
+        "🔑 Sécurité & Connexions",
     ])
 
-    with tab_saison:
-        _afficher_admin_saison()
-
-    with tab_export:
-        _afficher_admin_sauvegardes()
-
-    with tab_api_saphir:
-        afficher_module_test_post_saphir(key_prefix="admin_tab")
+    with tab_site_cl:
+        _afficher_admin_site_classique()
 
     with tab_smtp:
         _afficher_admin_smtp()
@@ -50773,94 +51086,92 @@ def _afficher_admin_avance():
     with tab_secu:
         _afficher_admin_securite()
 
-    with tab_site_cl:
-        _afficher_admin_site_classique()
-
 
 if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
-    if True:
+    c_adm_hdr1, c_adm_hdr2 = st.columns([3.2, 1.1])
+    with c_adm_hdr1:
+        st.markdown("### ⚙️ Espace Administration de la Ligue")
+    with c_adm_hdr2:
+        if st.button("🌐 Voir le site classique", key="btn_admin_vers_site_classique", use_container_width=True, help="Basculer vers le site classique (votre session administrateur reste active)"):
+            st.session_state["mode_site_classique"] = True
+            st.session_state["site_classique_page"] = "accueil"
+            try:
+                st.query_params["view"] = "site"
+                st.query_params["page"] = "accueil"
+            except Exception:
+                pass
+            st.rerun()
 
-        c_adm_hdr1, c_adm_hdr2 = st.columns([3.2, 1.1])
-        with c_adm_hdr1:
-            st.markdown("### ⚙️ Espace Administration de la Ligue")
-        with c_adm_hdr2:
-            if st.button("🌐 Voir le site classique", key="btn_admin_vers_site_classique", use_container_width=True, help="Basculer vers le site classique (votre session administrateur reste active)"):
-                st.session_state["mode_site_classique"] = True
-                st.session_state["site_classique_page"] = "accueil"
-                try:
-                    st.query_params["view"] = "site"
-                    st.query_params["page"] = "accueil"
-                except Exception:
-                    pass
-                st.rerun()
+    st.caption(
+        "Gestion unifiée en 5 pôles : **👥 Joueurs & Contraintes** • **🛡️ Équipes & Saison** • "
+        "**🎱 Matchs (Passés & Rectifications)** • **💾 Sauvegardes & Restaurations** • **🔧 Système & Site classique**."
+    )
 
-        st.caption(
-            "Suivez l'ordre des 4 étapes pour préparer une saison (**1️⃣ Joueurs inscrits → 2️⃣ Formation des équipes → "
-            "3️⃣ Contraintes joueurs → 4️⃣ Début de saison & Horaire**), saisissez un match passé ou une rectification, "
-            "ou ouvrez **🔧 Avancé** (réinitialisation saison, sauvegardes, API, SMTP, sécurité)."
-        )
+    afficher_etat_secrets_admin()
 
-        if True:
+    tab_adm_joueurs, tab_adm_equipes_saison, tab_adm_matchs, tab_adm_sauv, tab_adm_sys = st.tabs([
+        "👥 Joueurs & Contraintes",
+        "🛡️ Équipes & Saison",
+        "🎱 Matchs",
+        "💾 Sauvegardes & Restaurations",
+        "🔧 Système & Site classique",
+    ])
 
-            st.info(
-                "📌 **Parcours saison :** 1️⃣ Joueurs inscrits → 2️⃣ Formation des équipes → 3️⃣ Contraintes joueurs → "
-                "4️⃣ Début de saison & Horaire  |  📝 Match passé | ✏️ Rectifications | 🔧 Avancé"
-            )
+    with tab_adm_joueurs:
+        sub_j_inscrits, sub_j_contraintes = st.tabs([
+            "📋 Joueurs inscrits & Capitaines",
+            "📆 Contraintes & Disponibilités",
+        ])
+        with sub_j_inscrits:
+            afficher_gestion_joueurs_et_contraintes(key_prefix="adm_joueurs", mode="inscrits")
+        with sub_j_contraintes:
+            afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes")
 
-            afficher_etat_secrets_admin()
-
-            tab_joueurs_adm, tab_equipes_adm, tab_contraintes_adm, tab_horaire_adm, tab_saisie_ant, tab_rectif, tab_avance = st.tabs([
-                "1️⃣ Joueurs inscrits",
-                "2️⃣ Formation des équipes",
-                "3️⃣ Contraintes joueurs",
-                "4️⃣ Début de saison & Horaire",
-                "📝 Match passé",
-                "✏️ Rectifications",
-                "🔧 Avancé",
-            ])
-
-            with tab_joueurs_adm:
-
-                afficher_gestion_joueurs_et_contraintes(key_prefix="adm_joueurs", mode="inscrits")
-
-
-
-            with tab_equipes_adm:
-
-                st.markdown("#### 2️⃣ Formation des équipes de la saison")
-                st.caption(
-                    "**Étape 2 de la préparation de saison :** formez les équipes à partir des **capitaines et de leur équipe "
-                    "définis dans 1️⃣ Joueurs inscrits** (création équilibrée selon `stats-anterieurs.pdf`, repêchage par les capitaines, "
-                    "ou composition manuelle `equipes-saphir.csv`)."
-                )
-                sub_eq_stats, sub_eq_draft, sub_eq_csv = st.tabs([
+    with tab_adm_equipes_saison:
+        sub_es_eq, sub_es_hor, sub_es_reset = st.tabs([
+            "🛡️ Formation des équipes",
+            "📅 Début de saison & Horaire",
+            "🚨 Nouvelle saison / Réinitialiser",
+        ])
+        with sub_es_eq:
+            st.markdown("#### 🛡️ Formation des équipes de la saison")
+            mode_form_eq = st.radio(
+                "Méthode de formation des équipes :",
+                options=[
                     "⚖️ Création équilibrée (Stats antérieures)",
                     "🎯 Repêchage par les capitaines",
                     "🛡️ Composition manuelle (CSV)",
-                ])
-                with sub_eq_stats:
-                    afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib")
-                with sub_eq_draft:
-                    afficher_assistant_selection_equipes(key_prefix="adm_draft")
-                with sub_eq_csv:
-                    afficher_gestion_equipes_saison(key_prefix="adm_equipes")
+                ],
+                horizontal=True,
+                key="adm_radio_formation_equipes",
+                label_visibility="collapsed",
+            )
+            if mode_form_eq == "⚖️ Création équilibrée (Stats antérieures)":
+                afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib")
+            elif mode_form_eq == "🎯 Repêchage par les capitaines":
+                afficher_assistant_selection_equipes(key_prefix="adm_draft")
+            else:
+                afficher_gestion_equipes_saison(key_prefix="adm_equipes")
+        with sub_es_hor:
+            afficher_configuration_debut_saison(key_prefix="adm_saison_horaire", afficher_reset_historique=False)
+            st.divider()
+            afficher_section_horaire_saison(est_spectateur=False, key_prefix="adm_apercu_horaire", editeur_ouvert=False)
+            afficher_editeur_horaire_saison(key_prefix="adm_editeur_horaire", editeur_ouvert=False)
+        with sub_es_reset:
+            _afficher_admin_saison()
 
+    with tab_adm_sauv:
+        _afficher_admin_sauvegardes()
 
+    with tab_adm_sys:
+        _afficher_admin_systeme()
 
-            with tab_contraintes_adm:
-
-                afficher_gestion_contraintes_joueurs(key_prefix="adm_contraintes")
-
-
-
-            with tab_horaire_adm:
-
-                afficher_configuration_debut_saison(key_prefix="adm_saison_horaire", afficher_reset_historique=False)
-                st.divider()
-                afficher_section_horaire_saison(est_spectateur=False, key_prefix="adm_apercu_horaire", editeur_ouvert=False)
-                afficher_editeur_horaire_saison(key_prefix="adm_editeur_horaire", editeur_ouvert=False)
-
-
+    with tab_adm_matchs:
+        if True:
+            tab_saisie_ant, tab_rectif = st.tabs([
+                "📝 Saisir un match passé",
+                "✏️ Rectifier un match archivé",
+            ])
 
             with tab_saisie_ant:
 
@@ -51800,11 +52111,6 @@ if onglet_actif == "⚙️ Administration" and est_admin and not est_spectateur:
                             time.sleep(1.5)
 
                             st.rerun()
-
-
-
-            with tab_avance:
-                _afficher_admin_avance()
 
 
 
