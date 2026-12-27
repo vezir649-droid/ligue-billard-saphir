@@ -1,7 +1,7 @@
 {
     "date": "10/12/2026",
     "date_match": "10/12/2026",
-    "date_enregistrement": "26/12/2026 à 20:54",
+    "date_enregistrement": "27/12/2026 à 12:51",
     "receveur": "Foxtrot",
     "visiteur": "Delta",
     "choix_rec": "Foxtrot",
@@ -122,6 +122,6 @@
             "joueur_b_absent": false
         }
     },
-    "derniere_mise_a_jour": "20:54:10",
-    "ts_modif": 1798336450.443782
+    "derniere_mise_a_jour": "12:51:46",
+    "ts_modif": 1798393906.2379863
 }
