@@ -41517,7 +41517,13 @@ if est_vue_tv:
     st.stop()
 
 
-if str(_q_view).strip().lower() == "spectateur":
+if traiter_lien_approbation_courriel():
+
+    st.stop()
+
+
+_q_view_norm = str(_q_view).strip().lower()
+if _q_view_norm == "spectateur":
     st.session_state["mode_site_classique"] = False
     st.session_state["est_spectateur"] = True
     st.session_state["authentifie"] = False
@@ -41529,20 +41535,30 @@ if str(_q_view).strip().lower() == "spectateur":
                 del st.query_params[_qk]
         except Exception:
             pass
+elif _q_view_norm == "accueil":
+    st.session_state["mode_site_classique"] = False
+    for _qk in ("view", "page", "joueur"):
+        try:
+            if _qk in st.query_params:
+                del st.query_params[_qk]
+        except Exception:
+            pass
+elif (
+    "mode_site_classique" not in st.session_state
+    and not st.session_state.get("authentifie", False)
+    and not st.session_state.get("est_spectateur", False)
+):
+    # Par défaut au démarrage, basculer immédiatement sur le Site classique
+    st.session_state["mode_site_classique"] = True
 
 est_vue_site_classique = (
     st.session_state.get("mode_site_classique", False)
-    or (str(_q_view).strip().lower() == "site")
+    or (_q_view_norm == "site")
 )
 
 if est_vue_site_classique:
     st.session_state["mode_site_classique"] = True
     afficher_site_classique_saphir()
-    st.stop()
-
-
-if traiter_lien_approbation_courriel():
-
     st.stop()
 
 
@@ -45048,6 +45064,10 @@ def _afficher_barre_laterale_et_preparer_match(est_spectateur, est_editeur, my_s
         st.session_state["mode_consultation"] = False
 
         st.session_state["mode_tv_actif"] = False
+
+        st.session_state["mode_site_classique"] = True
+
+        st.session_state["site_classique_page"] = "accueil"
 
         st.rerun()
 
