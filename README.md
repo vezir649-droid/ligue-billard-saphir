@@ -1,30 +1,38 @@
 # 🎱 Ligue de billard Boule en main — Salle Le Saphir
 
-Application web officielle développée avec [Streamlit](https://streamlit.io/) pour la gestion complète de la **Ligue de billard Boule en main (Salle Le Saphir)** : portail d'accueil à deux profils (**Spectateur** et **Administrateur**), thème visuel Saphir compatible Clair/Sombre avec **synchronisation automatique des écussons d'équipes depuis `saphirbillard.com`**, navigation sélective haute performance (**5 onglets principaux**), **Horaire officiel de la Saison** en tête de page (avec gestion multi-saisons, mode simulation et optimisation des contraintes L-M-M-J), saisie en direct des feuilles de matchs réguliers (**3 contre 3**) avec sélecteur calendrier, **Scanner IA de feuilles manuscrites par photo (Gemini Vision)** avec **viseur Portrait vertical (3:4)** et capture native mobile, **transmission automatique officielle vers `saphirbillard.com`**, **Statistiques & Progression sur 14 semaines**, organisation de **tournois officiels** (Simple 1v1 & Double 2v2 avec **prévisualisation HTML du 1ᵉʳ tour**, **ajustement équilibré des duos**, **Mode Téléviseur / Casting TV auto-actualisé** et **convocations & approbations par courriel SMTP**), **Jukebox 8 genres**, **Administration structurée** avec mise à jour/redémarrage intégré, et **hébergement autonome sur VM Ubuntu / VPS (PostgreSQL local + sauvegarde GitHub `data-backup` + accès distant Tailscale)**.
+Application web officielle développée avec [Streamlit](https://streamlit.io/) pour la gestion complète de la **Ligue de billard Boule en main (Salle Le Saphir)** : **Site classique Saphir intégré au démarrage** (reproduction visuelle fidèle de `saphirbillard.com` 100 % autonome avec 25 portraits de joueurs et PDF de règlements locaux), portail moderne à deux profils (**Spectateur** et **Administrateur**), thème visuel Saphir compatible Clair/Sombre avec écussons d'équipes locaux, navigation sélective haute performance (**5 onglets principaux**), **Horaire officiel de la Saison** (gestion multi-saisons, mode simulation, optimisation des contraintes L-M-M-J et détection exacte de la semaine courante selon la date du jour), **création d'équipes équilibrées (`stats-anterieurs.pdf`) & repêchage par les capitaines**, saisie en direct des feuilles de matchs réguliers (**3 contre 3**) avec **Scanner IA Gemini Vision** (viseur Portrait 3:4 et capture native mobile), **Statistiques & Progression sur 14 semaines**, organisation de **tournois officiels** (Simple 1v1 & Double 2v2, **Mode Téléviseur / Casting TV** et convocations/approbations SMTP), **Jukebox 8 genres**, **Administration réorganisée en 5 pôles sans redondance** incluant un **centre unifié de Sauvegardes & Restaurations globales (PostgreSQL, GitHub `data-backup` et archive complète `.zip`)**, et **hébergement autonome sur VM Ubuntu / VPS**.
 
 ---
 
 ## ✨ Fonctionnalités principales de l'application
 
-### 1. 🚪 Portail d'ouverture, Niveaux d'accès & Navigation principale
-Dès l'ouverture de l'application, la page d'accueil présente un accès simplifié à deux profils ainsi que l'accès TV et la documentation officielle :
+### 1. 🌐 Site classique Saphir (Démarrage par défaut), Portail d'ouverture & Navigation
+Par défaut, l'ouverture de l'application bascule **immédiatement sur le Site classique** (100 % Streamlit, sans dépendance externe) :
 
-1. **👁️ Accès Spectateur (affiché en premier — sans mot de passe) :**
-   * Accès immédiat en un clic (`👁️ Entrer en tant que spectateur`) en **lecture seule**.
-   * Permet de consulter l'horaire officiel de la saison, la feuille de match en direct, les classements et graphiques sur 14 semaines, ainsi que l'arborescence des tournois.
-   * Inclut le bouton **`📺 Mode Téléviseur (Direct)`** pour ouvrir directement l'affichage plein écran des tournois.
-2. **🛡️ Accès Administrateur (protégé par mot de passe — par défaut : `admin2026`) :**
-   * Donne accès à la saisie des pointages des 9 manches (3 contre 3), à la numérisation des feuilles papier par photo IA, à la création/gestion des tournois (Simple et Double) ainsi qu'au volet **`⚙️ Administration`** (joueurs, équipes, matchs passés, rectifications, saison & horaire, sauvegardes, API Saphir, SMTP, persistance PostgreSQL/GitHub et redémarrage).
-3. **📖 Documentation de l'application (`README.md`) & Impression A4 :**
-   * Consultable directement depuis la page d'ouverture sans connexion requise (`📖 Lire la documentation`).
-   * Inclut un bouton **« 🖨️ Imprimer (A4) »** et le téléchargement du guide.
-4. **⚡ Barre de navigation sélective (5 onglets principaux) :**
+1. **🌐 Site classique (style `saphirbillard.com` — démarrage par défaut ou `?view=site`) :**
+   * Reproduit fidèlement l'esthétique du site officiel : barre de navigation `#menu` sombre (`#333333`) avec filet sarcelle (`#0097A7`), bannière photo pleine largeur (`static/saphir/billardv2.jpg`), titre principal à double filet et tableaux `.tx-billard` (`#E0F7FA` / `#B2EBF2`).
+   * **5 pages alimentées en direct par les données locales / PostgreSQL d'`app.py` :**
+     * **Accueil** : texte de présentation personnalisable et grille 2×2 des 4 cartes photos cliquables.
+     * **Classement des joueurs** + **Fiche individuelle** : classement issu des matchs enregistrés (avec prise en compte automatique de la **moyenne évaluée `moyenne_initiale`** pour les nouveaux joueurs sans match joué), fiches individuelles avec **portraits locaux** (`static/saphir/joueurs/`), ruban actif/inactif, filigrane d'écusson, graphique de progression, matchs à l'horaire, coéquipiers affiliés et **bouton `🖨️ Imprimer` (A4)** en bas de page.
+     * **Classement par équipe** : écussons officiels, liste des membres, points cumulés et **bouton `🖨️ Imprimer` (A4)**.
+     * **Horaire** : affichage compact (**maximum 2 lignes par semaine** : date + `Receveur vs Visiteur` sur une ligne) et **bouton `🖨️ Imprimer` (A4)**.
+     * **Communiqués** : annonces de la ligue, liens WPA et lien local vers le **PDF du règlement** (`static/documents/reglements_jeu_8_billard.pdf`).
+   * **Basculements discrets dans la barre `#menu` (en haut à droite) :**
+     * **Icône officielle du nouveau site** (`?view=spectateur`) : ouvre directement le nouveau site en **mode Spectateur** (sans mot de passe).
+     * **Icône discrète `⚙️`** : ouvre un popover de connexion Administrateur (ou bascule immédiatement sur `⚙️ Administration` si déjà authentifié).
+     * **Bouton `← Écran d'ouverture`** (en pied de page, ou `?view=accueil`) : affiche le portail complet d'ouverture.
+2. **🚪 Écran d'ouverture complet (`?view=accueil`) :**
+   * **🌐 Ouvrir le site classique** (`?view=site`)
+   * **👁️ Accès Spectateur (sans mot de passe)** + **`📺 Mode Téléviseur (Direct)`** (`?view=tv`)
+   * **🛡️ Accès Administrateur** (protégé par mot de passe — par défaut : `admin2026`)
+   * **📖 Documentation de l'application (`README.md`) & Impression A4** (consultable et téléchargeable sans connexion)
+3. **⚡ Barre de navigation sélective du nouveau site (5 onglets principaux) :**
    * Seul l'onglet actif est rendu côté serveur (aucun rendu caché superflu), accélérant l'affichage sur mobile et ordinateur :
      1. **`📅 Horaire de la Saison`** *(affiché en premier sur la page principale)*
      2. **`🎱 Feuille de match & Consultation`**
      3. **`📈 Statistiques & Progression`**
      4. **`🏆 Tournois`**
-     5. **`⚙️ Administration`** *(visible uniquement en mode Administrateur)*
+     5. **`⚙️ Administration`** *(visible uniquement en mode Administrateur, avec bouton **`🌐 Voir le site classique`** en haut à droite)*
 
 ---
 
@@ -40,18 +48,17 @@ Dès l'ouverture de l'application, la page d'accueil présente un accès simplif
 ### 3. 📅 Horaire officiel de la Saison & Registre des Joueurs
 * **Vue principale dédiée en tête d'application (`📅 Horaire de la Saison`) :**
   * Affiche les dates de début et de fin prévues de la saison ainsi que le tableau complet des 14 semaines (`Match 1 (Lundi)` à `Match 4 (Jeudi)`, plus colonne `Semaine vacante` si le nombre d'équipes est impair).
-  * **Mise en évidence automatique :** la **semaine courante** est soulignée avec badge `En cours`, le **match programmé aujourd'hui** (ou le prochain match au calendrier) est mis en avant en haut de page avec ses écussons d'équipes et badge `Aujourd'hui`, et toute équipe exemptée (`Semaine vacante / BYE`) est clairement identifiée.
+  * **Mise en évidence automatique selon la date du jour (avec gestion du changement d'année décembre → janvier–juin) :** la **semaine courante** est soulignée avec badge `En cours`, le **match programmé aujourd'hui** (ou la prochaine rencontre à venir, dès la Semaine 1 d'une nouvelle saison générée en avance) est mis en avant en haut de page avec ses écussons d'équipes, et toute équipe exemptée (`Semaine vacante / BYE`) est clairement identifiée.
 * **Registre officiel des joueurs (`joueurs.json`) & Contraintes (`⚙️ Administration → 👥 Joueurs & Contraintes`) :**
-  * Fiche complète par joueur : **Nom complet**, **Téléphone**, **Courriel**, statut **Actif / Inactif**, statut **Capitaine 👑**, **Équipe assignée**, **disponibilités par jour (`Lundi`, `Mardi`, `Mercredi`, `Jeudi`)** et **notes/contraintes spécifiques**.
+  * Fiche complète par joueur : **Nom complet**, **Téléphone**, **Courriel**, statut **Actif / Inactif**, statut **Capitaine 👑**, **Équipe assignée**, **Moyenne évaluée initiale (`moyenne_initiale`)** utilisée pour les nouveaux joueurs dans le Site classique, les statistiques et le repêchage, **disponibilités par jour (`Lundi`, `Mardi`, `Mercredi`, `Jeudi`)** et **notes/contraintes spécifiques**.
   * Synchronisation automatique et immédiate avec `equipes-saphir.csv`, `config_saison.json` et toutes les listes déroulantes de l'application sans affecter l'historique passé.
-* **Composition des équipes & Disponibilités (`⚙️ Administration → 🛡️ Équipes de la saison`) :**
-  * Éditeur interactif de `equipes-saphir.csv` calculant automatiquement les **jours possibles** de chaque équipe selon les contraintes L-M-M-J de ses 3 joueurs réguliers, avec aperçu visuel des écussons, ajout rapide d'équipe et import/export CSV.
-* **Générateur d'horaire, Équilibrage & Mode Simulation (`⚙️ Administration → 🔧 Avancé → 🗓️ Saison`) :**
-  * **Vérification des prérequis de saison :** date de début (Lundi de la Semaine 1), nombre de joueurs actifs, équipes valides et contraintes enregistrées.
-  * **Optimisation des contraintes L-M-M-J :** placement intelligent des matchs pour minimiser strictement les absences de joueurs en cas de conflits de disponibilité.
-  * **Gestion des nombres impairs d'équipes :** génération automatique de semaines vacantes (`BYE`) réparties équitablement afin que toutes les équipes jouent exactement le même nombre de matchs.
-  * **🧪 Mode Simulation sans impact :** permet de générer et prévisualiser un horaire complet sans modifier `horaire_saphir.json` ni les scores en cours, avec possibilité de l'enregistrer séparément sous `horaire_saison_X.json`.
-  * **Bibliothèque multi-saisons :** consultation, prévisualisation et chargement de l'horaire d'une saison spécifique (`horaire_saison_1.json`, `horaire_saison_4.json`, etc.).
+* **Formation des équipes & Saison (`⚙️ Administration → 🛡️ Équipes & Saison`) :**
+  * **Formation des équipes (3 méthodes dans un sélecteur unique) :**
+    1. **⚖️ Création équilibrée (`stats-anterieurs.pdf`)** : calcul automatique par *Moyenne/An*, tri croissant, remixage sélectif de 1 à 4 équipes (avec choix du joueur à remixer hors capitaine en minimisant l'écart global) et approbation officielle.
+    2. **🎯 Repêchage par les capitaines** : assistant tour par tour respectant les capitaines et équipes définis dans *Joueurs inscrits*.
+    3. **🛡️ Composition manuelle (CSV)** : éditeur interactif de `equipes-saphir.csv` calculant les jours possibles selon les contraintes L-M-M-J, aperçu des écussons et import/export CSV.
+  * **📅 Début de saison & Horaire :** vérification des prérequis, optimisation des contraintes L-M-M-J, gestion des nombres impairs d'équipes (`BYE`), **🧪 Mode Simulation sans impact** et bibliothèque multi-saisons (`horaire_saison_X.json`).
+  * **🚨 Nouvelle saison / Réinitialiser :** archivage automatique de l'historique actuel dans `historique_matchs_saison_X.json` (disque + PostgreSQL + GitHub) avant remise à zéro de `historique_matchs.json` (sans toucher aux joueurs, équipes ni tournois).
 
 ---
 
@@ -76,7 +83,7 @@ L'application intègre un module de vision par IA basé sur **Google Gemini API*
   * **Alignement sur les 9 manches :** réconciliation de l'ordre des duels, calcul du total individuel (`/24`), du bilan `V-D` et du score d'équipe (`/72`).
   * **Interface focalisée :** masquage automatique du formulaire de saisie en direct pendant la numérisation pour une validation simplifiée.
 * **Vérification automatique de l'historique, Scans partiels & Diagnostic :**
-  * **🛑 Détection des doublons (équipe + date du match) :** si la rencontre existe déjà dans `historique_matchs.json` (y compris à la même date), les boutons d'injection et d'archivage direct sont verrouillés avec lien direct vers `⚙️ Administration → ✏️ Rectifications`.
+  * **🛑 Détection des doublons (équipe + date du match) :** si la rencontre existe déjà dans `historique_matchs.json` (y compris à la même date), les boutons d'injection et d'archivage direct sont verrouillés avec lien direct vers `⚙️ Administration → 🎱 Matchs → ✏️ Rectifier un match archivé`.
   * **⏳ Scans partiels (match en cours) :** affiche les manches déjà jouées vs à venir, bloque l'archivage prématuré et permet **`📥 Injecter dans la saisie en direct`**.
   * **🔍 Diagnostic d'incertitudes :** signale les chiffres manuscrits ambigus, les écarts arithmétiques avec les totaux inscrits, les manches sans gagnant à 8 points et les joueurs remplaçants hors liste officielle.
 * **Mini-éditeur, Feuille HTML A4, Courriel SMTP & Deux modes d'action :**
@@ -129,8 +136,8 @@ La barre latérale permanente **« 📋 Paramètres du Match »** regroupe :
   * Lorsque `Présent` est désactivé, saisie de la **moyenne officielle** (ratio décimal ex. `0.625` ou pourcentage ex. `62.5`) et calcul automatique :
     $$\text{Score absent} = \min\left(7,\ \text{arrondi}\left(\frac{\text{moyenne} \times 24}{3}\right)\right)$$
   * Un seul absent : l'absent reçoit son score forfaitaire (max 7) et son adversaire reçoit **8 points**. Double forfait : chacun reçoit le score de sa propre moyenne.
-* **Sécurité de saisie & Session :**
-  * **🔄 Restaurer saisie** (`sauvegarde_saisie_secours.json`), **🗑️ Nouveau match & ↩️ Annuler effacement** (`sauvegarde_annulee_secours.json`) et **🚪 Déconnexion / Accueil** (sauvegarde automatique et libération du verrou exclusif).
+* **Sécurité de saisie & Navigation rapide :**
+  * **🌐 Ouvrir le Site classique** (bascule directe en 1 clic vers la vue classique `saphirbillard.com`), **🔄 Restaurer saisie** (`sauvegarde_saisie_secours.json`), **🗑️ Nouveau match & ↩️ Annuler effacement** (`sauvegarde_annulee_secours.json`, tout en préservant la saison active) et **🚪 Déconnexion / Accueil** (sauvegarde automatique, libération du verrou exclusif et retour sur le Site classique).
 
 ---
 
@@ -191,28 +198,37 @@ Le tableau de bord **`📈 Statistiques & Progression`** (calculé sur les match
 
 ---
 
-### 10. ⚙️ Espace Administration, API Saphir, Persistance PostgreSQL/GitHub & Infrastructure Ubuntu
-Le volet **`⚙️ Administration`** (réservé exclusivement au rôle **`🛡️ Administrateur`**) est structuré en **5 onglets principaux**, dont **`🔧 Avancé`** qui regroupe 5 sous-onglets spécialisés :
+### 10. ⚙️ Espace Administration (5 pôles unifiés), Sauvegardes globales & Infrastructure Ubuntu
+Le volet **`⚙️ Administration`** (réservé exclusivement au rôle **`🛡️ Administrateur`**) est organisé en **5 pôles clairs et sans redondance**, avec un bouton rapide **`🌐 Voir le site classique`** en haut à droite :
 
-* **Onglets de premier niveau (`⚙️ Administration`) :**
-  * **👥 Joueurs & Contraintes :** gestion complète du registre `joueurs.json` (ajout, activation/désactivation, capitaine, téléphone, courriel, disponibilités L-M-M-J et éditeur tabulaire).
-  * **🛡️ Équipes de la saison :** éditeur interactif de `equipes-saphir.csv` avec calcul automatique des disponibilités, aperçu des écussons, ajout rapide et import/export CSV.
-  * **📝 Match passé :** enregistrement rétroactif d'une rencontre par **Scanner IA (photo/image)** ou par **formulaire manuel** avec date/heure et rotation officielle.
-  * **✏️ Rectifications :** correction ciblée des scores, présences ou alignements d'un match archivé (avec motif officiel et régénération HTML) ou suppression sécurisée avec sauvegarde `.bak` horodatée.
-  * **🔧 Avancé :** regroupe les 5 modules techniques ci-dessous :
-    * **🗓️ Saison :** prérequis de saison, date de début & recalcul des dates, génération/simulation d'horaire, bibliothèque multi-saisons, éditeur manuel d'horaire, et bouton **`🚨 Archiver et démarrer la nouvelle saison`** (archive vers `historique_matchs_saison_X.json` avant remise à zéro).
-    * **💾 Sauvegardes :** allègement 100 % JSON pur (`historique_matchs.json` sans HTML verbeux ni base64), téléchargement et envoi du bilan complet des matchs et tournois par courriel SMTP.
-    * **🌐 Test POST Saphir :** interconnexion et banc d'essai avec `POST https://saphirbillard.com/index.php?eID=billardImport` (en-têtes `Content-Type: application/json` et `X-API-Key`).
-    * **📧 SMTP :** configuration TLS port 587 / SSL port 465 avec repli automatique, gestion prioritaire des courriels administrateurs dans `config_email.json`, nettoyage des mots de passe d'application Gmail et test d'envoi.
-    * **🔑 Sécurité :** modification du mot de passe Administrateur (SHA-256 dans `config_auth.json`), sélection du mode de persistance (`postgres_github`, `postgres_local` ou `github`), test de connexion PostgreSQL local et GitHub (`data-backup`), URL publique de l'application (`[app].public_url`), sauvegarde/restauration complète (`🐘 Tout restaurer de PostgreSQL` / `🐙 Tout restaurer de GitHub` avec resynchronisation immédiate de PostgreSQL) et bouton **`🔄 Quitter et redémarrer app.py (Mise à jour GitHub)`** avec flush automatique en attente.
+1. **👥 Joueurs & Contraintes :**
+   * *📋 Joueurs inscrits & Capitaines* : gestion complète de `joueurs.json` (ajout, actif/inactif, capitaine, équipe, moyenne évaluée `moyenne_initiale`, coordonnées).
+   * *📆 Contraintes & Disponibilités* : gestion des disponibilités L-M-M-J et notes spécifiques.
+2. **🛡️ Équipes & Saison :**
+   * *🛡️ Formation des équipes* : Création équilibrée (`stats-anterieurs.pdf`), Repêchage par les capitaines, ou Composition manuelle (`equipes-saphir.csv`).
+   * *📅 Début de saison & Horaire* : configuration des dates, génération/simulation et édition d'horaire multi-saisons.
+   * *🚨 Nouvelle saison / Réinitialiser* : archivage complet vers `historique_matchs_saison_X.json` puis remise à zéro de `historique_matchs.json`.
+3. **🎱 Matchs :**
+   * *📝 Saisir un match passé* : enregistrement rétroactif par **Scanner IA** ou formulaire manuel.
+   * *✏️ Rectifier un match archivé* : correction ciblée des scores/alignements avec motif officiel ou suppression sécurisée `.bak`.
+4. **💾 Sauvegardes & Restaurations *(centre unifié)* :**
+   * **🌐 Globale (PG / GitHub / ZIP) :**
+     * **`💾 Tout sauvegarder (PostgreSQL + GitHub)`** et **`📦 Télécharger l'archive complète (.zip)`** (tous les fichiers JSON/CSV de la ligue hors secrets + option portraits, écussons, images et PDF de règlements).
+     * **`🐘 Tout restaurer depuis PostgreSQL`**, **`🐙 Tout restaurer depuis GitHub`** *(incluant option médias & PDF en 1 clic)* et **`📤 Restaurer depuis une archive (.zip)`** (aperçu préalable, validation JSON, protection anti-path-traversal, copies `.bak` et invalidation globale des caches).
+   * **📁 Par fichier & Médias :** sauvegarde/restauration ciblée de `historique_matchs.json` (+ archives de saisons), `historique_tournois.json`, `joueurs.json`, `horaire_saphir.json` et récupération des portraits/écussons/PDF depuis GitHub.
+   * **📧 Bilans par courriel :** envoi des bilans complets des matchs et tournois par SMTP.
+5. **🔧 Système & Site classique :**
+   * **🌐 Site classique & Passerelle Saphir :** personnalisation des textes d'accueil et des communiqués (`communiques_saphir.json`), visibilité de l'icône discrète `⚙️ Admin`, gestion/téléversement des photos de joueurs (`static/saphir/joueurs/` avec synchronisation GitHub), **import manuel à la demande** des stats officielles `saphirbillard.com` (aucun écrasement silencieux au démarrage), et **module unique** `Test POST API Saphir (billardImport)`.
+   * **📧 Courriel / SMTP :** configuration TLS 587 / SSL 465 avec repli automatique, gestion des destinataires dans `config_email.json` et test d'envoi.
+   * **🔑 Sécurité & Connexions :** mot de passe Administrateur (SHA-256 dans `config_auth.json`), sélection et tests de connexion PostgreSQL local / GitHub (`data-backup`), URL publique (`[app].public_url`) et bouton **`🔄 Quitter et redémarrer app.py (Mise à jour GitHub)`**.
 
 * **🏗️ Persistance PostgreSQL local + Sauvegarde GitHub (`data-backup`) & Déploiement VM Ubuntu / VPS :**
   * **Table relationnelle `public.saphir_files` (PostgreSQL local) :** stockage atomique Upsert des fichiers vitaux de la ligue (`schema_postgres.sql`, `migrate_to_postgres.py`).
   * **3 modes de persistance au choix (`storage_mode`) :**
-    * *Mode 1 — `postgres_github` (Recommandé)* : écriture instantanée dans PostgreSQL local + sauvegarde distante asynchrone des données `.json`/`.csv` (sans aucun secret) vers la branche GitHub dédiée **`data-backup`**.
+    * *Mode 1 — `postgres_github` (Recommandé)* : écriture instantanée dans PostgreSQL local + sauvegarde distante asynchrone des données `.json`/`.csv` (sans aucun secret) vers la branche GitHub dédiée **`data-backup`** (qui stocke également les 40 fichiers médias/PDF).
     * *Mode 2 — `postgres_local`* : 100 % local dans PostgreSQL sur la VM Ubuntu.
     * *Mode 3 — `github`* : lecture/écriture directe via GitHub (mode secours/reprise).
-  * **Portabilité & Sécurité VM Ubuntu / VPS (`MIGRATION_UBUNTU.md`) :**
+  * **Portabilité & Sécurité VM Ubuntu / VPS (`MIGRATION_UBUNTU.md`, `ubuntu.txt`) :**
     * Démarrage automatique par `systemd` (`scripts/start_saphir_ubuntu.sh`), mettant à jour `app.py` et `static/` depuis GitHub avant de lancer Streamlit.
     * **Accès distant sécurisé via Tailscale (VPN maillé, MagicDNS, Serve / Funnel HTTPS) :** accès chiffré à la VM Ubuntu / VPS sans ouverture de port sur le routeur, avec configuration de l'URL publique dans `[app].public_url`.
     * **Sauvegardes 3 niveaux & arrêt propre :** dump quotidien `pg_dump` + export `data-backup` (`saphir-backup.timer` à 03h30 avec `Persistent=true`), sauvegarde automatique à l'arrêt de la VM (`saphir-shutdown-backup.service`), déploiement avec rollback automatique (`scripts/deploy_ubuntu.sh`), script hôte Windows VirtualBox (`scripts/setup_windows_host.ps1` pour arrêt ACPI et export `.ova`), et restauration (`scripts/restore_saphir.sh`).
@@ -286,10 +302,15 @@ destinataires = "admin@exemple.com"
 | `schema_postgres.sql` | Schéma de la table PostgreSQL `public.saphir_files` |
 | `migrate_to_postgres.py` | Utilitaire d'import/export entre fichiers locaux (`.json`/`.csv`) et PostgreSQL |
 | `scripts/` | Scripts d'installation et d'exploitation Ubuntu (`bootstrap_ubuntu.sh`, `install_ubuntu.sh`, `install_tailscale.sh`, `start_saphir_ubuntu.sh`, `deploy_ubuntu.sh`, `backup_saphir.sh`, `restore_saphir.sh`, `install_systemd_backups.sh`, modèles `systemd` et `setup_windows_host.ps1` pour hôte VirtualBox Windows) |
-| `static/saphir/` | Ressources visuelles locales et écussons officiels des équipes (`static/saphir/equipes/alpha.png` à `hotel.png`) synchronisés depuis `saphirbillard.com` |
+| `static/saphir/` | Ressources visuelles locales du Site classique : bannières (`billardv2.jpg`, `billard2.jpg` à `billard5.jpg`), écussons d'équipes (`equipes/alpha.png` à `hotel.png`) et **25 portraits de joueurs (`joueurs/*.jpg`)** |
+| `static/documents/` | Documents officiels servis localement par Streamlit, dont `reglements_jeu_8_billard.pdf` |
+| `communiques_saphir.json` | Textes d'accueil, communiqués/annonces, lien du règlement et visibilité de l'icône discrète Admin du Site classique |
+| `stats-anterieurs.pdf` | Statistiques des saisons antérieures (*Moyenne/An*) utilisées pour la création d'équipes équilibrées |
+| `repechage_saison.json` | État sauvegardé de l'assistant de repêchage par les capitaines |
+| `ubuntu.txt` | Guide condensé d'installation Python / PostgreSQL / Streamlit et service `systemd` sur Ubuntu |
 | `.streamlit/secrets.toml.example` | Modèle de configuration locale (PostgreSQL, GitHub, Gemini, SMTP, Admin et URL publique) |
 | `.devcontainer/devcontainer.json` | Configuration GitHub Codespaces (Python 3.11 et lancement automatique de `app.py`) |
-| `joueurs.json` | Registre officiel des joueurs (coordonnées, statut actif/inactif, capitaine, équipe, disponibilités L-M-M-J et contraintes) |
+| `joueurs.json` | Registre officiel des joueurs (coordonnées, statut actif/inactif, capitaine, équipe, moyenne évaluée `moyenne_initiale`, disponibilités L-M-M-J et contraintes) |
 | `config_saison.json` | Configuration de la saison active (date de début, nombre de semaines, joueurs inscrits, équipes et contraintes) |
 | `equipes-saphir.csv` | Liste officielle des équipes (`Alpha` à `Hotel`) et de leurs 3 joueurs réguliers |
 | `joueurs_stats.csv` | Statistiques de référence et moyennes officielles des joueurs utilisées pour les forfaits d'absence et le jumelage en Double |
