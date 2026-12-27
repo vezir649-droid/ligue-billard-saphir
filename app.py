@@ -36392,6 +36392,7 @@ def calculer_statistiques_et_progression(historique):
         _signature_fichier_disque(obtenir_chemin_historique_saison(num_saison_stats)),
         _signature_fichier_disque(EQUIPES_CSV_FILE),
         _signature_fichier_disque(JOUEURS_CSV_FILE),
+        _signature_fichier_disque(JOUEURS_FILE),
         _signature_fichier_disque(HORAIRE_SAPHIR_FILE),
         _signature_fichier_disque(obtenir_chemin_horaire_saison(num_saison_stats)),
     )
@@ -36403,6 +36404,20 @@ def calculer_statistiques_et_progression(historique):
     equipes_officielles = charger_equipes_csv() or {}
 
     joueurs_csv_stats = charger_joueurs_stats_csv() or {}
+
+    moyennes_init_reg = {}
+    try:
+        for _jr_st in (charger_registre_joueurs() or []):
+            if isinstance(_jr_st, dict):
+                _nm_st = str(_jr_st.get("nom") or _jr_st.get("joueur") or "").strip()
+                _mi_st = _jr_st.get("moyenne_initiale")
+                if _nm_st and _mi_st is not None and str(_mi_st).strip() != "":
+                    try:
+                        moyennes_init_reg[normaliser_nom_joueur(_nm_st)] = float(_mi_st)
+                    except Exception:
+                        pass
+    except Exception:
+        moyennes_init_reg = {}
 
     horaire_brut = charger_horaire_json() or []
 
@@ -36512,19 +36527,33 @@ def calculer_statistiques_et_progression(historique):
 
         try:
 
-            moy_off = float(info_off.get("moyenne", 0.625))
-
-        except Exception:
-
-            moy_off = 0.625
-
-        try:
-
             sem_off = int(float(info_off.get("semaines", 0) or 0))
 
         except Exception:
 
             sem_off = 0
+
+        try:
+
+            if info_off and sem_off > 0 and info_off.get("moyenne") is not None:
+
+                moy_off = float(info_off.get("moyenne"))
+
+            elif j_norm in moyennes_init_reg:
+
+                moy_off = float(moyennes_init_reg[j_norm])
+
+            elif info_off and info_off.get("moyenne") is not None:
+
+                moy_off = float(info_off.get("moyenne"))
+
+            else:
+
+                moy_off = 0.625
+
+        except Exception:
+
+            moy_off = float(moyennes_init_reg.get(j_norm, 0.625))
 
         try:
 
@@ -39902,13 +39931,29 @@ def _construire_donnees_site_classique(source_pref="auto"):
         if nom_c and nom_c not in csv_uniques:
             csv_uniques[nom_c] = info_c
 
-    # Déterminer le statut actif/inactif depuis le registre
+    # Déterminer le statut actif/inactif, l'équipe et la moyenne évaluée initiale depuis le registre des joueurs
     actifs_map = {}
+    moy_eval_map = {}
+    reg_equipe_map = {}
+    reg_noms_actifs = []
     for jr in registre:
         if isinstance(jr, dict):
             n_j = str(jr.get("nom") or jr.get("joueur") or "").strip()
             if n_j:
-                actifs_map[normaliser_nom_joueur(n_j)] = bool(jr.get("actif", True))
+                k_nj = normaliser_nom_joueur(n_j)
+                est_act_j = bool(jr.get("actif", True))
+                actifs_map[k_nj] = est_act_j
+                if est_act_j:
+                    reg_noms_actifs.append(n_j)
+                eq_reg_j = str(jr.get("equipe") or "").strip()
+                if eq_reg_j:
+                    reg_equipe_map[k_nj] = eq_reg_j
+                mi_raw = jr.get("moyenne_initiale")
+                if mi_raw is not None and str(mi_raw).strip() != "":
+                    try:
+                        moy_eval_map[k_nj] = float(mi_raw)
+                    except Exception:
+                        pass
 
     # Calculer le nombre max de semaines dans chaque source
     max_sem_hist = max((len(v.get("matchs_joues", set())) for v in stats_joueurs.values()), default=0)
@@ -39931,8 +39976,11 @@ def _construire_donnees_site_classique(source_pref="auto"):
 
     # 1. Construction du classement individuel
     joueurs_rows = []
+    noms_deja_ajoutes = set()
     if source_effective == "csv" and a_donnees_csv:
         for nom_c, info_c in csv_uniques.items():
+            k_nc = normaliser_nom_joueur(nom_c)
+            noms_deja_ajoutes.add(k_nc)
             try:
                 pts_c = int(float(info_c.get("points", 0) or 0))
             except Exception:
@@ -39942,13 +39990,16 @@ def _construire_donnees_site_classique(source_pref="auto"):
             except Exception:
                 sem_c = 0
             try:
-                moy_c = float(info_c.get("moyenne", 0.0) or 0.0)
+                if sem_c == 0 and k_nc in moy_eval_map:
+                    moy_c = moy_eval_map[k_nc]
+                else:
+                    moy_c = float(info_c.get("moyenne", 0.0) or 0.0)
             except Exception:
-                moy_c = (pts_c / (sem_c * 24.0)) if sem_c > 0 else 0.0
-            eq_c = str(info_c.get("equipe") or "").strip()
+                moy_c = moy_eval_map.get(k_nc, (pts_c / (sem_c * 24.0)) if sem_c > 0 else 0.0)
+            eq_c = str(info_c.get("equipe") or "").strip() or reg_equipe_map.get(k_nc, "")
             if not eq_c:
                 for eq_k, m_list in equipes_off.items():
-                    if any(normaliser_nom_joueur(x) == normaliser_nom_joueur(nom_c) for x in (m_list or [])):
+                    if any(normaliser_nom_joueur(x) == k_nc for x in (m_list or [])):
                         eq_c = eq_k
                         break
             st_live = stats_joueurs.get(nom_c, {})
@@ -39960,7 +40011,7 @@ def _construire_donnees_site_classique(source_pref="auto"):
                 "points": pts_c,
                 "max_points": sem_c * 24,
                 "moyenne": moy_c,
-                "actif": actifs_map.get(normaliser_nom_joueur(nom_c), True),
+                "actif": actifs_map.get(k_nc, True),
                 "nb_24pts": sum(
                     1 for ms in (st_live.get("matchs_synthese") or {}).values()
                     if isinstance(ms, dict) and int(ms.get("pts", 0) or 0) >= 24
@@ -39972,20 +40023,27 @@ def _construire_donnees_site_classique(source_pref="auto"):
             })
     else:
         for nom_j, st_j in stats_joueurs.items():
+            k_nj = normaliser_nom_joueur(nom_j)
+            noms_deja_ajoutes.add(k_nj)
             sem_j = len(st_j.get("matchs_joues", set()))
             pts_j = int(st_j.get("total_pts", 0) or 0)
             manches_j = int(st_j.get("manches", 0) or 0)
             max_j = manches_j * 8 if manches_j > 0 else sem_j * 24
-            moy_j = (pts_j / float(max_j)) if max_j > 0 else float(st_j.get("moyenne_officielle", 0.0) or 0.0)
+            if max_j > 0:
+                moy_j = pts_j / float(max_j)
+            elif k_nj in moy_eval_map:
+                moy_j = moy_eval_map[k_nj]
+            else:
+                moy_j = float(st_j.get("moyenne_officielle", 0.0) or 0.0)
             joueurs_rows.append({
                 "nom": nom_j,
                 "nom_affichage": _formater_nom_saphir_tableau(nom_j),
-                "equipe": str(st_j.get("equipe") or "").strip(),
+                "equipe": str(st_j.get("equipe") or reg_equipe_map.get(k_nj, "")).strip(),
                 "semaines": sem_j,
                 "points": pts_j,
                 "max_points": max_j,
                 "moyenne": moy_j,
-                "actif": actifs_map.get(normaliser_nom_joueur(nom_j), True),
+                "actif": actifs_map.get(k_nj, True),
                 "nb_24pts": sum(
                     1 for ms in (st_j.get("matchs_synthese") or {}).values()
                     if isinstance(ms, dict) and int(ms.get("pts", 0) or 0) >= 24
@@ -39995,6 +40053,34 @@ def _construire_donnees_site_classique(source_pref="auto"):
                 "v": int(st_j.get("v", 0) or 0),
                 "d": int(st_j.get("d", 0) or 0),
             })
+
+    # Inclure les nouveaux joueurs actifs du registre (avec leur moyenne évaluée) s'ils n'ont pas encore de match ou d'entrée CSV
+    for nom_reg in reg_noms_actifs:
+        k_nr = normaliser_nom_joueur(nom_reg)
+        if k_nr in noms_deja_ajoutes:
+            continue
+        noms_deja_ajoutes.add(k_nr)
+        eq_nr = reg_equipe_map.get(k_nr, "")
+        if not eq_nr:
+            for eq_k, m_list in equipes_off.items():
+                if any(normaliser_nom_joueur(x) == k_nr for x in (m_list or [])):
+                    eq_nr = eq_k
+                    break
+        joueurs_rows.append({
+            "nom": nom_reg,
+            "nom_affichage": _formater_nom_saphir_tableau(nom_reg),
+            "equipe": eq_nr,
+            "semaines": 0,
+            "points": 0,
+            "max_points": 0,
+            "moyenne": moy_eval_map.get(k_nr, 0.625),
+            "actif": True,
+            "nb_24pts": 0,
+            "matchs_synthese": {},
+            "nb_8pts": 0,
+            "v": 0,
+            "d": 0,
+        })
 
     joueurs_rows.sort(key=lambda r: (r["points"], r["moyenne"], r["semaines"]), reverse=True)
     for idx_r, row_r in enumerate(joueurs_rows, 1):
