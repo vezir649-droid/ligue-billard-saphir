@@ -39097,23 +39097,42 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid=
 }
 
 /* Bouton / Popover discret Admin à droite de la barre #menu */
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"],
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > div {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+}
+
 .stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button,
 .stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button {
     background-color: transparent !important;
-    color: rgba(238, 238, 238, 0.55) !important;
+    color: rgba(238, 238, 238, 0.65) !important;
     border: none !important;
-    border-radius: 4px !important;
-    padding: 6px 8px !important;
-    min-height: 36px !important;
-    font-size: 14px !important;
+    border-radius: 6px !important;
+    padding: 0 !important;
+    width: 38px !important;
+    min-width: 38px !important;
+    height: 38px !important;
+    min-height: 38px !important;
+    font-size: 19px !important;
+    line-height: 1 !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
     box-shadow: none !important;
-    transition: color 0.2s ease, background-color 0.2s ease !important;
+    transition: color 0.2s ease, background-color 0.2s ease, transform 0.2s ease !important;
+}
+
+.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button svg {
+    display: none !important;
 }
 
 .stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) [data-testid="stPopover"] > button:hover,
 .stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-admin-discret-marker) .stButton > button:hover {
     color: #ffffff !important;
-    background-color: rgba(0, 151, 167, 0.55) !important;
+    background-color: rgba(0, 151, 167, 0.65) !important;
+    transform: scale(1.08) !important;
 }
 
 /* ===== BANNIÈRE IMAGE PLEINE LARGEUR ===== */
@@ -40527,8 +40546,8 @@ def afficher_site_classique_saphir():
         ("horaire", "Horaire"),
         ("communiques", "Communiqués"),
     ]
-    col_widths = [0.75, 0.95, 1.55, 1.60, 0.90, 1.10, 0.42, 0.42] if afficher_admin_discret else [0.80, 0.95, 1.55, 1.60, 0.90, 1.10, 0.45, 0.35]
-    cols_menu = st.columns(col_widths, gap="small")
+    col_widths = [1.0, 0.85, 1.45, 1.50, 0.80, 1.00, 0.35, 0.32, 0.36] if afficher_admin_discret else [1.0, 0.85, 1.45, 1.50, 0.80, 1.00, 0.55, 0.35, 0.15]
+    cols_menu = st.columns(col_widths, gap="small", vertical_alignment="center")
 
     with cols_menu[0]:
         st.markdown('<span class="saphir-menu-marker" style="display:none;"></span>', unsafe_allow_html=True)
@@ -40551,9 +40570,9 @@ def afficher_site_classique_saphir():
             else '<span style="font-size:20px;line-height:1;">🎱</span>'
         )
         _rendre_html_saphir(
-            f'<div style="display:flex;justify-content:center;align-items:center;width:100%;">'
+            f'<div style="display:flex;justify-content:flex-end;align-items:center;height:52px;width:100%;padding-right:2px;">'
             f'<a class="saphir-spec-ico-link" href="?view=spectateur" target="_self" '
-            f'title="Accès spectateur — Ouvrir le nouveau site">{_ico_inner}</a>'
+            f'title="Accès spectateur — Ouvrir le nouveau site" style="margin:0;">{_ico_inner}</a>'
             f'</div>'
         )
 
