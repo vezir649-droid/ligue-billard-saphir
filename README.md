@@ -52,6 +52,21 @@ Par défaut, l'ouverture de l'application bascule **immédiatement sur le Site c
 * **Registre officiel des joueurs (`joueurs.json`) & Contraintes (`⚙️ Administration → 👥 Joueurs & Contraintes`) :**
   * Fiche complète par joueur : **Nom complet**, **Téléphone**, **Courriel**, statut **Actif / Inactif**, statut **Capitaine 👑**, **Équipe assignée**, **Moyenne évaluée initiale (`moyenne_initiale`)** utilisée pour les nouveaux joueurs dans le Site classique, les statistiques et le repêchage, **disponibilités par jour (`Lundi`, `Mardi`, `Mercredi`, `Jeudi`)** et **notes/contraintes spécifiques**.
   * Synchronisation automatique et immédiate avec `equipes-saphir.csv`, `config_saison.json` et toutes les listes déroulantes de l'application sans affecter l'historique passé.
+
+#### 📝 Comment renseigner le champ « Contraintes / Notes » (analysé par l'horaire)
+En complément des cases à cocher **Lundi–Jeudi**, le générateur d'horaire analyse automatiquement le champ **« Contraintes / Notes »**. Séparez plusieurs contraintes par un **point-virgule `;`** (ex. `Vacances du 12/01 au 26/01; Absent le 18 février; Absent sem. 11`) :
+
+| Type de contrainte | Exemples reconnus automatiquement |
+| :--- | :--- |
+| **Plage de dates d'absence** | `Vacances du 5 au 19 octobre` · `Du 28 janvier au 10 février` · `Du 12/01 au 26/01` *(format `JJ/MM`)* |
+| **Journée spécifique d'absence** | `Absent le 15 février` · `15/02/2027` · `2027-02-15` |
+| **Semaines précises / plage** | `Absent semaine 4` · `Pas semaines 4 et 6` · `Vacances sem. 3-5` |
+| **Jours indisponibles** | `Pas le lundi` · `Indispo mardi/jeudi` · `Jeudi impossible` |
+| **Jours exclusifs** | `Seulement mardi et jeudi` · `Uniquement mercredi` |
+
+* **Dates = absences uniquement :** toute date inscrite dans ce champ est interprétée comme une indisponibilité (ne pas écrire `Disponible le 15 février`).
+* **Format numérique :** utiliser **`JJ/MM`** ou **`JJ/MM/AAAA`** (ex. `05/03` = 5 mars), jamais `MM/JJ`. Pour une plage de dates, utiliser `du JJ/MM au JJ/MM` ou les mois en français plutôt que `AAAA-MM-JJ au AAAA-MM-JJ`.
+* **Préférences souples :** les mentions de type `Préfère mardi` ou `Éviter jeudi si possible` servent actuellement de notes informatives et ne sont pas pondérées automatiquement par le moteur d'horaire.
 * **Formation des équipes & Saison (`⚙️ Administration → 🛡️ Équipes & Saison`) :**
   * **Formation des équipes (3 méthodes dans un sélecteur unique) :**
     1. **⚖️ Création équilibrée (`stats-anterieurs.pdf`)** : calcul automatique par *Moyenne/An*, tri croissant, remixage sélectif de 1 à 4 équipes (avec choix du joueur à remixer hors capitaine en minimisant l'écart global) et approbation officielle.
