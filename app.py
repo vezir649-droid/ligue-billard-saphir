@@ -40513,6 +40513,8 @@ def afficher_site_classique_saphir():
     st.markdown(
         """<style>
 .saphir-spec-ico-link {
+    position: relative;
+    top: -5px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
