@@ -39123,9 +39123,9 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid=
     max-width: 100vw !important;
     margin-left: calc(50% - 50vw) !important;
     margin-right: calc(50% - 50vw) !important;
-    height: 44vh !important;
-    min-height: 240px !important;
-    max-height: 480px !important;
+    height: 52vh !important;
+    min-height: 260px !important;
+    max-height: 540px !important;
     overflow: hidden !important;
     border-bottom: 4px solid #0097A7 !important;
     background: #1a2428 !important;
@@ -39139,7 +39139,7 @@ div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) > div[data-testid=
     max-width: none !important;
     height: 100% !important;
     object-fit: cover !important;
-    object-position: center 45% !important;
+    object-position: center 12% !important;
 }
 
 /* ===== TITRE PRINCIPAL + DOUBLE FILET ===== */
@@ -40484,45 +40484,40 @@ def afficher_site_classique_saphir():
     ):
         if _cand_ico and os.path.isfile(_cand_ico):
             try:
-                _ico_uri, _, _ = _encoder_image_bytes_saphir(img_path=_cand_ico, max_taille=(48, 48), fmt="PNG", qualite=90)
+                _ico_uri, _, _ = _encoder_image_bytes_saphir(img_path=_cand_ico, max_taille=(64, 64), fmt="PNG", qualite=92)
                 if _ico_uri:
                     _ico_nouveau_site_b64 = _ico_uri
                     break
             except Exception:
                 pass
 
-    if _ico_nouveau_site_b64:
-        st.markdown(
-            f"""<style>
-.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button {{
-    background-color: transparent !important;
-    background-image: url("{_ico_nouveau_site_b64}") !important;
-    background-size: 26px 26px !important;
-    background-repeat: no-repeat !important;
-    background-position: center !important;
-    color: transparent !important;
-    border: none !important;
-    border-radius: 6px !important;
-    padding: 4px !important;
-    width: 38px !important;
-    min-width: 38px !important;
-    height: 38px !important;
-    min-height: 38px !important;
-    box-shadow: none !important;
-    opacity: 0.85 !important;
-    transition: opacity 0.2s ease, background-color 0.2s ease, transform 0.2s ease !important;
-}}
-.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button p {{
-    display: none !important;
-}}
-.stApp div[data-testid="stHorizontalBlock"]:has(.saphir-menu-marker) div[data-testid="stColumn"]:has(.saphir-spec-nouveau-marker) .stButton > button:hover {{
-    background-color: rgba(0, 151, 167, 0.55) !important;
-    opacity: 1 !important;
-    transform: scale(1.06) !important;
-}}
+    st.markdown(
+        """<style>
+.saphir-spec-ico-link {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 38px;
+    height: 38px;
+    border-radius: 6px;
+    text-decoration: none !important;
+    transition: background-color 0.2s ease, transform 0.2s ease;
+    margin: 0 auto;
+}
+.saphir-spec-ico-link:hover {
+    background-color: rgba(0, 151, 167, 0.65);
+    transform: scale(1.08);
+}
+.saphir-spec-ico-link img {
+    width: 30px !important;
+    height: 30px !important;
+    object-fit: contain !important;
+    display: block !important;
+    border-radius: 4px;
+}
 </style>""",
-            unsafe_allow_html=True,
-        )
+        unsafe_allow_html=True,
+    )
 
     # ===== 1. BARRE DE NAVIGATION #menu (fidèle à saphirbillard.com) =====
     nav_items = [
@@ -40550,13 +40545,17 @@ def afficher_site_classique_saphir():
                 _naviguer_site(slug_n)
 
     with cols_menu[-2]:
-        st.markdown('<span class="saphir-spec-nouveau-marker" style="display:none;"></span>', unsafe_allow_html=True)
-        if st.button(
-            "🎱" if not _ico_nouveau_site_b64 else "\u200b",
-            key="site_classique_spectateur_nouveau",
-            help="Accès spectateur — Ouvrir le nouveau site (résultats en direct, statistiques et tournois)",
-        ):
-            _basculer_vers_spectateur_nouveau_site()
+        _ico_inner = (
+            f'<img src="{_ico_nouveau_site_b64}" alt="Nouveau site (Spectateur)" />'
+            if _ico_nouveau_site_b64
+            else '<span style="font-size:20px;line-height:1;">🎱</span>'
+        )
+        _rendre_html_saphir(
+            f'<div style="display:flex;justify-content:center;align-items:center;width:100%;">'
+            f'<a class="saphir-spec-ico-link" href="?view=spectateur" target="_self" '
+            f'title="Accès spectateur — Ouvrir le nouveau site">{_ico_inner}</a>'
+            f'</div>'
+        )
 
     with cols_menu[-1]:
         if afficher_admin_discret:
@@ -41370,6 +41369,19 @@ if est_vue_tv:
 
     st.stop()
 
+
+if str(_q_view).strip().lower() == "spectateur":
+    st.session_state["mode_site_classique"] = False
+    st.session_state["est_spectateur"] = True
+    st.session_state["authentifie"] = False
+    st.session_state["est_admin"] = False
+    st.session_state["mode_consultation"] = True
+    for _qk in ("view", "page", "joueur"):
+        try:
+            if _qk in st.query_params:
+                del st.query_params[_qk]
+        except Exception:
+            pass
 
 est_vue_site_classique = (
     st.session_state.get("mode_site_classique", False)
