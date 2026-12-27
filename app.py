@@ -5025,7 +5025,9 @@ def restaurer_tout_depuis_postgres_local(forcer=False):
 
         for fn_dyn in rows_pg.keys():
             if fn_dyn not in noms_deja_traites and (
-                fn_dyn.startswith("historique_matchs_saison_") or fn_dyn.startswith("horaire_saison_")
+                fn_dyn.startswith("historique_matchs_saison_")
+                or fn_dyn.startswith("horaire_saison_")
+                or fn_dyn.startswith("joueurs_stats_saison_")
             ):
                 cibles_autres.append((fn_dyn, get_data_path(fn_dyn)))
 
@@ -7062,22 +7064,256 @@ def charger_joueurs_stats_csv(filepath=JOUEURS_CSV_FILE):
 
 
 
+def obtenir_chemin_joueurs_stats_saison(num_saison=None):
+    """Retourne le chemin du fichier joueurs_stats CSV archivé pour une saison donnée (joueurs_stats_saison_X.csv) ou le fichier actif."""
+    if num_saison is None:
+        return JOUEURS_CSV_FILE
+    try:
+        ns = int(num_saison)
+        return get_data_path(f"joueurs_stats_saison_{ns}.csv")
+    except Exception:
+        return JOUEURS_CSV_FILE
+
+
+def _numero_saison_courante_config():
+    """Déduit le numéro de la saison active configurée dans config_saison.json (ou None si indéterminé)."""
+    try:
+        cfg_s = charger_config_saison() or {}
+        d_deb_str = str(cfg_s.get("date_debut_saison", "") or "").strip()
+        if d_deb_str:
+            d_deb_obj = datetime.strptime(d_deb_str, "%Y-%m-%d").date()
+            return int(calculer_numero_saison(d_deb_obj)[0])
+    except Exception:
+        pass
+    return None
+
+
+def charger_joueurs_stats_csv_pour_saison(num_saison=None):
+    """Charge les statistiques CSV correspondant strictement à la saison demandée.
+    - Si une archive joueurs_stats_saison_{N}.csv existe pour cette saison, elle est chargée.
+    - Si la saison demandée correspond à la saison courante configurée, joueurs_stats.csv est chargé.
+    - Si une nouvelle/autre saison est sélectionnée sans archive dédiée, retourne {} afin de ne pas
+      réinjecter les moyennes de la saison précédente.
+    """
+    if num_saison is None:
+        return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
+    try:
+        ns = int(num_saison)
+    except Exception:
+        return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
+
+    f_arch = obtenir_chemin_joueurs_stats_saison(ns)
+    if os.path.exists(f_arch):
+        return charger_joueurs_stats_csv(f_arch)
+
+    num_courante = _numero_saison_courante_config()
+    if num_courante is not None and ns != num_courante:
+        return {}
+
+    return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
+
+
+def charger_derniere_archive_joueurs_stats_csv():
+    """Charge la plus récente archive joueurs_stats_saison_X.csv disponible avec des statistiques jouées (semaines > 0)."""
+    candidats = []
+    try:
+        for b_dir in (BASE_DIR, os.getcwd()):
+            if not b_dir or not os.path.isdir(b_dir):
+                continue
+            for nom_f in os.listdir(b_dir):
+                m_s = re.match(r"^joueurs_stats_saison_(\d+)\.csv$", nom_f.lower())
+                if m_s:
+                    candidats.append((int(m_s.group(1)), os.path.join(b_dir, nom_f)))
+    except Exception:
+        pass
+    candidats.sort(key=lambda x: x[0], reverse=True)
+    vus = set()
+    for _, fp in candidats:
+        fp_abs = os.path.abspath(fp)
+        if fp_abs in vus:
+            continue
+        vus.add(fp_abs)
+        st_d = charger_joueurs_stats_csv(fp_abs) or {}
+        if any(
+            int(float(v.get("semaines", 0) or 0)) > 0 and float(v.get("moyenne", 0.0) or 0.0) > 0.0
+            for v in st_d.values()
+            if isinstance(v, dict)
+        ):
+            return st_d
+    return {}
+
+
+def reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=None):
+    """Archive joueurs_stats.csv dans joueurs_stats_saison_{N}.csv (si des stats jouées existent)
+    puis remet à zéro Points (0), Semaines (0), Moyenne (0.000) et Rang pour la nouvelle saison.
+    Retourne (succes: bool, nb_joueurs: int, nom_archive: str).
+    """
+    nom_archive = ""
+    num_s = None
+    try:
+        if num_saison_a_archiver is not None:
+            num_s = int(num_saison_a_archiver)
+
+        # 1. Archiver joueurs_stats.csv avant remise à zéro (sans écraser une archive existante par des zéros)
+        if num_s is not None and os.path.exists(JOUEURS_CSV_FILE) and os.path.getsize(JOUEURS_CSV_FILE) > 0:
+            stats_existantes = charger_joueurs_stats_csv(JOUEURS_CSV_FILE) or {}
+            a_donnees_jouees = any(
+                int(float(v.get("semaines", 0) or 0)) > 0 or int(float(v.get("points", 0) or 0)) > 0
+                for v in stats_existantes.values()
+                if isinstance(v, dict)
+            )
+            fichier_archive_csv = obtenir_chemin_joueurs_stats_saison(num_s)
+            if a_donnees_jouees or not os.path.exists(fichier_archive_csv):
+                with open(JOUEURS_CSV_FILE, "r", encoding="utf-8") as f_src:
+                    contenu_csv = f_src.read()
+                with open(fichier_archive_csv, "w", encoding="utf-8", newline="") as f_dst:
+                    f_dst.write(contenu_csv)
+                nom_archive = os.path.basename(fichier_archive_csv)
+                synchroniser_fichier_cloud(
+                    fichier_archive_csv,
+                    commit_message=f"Archivage stats joueurs Saison {num_s} ({nom_archive})",
+                    forcer=True,
+                )
+
+        # 2. Reconstruire joueurs_stats.csv à zéro (0 point, 0 semaine, moyenne 0.000) pour tous les joueurs inscrits/équipes
+        equipes_off = charger_equipes_csv() or {}
+        registre = charger_registre_joueurs() or []
+
+        joueur_equipe_map = {}
+        for eq_nom, membres in equipes_off.items():
+            for m_nom in (membres or []):
+                k_m = normaliser_nom_joueur(m_nom)
+                if k_m:
+                    joueur_equipe_map[k_m] = str(eq_nom).strip()
+
+        lignes_reset = []
+        vus_norm = set()
+
+        for jr in registre:
+            if not isinstance(jr, dict):
+                continue
+            nom_j = str(jr.get("nom") or jr.get("joueur") or "").strip()
+            if not nom_j:
+                continue
+            k_j = normaliser_nom_joueur(nom_j)
+            if not k_j or k_j in vus_norm:
+                continue
+            vus_norm.add(k_j)
+            eq_j = joueur_equipe_map.get(k_j) or str(jr.get("equipe") or "").strip()
+            lignes_reset.append({
+                "Nom": nom_j,
+                "Points": "0",
+                "Moyenne": "0.000",
+                "Semaines": "0",
+                "Rang": "",
+                "Equipe": eq_j,
+            })
+
+        for eq_nom, membres in equipes_off.items():
+            for m_nom in (membres or []):
+                nom_m = str(m_nom or "").strip()
+                k_m = normaliser_nom_joueur(nom_m)
+                if not nom_m or not k_m or k_m in vus_norm:
+                    continue
+                vus_norm.add(k_m)
+                lignes_reset.append({
+                    "Nom": nom_m,
+                    "Points": "0",
+                    "Moyenne": "0.000",
+                    "Semaines": "0",
+                    "Rang": "",
+                    "Equipe": str(eq_nom).strip(),
+                })
+
+        lignes_reset.sort(key=lambda r: normaliser_nom_joueur(r["Nom"]))
+
+        with open(JOUEURS_CSV_FILE, "w", encoding="utf-8", newline="") as f_out:
+            writer = csv.DictWriter(f_out, fieldnames=["Nom", "Points", "Moyenne", "Semaines", "Rang", "Equipe"])
+            writer.writeheader()
+            writer.writerows(lignes_reset)
+
+        try:
+            charger_joueurs_stats_csv.clear()
+        except Exception:
+            pass
+        try:
+            _FILE_MEM_CACHE.pop("stats_prog_cache", None)
+        except Exception:
+            pass
+
+        msg_commit = (
+            f"Réinitialisation joueurs_stats.csv (moyennes à 0.000) pour nouvelle saison (Archive Saison {num_s})"
+            if num_s is not None
+            else "Réinitialisation joueurs_stats.csv (moyennes à 0.000) pour nouvelle saison"
+        )
+        synchroniser_fichier_cloud(JOUEURS_CSV_FILE, commit_message=msg_commit, forcer=True)
+        return True, len(lignes_reset), nom_archive
+    except Exception:
+        return False, 0, nom_archive
+
+
 def obtenir_moyenne_joueur(nom_joueur):
 
-    """Retourne la moyenne officielle du joueur (joueurs_stats.csv), sinon sa moyenne initiale évaluée (joueurs.json), ou 0.625 par défaut."""
+    """Retourne la moyenne du joueur pour la saison active (matchs joués, puis joueurs_stats.csv si semaines > 0),
+    sinon sa moyenne initiale évaluée (joueurs.json), la dernière saison archivée ou 0.625 par défaut (forfaits/absences).
+    """
 
     if not nom_joueur:
 
         return 0.625
 
-    stats = charger_joueurs_stats_csv()
-
     cle = normaliser_nom_joueur(nom_joueur)
 
+    # 1. Moyenne réelle calculée sur les matchs déjà disputés dans la saison active
+    try:
+        num_s_cur = st.session_state.get("saison_active_selectionnee")
+        if num_s_cur is None:
+            num_s_cur = _numero_saison_courante_config()
+        hist_cur = filtrer_matchs_par_saison(charger_historique_matchs(num_s_cur), num_s_cur) if num_s_cur is not None else (charger_historique_matchs(None) or [])
+        pts_tot = 0
+        manches_tot = 0
+        for m in (hist_cur or []):
+            if not isinstance(m, dict):
+                continue
+            manches_iter = []
+            m_dict = m.get("matchs")
+            if isinstance(m_dict, dict) and m_dict:
+                manches_iter = list(m_dict.values())
+            elif isinstance(m.get("details_manches"), list):
+                manches_iter = list(m.get("details_manches") or [])
+            for d_manche in manches_iter:
+                if not isinstance(d_manche, dict):
+                    continue
+                for k_j, k_s in (("joueur_a", "score_a"), ("joueur_b", "score_b"), ("j_rec", "s_rec"), ("j_vis", "s_vis")):
+                    if k_j in d_manche and normaliser_nom_joueur(d_manche.get(k_j, "")) == cle:
+                        try:
+                            pts_tot += int(float(d_manche.get(k_s, 0) or 0))
+                            manches_tot += 1
+                        except Exception:
+                            pass
+        if manches_tot > 0:
+            return round(pts_tot / (manches_tot * 8.0), 3)
+    except Exception:
+        pass
+
+    # 2. Moyenne officielle CSV de la saison active (uniquement si le joueur a déjà joué >= 1 semaine cette saison)
+    try:
+        num_s_csv = st.session_state.get("saison_active_selectionnee")
+        stats = charger_joueurs_stats_csv_pour_saison(num_s_csv)
+    except Exception:
+        stats = charger_joueurs_stats_csv()
+
     if cle in stats:
+        info_c = stats[cle]
+        try:
+            sem_c = int(float(info_c.get("semaines", 0) or 0))
+            moy_c = float(info_c.get("moyenne", 0.0) or 0.0)
+        except Exception:
+            sem_c, moy_c = 0, 0.0
+        if sem_c > 0 and moy_c > 0.0:
+            return moy_c
 
-        return float(stats[cle].get("moyenne", 0.625))
-
+    # 3. Moyenne initiale évaluée (joueurs.json)
     try:
         nom_low = str(nom_joueur).strip().lower()
         for j_r in (charger_registre_joueurs() or []):
@@ -7088,9 +7324,19 @@ def obtenir_moyenne_joueur(nom_joueur):
                 m_init = j_r.get("moyenne_initiale")
                 if m_init is not None and str(m_init).strip() != "":
                     val_m = float(m_init)
-                    if 0.0 <= val_m <= 1.0:
+                    if 0.0 < val_m <= 1.0:
                         return round(val_m, 3)
                 break
+    except Exception:
+        pass
+
+    # 4. Repli sur la dernière saison archivée (utile en semaine 1 d'une nouvelle saison pour un joueur absent)
+    try:
+        stats_arch = charger_derniere_archive_joueurs_stats_csv()
+        if cle in stats_arch:
+            moy_a = float(stats_arch[cle].get("moyenne", 0.0) or 0.0)
+            if moy_a > 0.0:
+                return round(moy_a, 3)
     except Exception:
         pass
 
@@ -9147,10 +9393,19 @@ def verifier_prerequis_repechage(
     for j_reg in participants_bruts:
         nom_j = str(j_reg.get("nom") or j_reg.get("joueur") or "").strip()
         cle_norm = normaliser_nom_joueur(nom_j)
-        info_st = stats_csv.get(cle_norm) or stats_hist.get(cle_norm)
+        info_csv_cand = stats_csv.get(cle_norm)
+        if isinstance(info_csv_cand, dict):
+            try:
+                _sem_cand = int(float(info_csv_cand.get("semaines", 0) or 0))
+                _moy_cand = float(info_csv_cand.get("moyenne", 0.0) or 0.0)
+            except Exception:
+                _sem_cand, _moy_cand = 0, 0.0
+            if _sem_cand <= 0 or _moy_cand <= 0.0:
+                info_csv_cand = None
+        info_st = info_csv_cand or stats_hist.get(cle_norm)
 
         stat_connue = info_st is not None
-        source_stat = "joueurs_stats.csv" if cle_norm in stats_csv else ("historique" if cle_norm in stats_hist else "aucune")
+        source_stat = "joueurs_stats.csv" if info_csv_cand is not None else ("historique" if cle_norm in stats_hist else "aucune")
 
         if stat_connue:
             moy_val = float(info_st.get("moyenne", 0.625))
@@ -10022,6 +10277,15 @@ def associer_moyennes_anterieures_joueurs(registre_joueurs, lignes_pdf, stats_cs
                 break
 
         cle_norm = normaliser_nom_joueur(nom_j)
+        info_csv_an = stats_csv.get(cle_norm)
+        if isinstance(info_csv_an, dict):
+            try:
+                _sem_an = int(float(info_csv_an.get("semaines", 0) or 0))
+                _moy_an_c = float(info_csv_an.get("moyenne", 0.0) or 0.0)
+            except Exception:
+                _sem_an, _moy_an_c = 0, 0.0
+            if _sem_an <= 0 or _moy_an_c <= 0.0:
+                info_csv_an = None
         if trouve_pdf is not None:
             moy_an = trouve_pdf["moyenne_an"]
             src_m = "📄 stats-anterieurs.pdf (Moyenne/An)"
@@ -10030,8 +10294,8 @@ def associer_moyennes_anterieures_joueurs(registre_joueurs, lignes_pdf, stats_cs
             moy_an = round(float(j["moyenne_initiale"]), 3)
             src_m = "⭐ Moyenne initiale évaluée"
             nom_pdf_aff = "—"
-        elif cle_norm in stats_csv:
-            moy_an = round(float(stats_csv[cle_norm].get("moyenne", 0.750)), 3)
+        elif info_csv_an is not None:
+            moy_an = round(float(info_csv_an.get("moyenne", 0.750)), 3)
             src_m = "📊 joueurs_stats.csv (absent du PDF)"
             nom_pdf_aff = "—"
         elif cle_norm in stats_hist:
@@ -18054,9 +18318,10 @@ def charger_historique_matchs(num_saison=None):
 
 
 def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None):
-    """Sauvegarde une copie intégrale de l'historique actuel dans historique_matchs_saison_{N}.json,
-    synchronise l'archive sur PostgreSQL local et GitHub, puis réinitialise
-    historique_matchs.json à zéro pour la nouvelle saison.
+    """Sauvegarde une copie intégrale de l'historique actuel dans historique_matchs_saison_{N}.json
+    et des statistiques joueurs dans joueurs_stats_saison_{N}.csv, synchronise les archives sur
+    PostgreSQL local et GitHub, puis réinitialise historique_matchs.json à zéro et remet les
+    moyennes/points/semaines des joueurs (joueurs_stats.csv) à zéro (0.000) pour la nouvelle saison.
     Retourne (succes: bool, message: str, nom_fichier_archive: str, nb_matchs: int).
     """
     try:
@@ -18123,6 +18388,7 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None):
         with open(f"{HISTORIQUE_FILE}.bak", "w", encoding="utf-8") as f_bak:
             json.dump([], f_bak, ensure_ascii=False, indent=4)
 
+        _invalider_cache_historique_matchs()
         _ecrire_cache_fichier("historique_matchs", HISTORIQUE_FILE, [])
 
         # Forcer la synchronisation du fichier vide vers PostgreSQL local et GitHub sans fusionner l'ancienne saison
@@ -18132,7 +18398,16 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None):
             forcer=True
         )
 
-        return True, f"Historique de la Saison {num_s} archivé avec succès dans '{nom_archive}' ({nb_matchs} match(s)). Historique de la nouvelle saison réinitialisé à zéro.", nom_archive, nb_matchs
+        # 5. Archiver joueurs_stats.csv et remettre les moyennes des joueurs à 0.000 pour la nouvelle saison
+        ok_csv_rst, nb_j_rst, nom_arch_csv = reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=num_s)
+        detail_moy = (
+            f" Moyennes des {nb_j_rst} joueur(s) remises à 0.000 pour la nouvelle saison"
+            + (f" (archive '{nom_arch_csv}')." if nom_arch_csv else ".")
+            if ok_csv_rst
+            else ""
+        )
+
+        return True, f"Historique de la Saison {num_s} archivé avec succès dans '{nom_archive}' ({nb_matchs} match(s)). Historique de la nouvelle saison réinitialisé à zéro.{detail_moy}", nom_archive, nb_matchs
 
     except Exception as e:
         return False, f"Erreur lors de l'archivage de l'historique : {e}", "", 0
@@ -36392,6 +36667,7 @@ def calculer_statistiques_et_progression(historique):
         _signature_fichier_disque(obtenir_chemin_historique_saison(num_saison_stats)),
         _signature_fichier_disque(EQUIPES_CSV_FILE),
         _signature_fichier_disque(JOUEURS_CSV_FILE),
+        _signature_fichier_disque(obtenir_chemin_joueurs_stats_saison(num_saison_stats)),
         _signature_fichier_disque(JOUEURS_FILE),
         _signature_fichier_disque(HORAIRE_SAPHIR_FILE),
         _signature_fichier_disque(obtenir_chemin_horaire_saison(num_saison_stats)),
@@ -36403,7 +36679,7 @@ def calculer_statistiques_et_progression(historique):
 
     equipes_officielles = charger_equipes_csv() or {}
 
-    joueurs_csv_stats = charger_joueurs_stats_csv() or {}
+    joueurs_csv_stats = charger_joueurs_stats_csv_pour_saison(num_saison_stats) or {}
 
     moyennes_init_reg = {}
     try:
@@ -36539,21 +36815,15 @@ def calculer_statistiques_et_progression(historique):
 
                 moy_off = float(info_off.get("moyenne"))
 
-            elif j_norm in moyennes_init_reg:
-
-                moy_off = float(moyennes_init_reg[j_norm])
-
-            elif info_off and info_off.get("moyenne") is not None:
-
-                moy_off = float(info_off.get("moyenne"))
-
             else:
 
-                moy_off = 0.625
+                moy_off = 0.0
 
         except Exception:
 
-            moy_off = float(moyennes_init_reg.get(j_norm, 0.625))
+            moy_off = 0.0
+
+        moy_ref_obj = moy_off if moy_off > 0.0 else float(moyennes_init_reg.get(j_norm, 0.625))
 
         try:
 
@@ -36583,9 +36853,9 @@ def calculer_statistiques_et_progression(historique):
 
             "points_officiels": pts_off,
 
-            "objectif_soiree": round(moy_off * 24.0, 1),
+            "objectif_soiree": round(moy_ref_obj * 24.0, 1),
 
-            "objectif_manche": round(moy_off * 8.0, 2),
+            "objectif_manche": round(moy_ref_obj * 8.0, 2),
 
             "manches": 0,
 
@@ -37441,7 +37711,12 @@ def calculer_statistiques_et_progression(historique):
         sj["taux_v"] = (sj["v"] / m_count * 100.0) if m_count > 0 else 0.0
 
         sj["moyenne"] = (sj["total_pts"] / m_count) if m_count > 0 else 0.0
-        sj["moyenne_globale"] = (sj["total_pts"] / (m_count * 8.0)) if m_count > 0 else float(sj.get("moyenne_officielle", 0.0) or 0.0)
+        if m_count > 0:
+            sj["moyenne_globale"] = sj["total_pts"] / (m_count * 8.0)
+        elif not historique and sj.get("semaines_officielles", 0) > 0:
+            sj["moyenne_globale"] = float(sj.get("moyenne_officielle", 0.0) or 0.0)
+        else:
+            sj["moyenne_globale"] = 0.0
         sj["moyenne_reelle"] = (sj["pts_reels"] / m_reelles) if m_reelles > 0 else sj["moyenne"]
 
         sj["moyenne_soiree"] = sj["moyenne"] * 3.0
@@ -39913,11 +40188,9 @@ def _construire_donnees_site_classique(source_pref="auto"):
 
     num_saison = int(st.session_state.get("saison_active_selectionnee", 4) or 4)
     hist_saison = filtrer_matchs_par_saison(charger_historique_matchs(num_saison), num_saison)
-    if not hist_saison:
-        hist_saison = charger_historique_matchs(None) or []
 
     stats_equipes, df_prog_equipes, stats_joueurs, meta_global = calculer_statistiques_et_progression(hist_saison)
-    joueurs_csv_raw = charger_joueurs_stats_csv() or {}
+    joueurs_csv_raw = charger_joueurs_stats_csv_pour_saison(num_saison) or {}
     equipes_off = charger_equipes_csv() or {}
     registre = charger_registre_joueurs() or []
     horaire_lignes = charger_horaire_json(num_saison) or charger_horaire_json() or []
@@ -39931,9 +40204,8 @@ def _construire_donnees_site_classique(source_pref="auto"):
         if nom_c and nom_c not in csv_uniques:
             csv_uniques[nom_c] = info_c
 
-    # Déterminer le statut actif/inactif, l'équipe et la moyenne évaluée initiale depuis le registre des joueurs
+    # Déterminer le statut actif/inactif et l'équipe depuis le registre des joueurs
     actifs_map = {}
-    moy_eval_map = {}
     reg_equipe_map = {}
     reg_noms_actifs = []
     for jr in registre:
@@ -39948,12 +40220,6 @@ def _construire_donnees_site_classique(source_pref="auto"):
                 eq_reg_j = str(jr.get("equipe") or "").strip()
                 if eq_reg_j:
                     reg_equipe_map[k_nj] = eq_reg_j
-                mi_raw = jr.get("moyenne_initiale")
-                if mi_raw is not None and str(mi_raw).strip() != "":
-                    try:
-                        moy_eval_map[k_nj] = float(mi_raw)
-                    except Exception:
-                        pass
 
     # Calculer le nombre max de semaines dans chaque source
     max_sem_hist = max((len(v.get("matchs_joues", set())) for v in stats_joueurs.values()), default=0)
@@ -39990,12 +40256,12 @@ def _construire_donnees_site_classique(source_pref="auto"):
             except Exception:
                 sem_c = 0
             try:
-                if sem_c == 0 and k_nc in moy_eval_map:
-                    moy_c = moy_eval_map[k_nc]
-                else:
+                if sem_c > 0:
                     moy_c = float(info_c.get("moyenne", 0.0) or 0.0)
+                else:
+                    moy_c = 0.0
             except Exception:
-                moy_c = moy_eval_map.get(k_nc, (pts_c / (sem_c * 24.0)) if sem_c > 0 else 0.0)
+                moy_c = (pts_c / (sem_c * 24.0)) if sem_c > 0 else 0.0
             eq_c = str(info_c.get("equipe") or "").strip() or reg_equipe_map.get(k_nc, "")
             if not eq_c:
                 for eq_k, m_list in equipes_off.items():
@@ -40031,10 +40297,8 @@ def _construire_donnees_site_classique(source_pref="auto"):
             max_j = manches_j * 8 if manches_j > 0 else sem_j * 24
             if max_j > 0:
                 moy_j = pts_j / float(max_j)
-            elif k_nj in moy_eval_map:
-                moy_j = moy_eval_map[k_nj]
             else:
-                moy_j = float(st_j.get("moyenne_officielle", 0.0) or 0.0)
+                moy_j = 0.0
             joueurs_rows.append({
                 "nom": nom_j,
                 "nom_affichage": _formater_nom_saphir_tableau(nom_j),
@@ -40054,7 +40318,7 @@ def _construire_donnees_site_classique(source_pref="auto"):
                 "d": int(st_j.get("d", 0) or 0),
             })
 
-    # Inclure les nouveaux joueurs actifs du registre (avec leur moyenne évaluée) s'ils n'ont pas encore de match ou d'entrée CSV
+    # Inclure les joueurs actifs du registre qui n'ont pas encore de match ou d'entrée CSV (moyenne à 0.000 pour la saison)
     for nom_reg in reg_noms_actifs:
         k_nr = normaliser_nom_joueur(nom_reg)
         if k_nr in noms_deja_ajoutes:
@@ -40073,7 +40337,7 @@ def _construire_donnees_site_classique(source_pref="auto"):
             "semaines": 0,
             "points": 0,
             "max_points": 0,
-            "moyenne": moy_eval_map.get(k_nr, 0.625),
+            "moyenne": 0.0,
             "actif": True,
             "nb_24pts": 0,
             "matchs_synthese": {},
@@ -40082,7 +40346,7 @@ def _construire_donnees_site_classique(source_pref="auto"):
             "d": 0,
         })
 
-    joueurs_rows.sort(key=lambda r: (r["points"], r["moyenne"], r["semaines"]), reverse=True)
+    joueurs_rows.sort(key=lambda r: (-r["points"], -r["moyenne"], -r["semaines"], r["nom_affichage"].lower()))
     for idx_r, row_r in enumerate(joueurs_rows, 1):
         row_r["rang"] = idx_r
 
@@ -42794,6 +43058,12 @@ def afficher_assistant_selection_equipes(key_prefix="adm_draft"):
 
     registre_actuel = charger_registre_joueurs()
     stats_csv = charger_joueurs_stats_csv()
+    if not any(
+        int(float(v.get("semaines", 0) or 0)) > 0 and float(v.get("moyenne", 0.0) or 0.0) > 0.0
+        for v in (stats_csv or {}).values()
+        if isinstance(v, dict)
+    ):
+        stats_csv = charger_derniere_archive_joueurs_stats_csv() or stats_csv
     hist_matchs = charger_historique_matchs()
 
     state_key = f"{key_prefix}_etat_courant"
@@ -43392,6 +43662,12 @@ def afficher_creation_equipes_stats_anterieurs(key_prefix="adm_equilib"):
 
     registre_actuel = charger_registre_joueurs()
     stats_csv = charger_joueurs_stats_csv()
+    if not any(
+        int(float(v.get("semaines", 0) or 0)) > 0 and float(v.get("moyenne", 0.0) or 0.0) > 0.0
+        for v in (stats_csv or {}).values()
+        if isinstance(v, dict)
+    ):
+        stats_csv = charger_derniere_archive_joueurs_stats_csv() or stats_csv
     hist_matchs = charger_historique_matchs()
 
     # Clés d'état de session
@@ -44330,12 +44606,18 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         ):
             d_cible = d_sel_exact
             n_sem_cible = int(nouv_nb_sem)
+            ancien_num_saison = _numero_saison_courante_config()
             nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
                 d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
             )
             n_sem_reelles = len(nouvelles_lignes_gen)
             d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
             num_s_gen, _ = calculer_numero_saison(d_alignee)
+            msg_reset_moy = ""
+            if ancien_num_saison is not None and int(num_s_gen) != int(ancien_num_saison):
+                ok_rst_m, nb_j_m, _ = reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=ancien_num_saison)
+                if ok_rst_m:
+                    msg_reset_moy = f" Les moyennes des {nb_j_m} joueur(s) ont été remises à `0.000` pour la Saison {num_s_gen}."
             cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = n_sem_reelles
             sauvegarder_config_saison(cfg_s)
@@ -44345,7 +44627,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                     "rapport": rapport_gen,
                     "conflits": conflits_gen,
                     "nb_semaines": n_sem_reelles,
-                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines généré à partir du **{txt_sel_live_fr}** (Saison {num_s_gen}) et enregistré avec succès !",
+                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines généré à partir du **{txt_sel_live_fr}** (Saison {num_s_gen}) et enregistré avec succès !{msg_reset_moy}",
                 }
                 st.rerun()
 
@@ -44358,10 +44640,10 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                 else:
                     st.write(
                         f"Cette action va :\n"
-                        f"1. Enregistrer la date de début de saison (**{txt_sel_live_fr}**)\n"
-                        f"2. Générer le nouvel horaire officiel de **{int(nouv_nb_sem)} semaines**\n"
-                        f"3. Archiver l'historique complet des matchs précédents dans `historique_matchs_saison_X.json`\n"
-                        f"4. Réinitialiser l'historique des matchs (`historique_matchs.json`) à zéro pour la nouvelle saison."
+                        f"1. Archiver l'historique complet des matchs précédents (`historique_matchs_saison_X.json`) et les stats joueurs (`joueurs_stats_saison_X.csv`)\n"
+                        f"2. Réinitialiser l'historique des matchs (`historique_matchs.json`) à zéro pour la nouvelle saison\n"
+                        f"3. **Remettre à zéro (`0.000`) les moyennes, points et semaines** des joueurs pour cette nouvelle saison\n"
+                        f"4. Enregistrer la date de début de saison (**{txt_sel_live_fr}**) et générer le nouvel horaire officiel de **{int(nouv_nb_sem)} semaines**."
                     )
                     if st.button("🔴 Confirmer et démarrer la nouvelle saison", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_new_season"):
                         d_cible = d_sel_exact
@@ -44372,14 +44654,15 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                         n_sem_reelles = len(nouvelles_lignes_gen)
                         d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
                         num_s_gen, _ = calculer_numero_saison(d_alignee)
+                        ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison()
+                        if not ok_arch:
+                            sauvegarder_historique_matchs([], forcer_reset=True)
+                            reinitialiser_joueurs_stats_csv_nouvelle_saison()
                         cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
                         cfg_s["nb_semaines"] = n_sem_reelles
                         sauvegarder_config_saison(cfg_s)
                         sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True)
                         st.session_state[f"{key_prefix}_pending_date_debut"] = d_alignee
-                        ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison()
-                        if not ok_arch:
-                            sauvegarder_historique_matchs([], forcer_reset=True)
                         st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
                             "rapport": rapport_gen,
                             "conflits": conflits_gen,
@@ -49311,7 +49594,7 @@ def _afficher_admin_saison():
 
     st.write(f"📊 **Statut de l'historique :** `{nb_matchs} match(s)` actuellement enregistré(s) dans `{HISTORIQUE_FILE}`.")
 
-    st.info(f"💡 **Archivage automatique :** Lors du démarrage d'une nouvelle saison, l'historique complet ({nb_matchs} match(s)) est automatiquement sauvegardé dans un fichier d'archive officiel (`historique_matchs_saison_X.json`) sur le disque et dans le Cloud avant la remise à zéro.")
+    st.info(f"💡 **Archivage automatique :** Lors du démarrage d'une nouvelle saison, l'historique complet ({nb_matchs} match(s)) est sauvegardé dans `historique_matchs_saison_X.json` et les statistiques joueurs dans `joueurs_stats_saison_X.csv` (disque et Cloud), puis l'historique et **les moyennes des joueurs sont remis à zéro (`0.000`)** pour la nouvelle saison.")
 
 
 
@@ -49320,8 +49603,9 @@ def _afficher_admin_saison():
         st.markdown("### ⚠️ Démarrer une nouvelle saison")
 
         st.write("Cette action va :")
-        st.write(f"1. **Sauvegarder l'archive complète** des **{nb_matchs} match(s)** actuels dans `historique_matchs_saison_X.json` (avec sauvegarde PostgreSQL local et GitHub).")
+        st.write(f"1. **Sauvegarder l'archive complète** des **{nb_matchs} match(s)** actuels dans `historique_matchs_saison_X.json` et des moyennes dans `joueurs_stats_saison_X.csv` (PostgreSQL local et GitHub).")
         st.write("2. **Réinitialiser à zéro** l'historique des matchs (`historique_matchs.json`) pour la nouvelle saison.")
+        st.write("3. **Remettre à zéro (`0.000`)** les moyennes, points et semaines de tous les joueurs (`joueurs_stats.csv`) pour cette nouvelle saison.")
 
         if st.button("🔴 Confirmer l'archivage et le démarrage de la nouvelle saison", type="primary", use_container_width=True):
 
@@ -49398,7 +49682,7 @@ def _lister_fichiers_donnees_globaux():
             low = fn.lower()
             if low in exclus:
                 continue
-            if re.match(r"^(historique_matchs_saison_\d+|horaire_saison_\d+)\.json$", low):
+            if re.match(r"^(historique_matchs_saison_\d+|horaire_saison_\d+)\.json$", low) or re.match(r"^joueurs_stats_saison_\d+\.csv$", low):
                 if os.path.isfile(os.path.join(BASE_DIR, fn)):
                     trouves.add(fn)
     except Exception:

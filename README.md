@@ -13,7 +13,7 @@ Par défaut, l'ouverture de l'application bascule **immédiatement sur le Site c
    * Reproduit fidèlement l'esthétique du site officiel : barre de navigation `#menu` sombre (`#333333`) avec filet sarcelle (`#0097A7`), bannière photo pleine largeur (`static/saphir/billardv2.jpg`), titre principal à double filet et tableaux `.tx-billard` (`#E0F7FA` / `#B2EBF2`).
    * **5 pages alimentées en direct par les données locales / PostgreSQL d'`app.py` :**
      * **Accueil** : texte de présentation personnalisable et grille 2×2 des 4 cartes photos cliquables.
-     * **Classement des joueurs** + **Fiche individuelle** : classement issu des matchs enregistrés (avec prise en compte automatique de la **moyenne évaluée `moyenne_initiale`** pour les nouveaux joueurs sans match joué), fiches individuelles avec **portraits locaux** (`static/saphir/joueurs/`), ruban actif/inactif, filigrane d'écusson, graphique de progression, matchs à l'horaire, coéquipiers affiliés et **bouton `🖨️ Imprimer` (A4)** en bas de page.
+     * **Classement des joueurs** + **Fiche individuelle** : classement issu des matchs enregistrés pour la saison active (les moyennes sont remises à **`0.000`** au début de chaque nouvelle saison jusqu'au premier match disputé), fiches individuelles avec **portraits locaux** (`static/saphir/joueurs/`), ruban actif/inactif, filigrane d'écusson, graphique de progression, matchs à l'horaire, coéquipiers affiliés et **bouton `🖨️ Imprimer` (A4)** en bas de page.
      * **Classement par équipe** : écussons officiels, liste des membres, points cumulés et **bouton `🖨️ Imprimer` (A4)**.
      * **Horaire** : affichage compact (**maximum 2 lignes par semaine** : date + `Receveur vs Visiteur` sur une ligne) et **bouton `🖨️ Imprimer` (A4)**.
      * **Communiqués** : annonces de la ligue, liens WPA et lien local vers le **PDF du règlement** (`static/documents/reglements_jeu_8_billard.pdf`).
@@ -73,7 +73,7 @@ En complément des cases à cocher **Lundi–Jeudi**, le générateur d'horaire 
     2. **🎯 Repêchage par les capitaines** : assistant tour par tour respectant les capitaines et équipes définis dans *Joueurs inscrits*.
     3. **🛡️ Composition manuelle (CSV)** : éditeur interactif de `equipes-saphir.csv` calculant les jours possibles selon les contraintes L-M-M-J, aperçu des écussons et import/export CSV.
   * **📅 Début de saison & Horaire :** vérification des prérequis, optimisation des contraintes L-M-M-J, gestion des nombres impairs d'équipes (`BYE`), **🧪 Mode Simulation sans impact** et bibliothèque multi-saisons (`horaire_saison_X.json`).
-  * **🚨 Nouvelle saison / Réinitialiser :** archivage automatique de l'historique actuel dans `historique_matchs_saison_X.json` (disque + PostgreSQL + GitHub) avant remise à zéro de `historique_matchs.json` (sans toucher aux joueurs, équipes ni tournois).
+  * **🚨 Nouvelle saison / Réinitialiser :** archivage automatique de l'historique actuel (`historique_matchs_saison_X.json`) et des statistiques joueurs (`joueurs_stats_saison_X.csv`) sur disque, PostgreSQL et GitHub, puis remise à zéro de `historique_matchs.json` et **remise à zéro (`0.000`) des moyennes, points et semaines des joueurs (`joueurs_stats.csv`)** pour la nouvelle saison (sans toucher aux joueurs, équipes ni tournois).
 
 ---
 
@@ -222,7 +222,7 @@ Le volet **`⚙️ Administration`** (réservé exclusivement au rôle **`🛡�
 2. **🛡️ Équipes & Saison :**
    * *🛡️ Formation des équipes* : Création équilibrée (`stats-anterieurs.pdf`), Repêchage par les capitaines, ou Composition manuelle (`equipes-saphir.csv`).
    * *📅 Début de saison & Horaire* : configuration des dates, génération/simulation et édition d'horaire multi-saisons.
-   * *🚨 Nouvelle saison / Réinitialiser* : archivage complet vers `historique_matchs_saison_X.json` puis remise à zéro de `historique_matchs.json`.
+   * *🚨 Nouvelle saison / Réinitialiser* : archivage complet vers `historique_matchs_saison_X.json` et `joueurs_stats_saison_X.csv`, puis remise à zéro de `historique_matchs.json` et des moyennes joueurs (`0.000` dans `joueurs_stats.csv`) pour la nouvelle saison.
 3. **🎱 Matchs :**
    * *📝 Saisir un match passé* : enregistrement rétroactif par **Scanner IA** ou formulaire manuel.
    * *✏️ Rectifier un match archivé* : correction ciblée des scores/alignements avec motif officiel ou suppression sécurisée `.bak`.
