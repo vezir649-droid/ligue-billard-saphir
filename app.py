@@ -7419,7 +7419,14 @@ def deduire_date_debut_saison_depuis_horaire(lignes_horaire=None):
             res = parser_ligne_horaire_match(str(cell))
             if res and res.get("mois") and res.get("jour"):
                 try:
-                    d_match = date(annee_courante, int(res["mois"]), int(res["jour"]))
+                    m_int = int(res["mois"])
+                    j_int = int(res["jour"])
+                    annee_match = annee_courante
+                    if today_d.month >= 10 and m_int <= 6:
+                        annee_match = annee_courante + 1
+                    elif today_d.month <= 2 and m_int >= 9:
+                        annee_match = annee_courante - 1
+                    d_match = date(annee_match, m_int, j_int)
                     d_sem1 = d_match - timedelta(days=(num_sem - 1) * 7 + slot_idx)
                     return d_sem1
                 except Exception:
@@ -11017,6 +11024,31 @@ def determiner_match_du_jour(lignes_horaire=None, date_ref=None):
 
 
 
+    d_ref = date_ref.date() if isinstance(date_ref, datetime) else date_ref
+    d_deb_cfg = None
+    try:
+        cfg_s_ref = charger_config_saison()
+        d_cfg_str = str(cfg_s_ref.get("date_debut_saison", "") or "").strip()
+        if d_cfg_str:
+            d_deb_cfg = datetime.strptime(d_cfg_str, "%Y-%m-%d").date()
+    except Exception:
+        d_deb_cfg = None
+
+    # Déterminer l'année cohérente pour chaque match (gère le passage décembre -> janvier..juin)
+    mois_horaire = []
+    for _r_m in (lignes_horaire or []):
+        if isinstance(_r_m, list):
+            for _c_m in _r_m[1:]:
+                _p_m = parser_ligne_horaire_match(str(_c_m or ""))
+                if _p_m and _p_m.get("mois"):
+                    mois_horaire.append(int(_p_m["mois"]))
+    premier_mois_hor = mois_horaire[0] if mois_horaire else None
+    cfg_correspond_horaire = (
+        d_deb_cfg is not None
+        and premier_mois_hor is not None
+        and ((d_deb_cfg.month <= 6 and premier_mois_hor <= 6) or (d_deb_cfg.month >= 7 and premier_mois_hor >= 7))
+    )
+
     tous_matchs = []
 
     for row in (lignes_horaire or []):
@@ -11033,25 +11065,37 @@ def determiner_match_du_jour(lignes_horaire=None, date_ref=None):
 
             if res and res.get("mois"):
 
-                res["semaine"] = semaine_label if semaine_label else f"Semaine {calculer_semaine_saison(res.get('date_match', date_ref))}"
+                m_int = int(res["mois"])
 
-                annee_m = date_ref.year
+                if cfg_correspond_horaire:
 
-                if date_ref.month >= 11 and res["mois"] <= 2:
+                    annee_m = d_deb_cfg.year
 
-                    annee_m = date_ref.year + 1
+                    if d_deb_cfg.month >= 10 and m_int <= 6:
 
-                elif date_ref.month <= 2 and res["mois"] >= 11:
+                        annee_m = d_deb_cfg.year + 1
 
-                    annee_m = date_ref.year - 1
+                else:
+
+                    annee_m = d_ref.year
+
+                    if d_ref.month >= 10 and m_int <= 6:
+
+                        annee_m = d_ref.year + 1
+
+                    elif d_ref.month <= 2 and m_int >= 9:
+
+                        annee_m = d_ref.year - 1
 
                 try:
 
-                    res["date_match"] = date(annee_m, res["mois"], res["jour"])
+                    res["date_match"] = date(annee_m, m_int, int(res["jour"]))
 
                 except Exception:
 
-                    res["date_match"] = date_ref.date() if isinstance(date_ref, datetime) else date_ref
+                    res["date_match"] = d_ref
+
+                res["semaine"] = semaine_label if semaine_label else f"Semaine {calculer_semaine_saison(res['date_match'])}"
 
                 num_s, typ_s = calculer_numero_saison(res["date_match"])
 
@@ -11089,19 +11133,22 @@ def determiner_match_du_jour(lignes_horaire=None, date_ref=None):
 
 
 
-    # 1. Match exact de la date d'aujourd'hui
+    # 1. Match exact de la date d'aujourd'hui (comparaison date complète avec année)
 
     for m in tous_matchs:
 
-        if m["jour"] == date_ref.day and m["mois"] == date_ref.month:
+        if m.get("date_match") == d_ref:
 
             return _formater_retour(m, True)
 
 
 
-    # 2. Sinon, le prochain match dans le calendrier
+    # 2. Sinon, le prochain match à venir dans le calendrier (trié par date complète avec année)
 
-    prochains = [m for m in tous_matchs if (m["mois"] > date_ref.month) or (m["mois"] == date_ref.month and m["jour"] >= date_ref.day)]
+    prochains = sorted(
+        [m for m in tous_matchs if isinstance(m.get("date_match"), date) and m["date_match"] >= d_ref],
+        key=lambda x: x["date_match"],
+    )
 
     if prochains:
 
@@ -11109,7 +11156,9 @@ def determiner_match_du_jour(lignes_horaire=None, date_ref=None):
 
     elif tous_matchs:
 
-        return _formater_retour(tous_matchs[-1], False)
+        tous_tries = sorted(tous_matchs, key=lambda x: x.get("date_match") or d_ref)
+
+        return _formater_retour(tous_tries[-1], False)
 
     return None
 
