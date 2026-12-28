@@ -861,7 +861,7 @@ def rendre_bandeau_equipes_saphir(equipes_dict=None, titre="🛡️ Équipes off
             if logo_eq
             else '<span style="display:inline-flex; align-items:center; justify-content:center; width:42px; height:56px; font-size:28px; opacity:0.85;">🛡️</span>'
         )
-        joueurs_eq = equipes_dict.get(nom_eq) or []
+        joueurs_eq = [j for j in (equipes_dict.get(nom_eq) or []) if not _est_nom_joueur_placeholder(j)]
         joueurs_txt = " • ".join(str(j) for j in joueurs_eq[:3]) if joueurs_eq else ""
         sub_j = f'<div style="font-size:11px; color:#475569; font-weight:600; margin-top:2px; line-height:1.2;">{_html.escape(joueurs_txt)}</div>' if joueurs_txt else ""
         cards.append(
@@ -7319,7 +7319,7 @@ def charger_joueurs_stats_csv(filepath=JOUEURS_CSV_FILE):
 
                     nom = row.get("Nom", "").strip()
 
-                    if not nom:
+                    if not nom or _est_nom_joueur_placeholder(nom):
 
                         continue
 
@@ -7613,7 +7613,7 @@ def reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=None, 
             if not isinstance(jr, dict):
                 continue
             nom_j = str(jr.get("nom") or jr.get("joueur") or "").strip()
-            if not nom_j:
+            if not nom_j or _est_nom_joueur_placeholder(nom_j):
                 continue
             k_j = normaliser_nom_joueur(nom_j)
             if not k_j or k_j in vus_norm:
@@ -7632,8 +7632,10 @@ def reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=None, 
         for eq_nom, membres in equipes_off.items():
             for m_nom in (membres or []):
                 nom_m = str(m_nom or "").strip()
+                if not nom_m or _est_nom_joueur_placeholder(nom_m):
+                    continue
                 k_m = normaliser_nom_joueur(nom_m)
-                if not nom_m or not k_m or k_m in vus_norm:
+                if not k_m or k_m in vus_norm:
                     continue
                 vus_norm.add(k_m)
                 lignes_reset.append({
@@ -37375,6 +37377,10 @@ def calculer_statistiques_et_progression(historique, num_saison_override=None):
 
         for j_item in (j_list or []):
 
+            if _est_nom_joueur_placeholder(j_item):
+
+                continue
+
             j_c = normaliser_nom_joueur(j_item)
 
             if j_c:
@@ -37585,7 +37591,7 @@ def calculer_statistiques_et_progression(historique, num_saison_override=None):
 
             nom_propre = j_it.strip()
 
-            if nom_propre and nom_propre not in stats_joueurs:
+            if nom_propre and not _est_nom_joueur_placeholder(nom_propre) and nom_propre not in stats_joueurs:
 
                 stats_joueurs[nom_propre] = _init_joueur(nom_propre, eq_nom_init)
 
@@ -38251,9 +38257,12 @@ def calculer_statistiques_et_progression(historique, num_saison_override=None):
 
         st_e["semaines_jouees"] = pj
 
-        roster_eq = [j_r.strip() for j_r in (equipes_officielles.get(eq, []) or []) if j_r and j_r.strip()]
+        roster_eq = [
+            j_r.strip() for j_r in (equipes_officielles.get(eq, []) or [])
+            if j_r and j_r.strip() and not _est_nom_joueur_placeholder(j_r)
+        ]
         for j_contrib in st_e["contributions"].keys():
-            if j_contrib and j_contrib not in roster_eq:
+            if j_contrib and not _est_nom_joueur_placeholder(j_contrib) and j_contrib not in roster_eq:
                 roster_eq.append(j_contrib)
         st_e["joueurs_liste"] = roster_eq
         st_e["joueurs_noms_str"] = ", ".join(roster_eq) if roster_eq else "—"
@@ -40906,7 +40915,7 @@ def _construire_donnees_site_classique(source_pref="auto"):
         if not isinstance(info_c, dict):
             continue
         nom_c = str(info_c.get("nom") or "").strip()
-        if nom_c and nom_c not in csv_uniques:
+        if nom_c and not _est_nom_joueur_placeholder(nom_c) and nom_c not in csv_uniques:
             csv_uniques[nom_c] = info_c
 
     # Déterminer le statut actif/inactif et l'équipe depuis le registre des joueurs
@@ -40916,7 +40925,7 @@ def _construire_donnees_site_classique(source_pref="auto"):
     for jr in registre:
         if isinstance(jr, dict):
             n_j = str(jr.get("nom") or jr.get("joueur") or "").strip()
-            if n_j:
+            if n_j and not _est_nom_joueur_placeholder(n_j):
                 k_nj = normaliser_nom_joueur(n_j)
                 est_act_j = bool(jr.get("actif", True))
                 actifs_map[k_nj] = est_act_j
@@ -40994,6 +41003,8 @@ def _construire_donnees_site_classique(source_pref="auto"):
             })
     else:
         for nom_j, st_j in stats_joueurs.items():
+            if _est_nom_joueur_placeholder(nom_j):
+                continue
             k_nj = normaliser_nom_joueur(nom_j)
             noms_deja_ajoutes.add(k_nj)
             sem_j = len(st_j.get("matchs_joues", set()))
@@ -41059,9 +41070,9 @@ def _construire_donnees_site_classique(source_pref="auto"):
     equipes_rows = []
     noms_equipes_tous = sorted(set(list(equipes_off.keys()) + list(stats_equipes.keys())))
     for eq_nom in noms_equipes_tous:
-        membres = list(equipes_off.get(eq_nom) or [])
+        membres = [m for m in (equipes_off.get(eq_nom) or []) if not _est_nom_joueur_placeholder(m)]
         if not membres:
-            membres = [r["nom"] for r in joueurs_rows if r["equipe"] == eq_nom]
+            membres = [r["nom"] for r in joueurs_rows if r["equipe"] == eq_nom and not _est_nom_joueur_placeholder(r["nom"])]
         if source_effective == "csv" and a_donnees_csv:
             pts_eq = sum(
                 r["points"] for r in joueurs_rows
