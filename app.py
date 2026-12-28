@@ -4671,6 +4671,21 @@ def telecharger_fichier_postgres_local(filename):
     return None
 
 
+def supprimer_fichier_postgres_local(filename):
+    """Supprime un fichier de public.saphir_files (PostgreSQL local) et invalide son cache SHA1."""
+    if not filename:
+        return False
+    try:
+        with _ouvrir_connexion_postgres_local() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM public.saphir_files WHERE filename = %s;", (str(filename),))
+            conn.commit()
+        _LAST_SYNCED_SHA_POSTGRES.pop(str(filename), None)
+        return True
+    except Exception:
+        return False
+
+
 def telecharger_tous_fichiers_postgres_local():
     """Télécharge tous les fichiers stockés dans public.saphir_files (PostgreSQL local)."""
     try:
@@ -7002,15 +7017,18 @@ def sauvegarder_joueurs_stats_csv(joueurs_raw, equipes_raw, filepath=JOUEURS_CSV
 
 
 
-@st.cache_data(ttl=300)
-
 def charger_joueurs_stats_csv(filepath=JOUEURS_CSV_FILE):
 
-    """Charge le dictionnaire des statistiques officielles des joueurs depuis joueurs_stats.csv."""
+    """Charge le dictionnaire des statistiques officielles des joueurs depuis joueurs_stats.csv (avec cache invalidé automatiquement par mtime/taille)."""
+
+    cle_cache_csv = f"joueurs_stats_csv::{os.path.abspath(filepath) if filepath else ''}"
+    ok_c, val_c = _lire_cache_fichier(cle_cache_csv, filepath)
+    if ok_c and isinstance(val_c, dict):
+        return val_c
 
     stats = {}
 
-    if os.path.exists(filepath):
+    if filepath and os.path.exists(filepath):
 
         try:
 
@@ -7022,13 +7040,17 @@ def charger_joueurs_stats_csv(filepath=JOUEURS_CSV_FILE):
 
                     nom = row.get("Nom", "").strip()
 
+                    if not nom:
+
+                        continue
+
                     try:
 
-                        moy = float(row.get("Moyenne", "0.625"))
+                        moy = float(row.get("Moyenne", "0.0"))
 
                     except Exception:
 
-                        moy = 0.625
+                        moy = 0.0
 
                     info = {
 
@@ -7060,7 +7082,21 @@ def charger_joueurs_stats_csv(filepath=JOUEURS_CSV_FILE):
 
             pass
 
+        _ecrire_cache_fichier(cle_cache_csv, filepath, stats)
+
     return stats
+
+
+def _clear_charger_joueurs_stats_csv_cache():
+    """Invalide toutes les entrées en cache de charger_joueurs_stats_csv."""
+    try:
+        for _k_c in [k for k in list(_FILE_MEM_CACHE.keys()) if str(k).startswith("joueurs_stats_csv::")]:
+            _FILE_MEM_CACHE.pop(_k_c, None)
+    except Exception:
+        pass
+
+
+charger_joueurs_stats_csv.clear = _clear_charger_joueurs_stats_csv_cache
 
 
 
@@ -7116,10 +7152,9 @@ def _prochaine_date_debut_saison_defaut(date_actuelle=None):
 
 def charger_joueurs_stats_csv_pour_saison(num_saison=None):
     """Charge les statistiques CSV correspondant strictement à la saison demandée.
-    - Si une archive joueurs_stats_saison_{N}.csv existe pour cette saison, elle est chargée.
-    - Si la saison demandée correspond à la saison courante configurée, joueurs_stats.csv est chargé.
-    - Si une nouvelle/autre saison est sélectionnée sans archive dédiée, retourne {} afin de ne pas
-      réinjecter les moyennes de la saison précédente.
+    - Pour la saison courante active : charge TOUJOURS joueurs_stats.csv (jamais une archive résiduelle).
+    - Pour une saison antérieure / archivée : charge joueurs_stats_saison_{N}.csv si disponible (disque ou PostgreSQL),
+      sinon retourne {} afin de ne jamais mélanger deux saisons.
     """
     if num_saison is None:
         return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
@@ -7128,12 +7163,25 @@ def charger_joueurs_stats_csv_pour_saison(num_saison=None):
     except Exception:
         return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
 
+    num_courante = _numero_saison_courante_config()
+    if num_courante is not None and ns == num_courante:
+        return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
+
     f_arch = obtenir_chemin_joueurs_stats_saison(ns)
     if os.path.exists(f_arch):
         return charger_joueurs_stats_csv(f_arch)
 
-    num_courante = _numero_saison_courante_config()
-    if num_courante is not None and ns != num_courante:
+    # Tenter de récupérer l'archive CSV depuis PostgreSQL local si absente sur disque
+    try:
+        raw_pg_csv = telecharger_fichier_postgres_local(os.path.basename(f_arch))
+        if isinstance(raw_pg_csv, str) and raw_pg_csv.strip():
+            with open(f_arch, "w", encoding="utf-8", newline="") as f_w:
+                f_w.write(raw_pg_csv)
+            return charger_joueurs_stats_csv(f_arch)
+    except Exception:
+        pass
+
+    if num_courante is not None:
         return {}
 
     return charger_joueurs_stats_csv(JOUEURS_CSV_FILE)
@@ -8227,7 +8275,7 @@ def sauvegarder_config_saison(cfg):
         mode_cfg = obtenir_mode_stockage()
         if mode_cfg in ("postgres_local", "postgres_github"):
             try:
-                synchroniser_fichier_postgres_local(CONFIG_SAISON_FILE, "Sauvegarde config_saison.json")
+                synchroniser_fichier_postgres_local(CONFIG_SAISON_FILE, "Sauvegarde config_saison.json", forcer=True)
             except Exception:
                 pass
         if mode_cfg in ("postgres_github", "github"):
@@ -18426,6 +18474,16 @@ def charger_historique_matchs(num_saison=None):
         except Exception:
             return charger_historique_matchs(None)
 
+        # Pour la saison active en cours, lire uniquement historique_matchs.json (ne jamais réinjecter une archive résiduelle)
+        num_courante_h = _numero_saison_courante_config()
+        if num_courante_h is not None and ns_cible == num_courante_h:
+            ok_act, val_act = _lire_cache_fichier("historique_matchs", HISTORIQUE_FILE, copie=False)
+            matchs_actifs_brut = val_act if (ok_act and isinstance(val_act, list)) else charger_historique_matchs(None)
+            return [
+                copy.deepcopy(m) for m in (matchs_actifs_brut or [])
+                if isinstance(m, dict) and deduire_saison_match(m) == ns_cible
+            ]
+
         fichier_archive = obtenir_chemin_historique_saison(ns_cible)
         cle_cache_arch = f"historique_matchs_{ns_cible}"
         nom_base_arch = os.path.basename(fichier_archive)
@@ -18513,7 +18571,7 @@ def charger_historique_matchs(num_saison=None):
 
 
 
-def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avancer_saison_active=True):
+def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avancer_saison_active=True, num_saison_nouvelle=None):
     """Sauvegarde une copie intégrale de l'historique actuel dans historique_matchs_saison_{N}.json
     et des statistiques joueurs dans joueurs_stats_saison_{N}.csv, synchronise les archives sur
     PostgreSQL local et GitHub, puis réinitialise historique_matchs.json à zéro, remet toutes les
@@ -18542,7 +18600,7 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
                 m.pop("html", None)
                 obtenir_totaux_match_fiables(m)
 
-        # 2. Déterminer le numéro de la saison à archiver
+        # 2. Déterminer le numéro de la saison à archiver (jamais égal à la nouvelle saison cible)
         if num_saison_a_archiver is None:
             saisons_vus = [deduire_saison_match(m) for m in (matchs_actuels or []) if isinstance(m, dict)]
             if saisons_vus:
@@ -18553,6 +18611,14 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
                 num_saison_a_archiver = num_cfg_act if num_cfg_act is not None else 1
 
         num_s = int(num_saison_a_archiver)
+        if num_saison_nouvelle is not None:
+            ns_cible_new = int(num_saison_nouvelle)
+            if num_s >= ns_cible_new:
+                num_s = max(1, ns_cible_new - 1)
+            nouvelle_saison_num = ns_cible_new
+        else:
+            nouvelle_saison_num = num_s + 1
+
         fichier_archive = get_data_path(f"historique_matchs_saison_{num_s}.json")
         nom_archive = os.path.basename(fichier_archive)
         nb_matchs = len(matchs_actuels or [])
@@ -18594,8 +18660,20 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
             matchs_a_archiver=matchs_actuels,
         )
 
-        # 6. Basculer la saison active vers la nouvelle saison (num_s + 1) afin de ne pas recharger l'archive de num_s
-        nouvelle_saison_num = num_s + 1
+        # 5b. Nettoyer toute archive résiduelle mal nommée portant le numéro de la NOUVELLE saison (disque + PostgreSQL)
+        for fp_stale in (
+            obtenir_chemin_joueurs_stats_saison(nouvelle_saison_num),
+            obtenir_chemin_historique_saison(nouvelle_saison_num),
+        ):
+            try:
+                if fp_stale and os.path.exists(fp_stale):
+                    os.remove(fp_stale)
+                if fp_stale:
+                    supprimer_fichier_postgres_local(os.path.basename(fp_stale))
+            except Exception:
+                pass
+
+        # 6. Basculer la saison active vers la nouvelle saison afin de ne pas recharger l'archive de num_s
         if avancer_saison_active:
             try:
                 cfg_s_adv = charger_config_saison() or {}
@@ -18611,6 +18689,11 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
                     d_next = _prochaine_date_debut_saison_defaut(d_deb_old)
                     cfg_s_adv["date_debut_saison"] = d_next.strftime("%Y-%m-%d")
                 sauvegarder_config_saison(cfg_s_adv)
+                synchroniser_fichier_cloud(
+                    CONFIG_SAISON_FILE,
+                    commit_message=f"Ouverture Saison {nouvelle_saison_num} dans config_saison.json",
+                    forcer=True,
+                )
             except Exception:
                 pass
             try:
@@ -18620,6 +18703,8 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
                 pass
 
         try:
+            charger_joueurs_stats_csv.clear()
+            _invalider_cache_historique_matchs()
             for _k_sp in [k for k in list(_FILE_MEM_CACHE.keys()) if str(k).startswith("stats_prog_cache")]:
                 _FILE_MEM_CACHE.pop(_k_sp, None)
         except Exception:
@@ -45050,16 +45135,24 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                         n_sem_reelles = int(rapport_gen.get("nb_semaines", n_sem_cible))
                         d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
                         num_s_gen, _ = calculer_numero_saison(d_alignee)
-                        ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison(avancer_saison_active=False)
+                        ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison(
+                            avancer_saison_active=False,
+                            num_saison_nouvelle=num_s_gen,
+                        )
                         if not ok_arch:
                             sauvegarder_historique_matchs([], forcer_reset=True)
-                            reinitialiser_joueurs_stats_csv_nouvelle_saison()
+                            reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=max(1, int(num_s_gen) - 1))
                         cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
                         cfg_s["nb_semaines"] = n_sem_reelles
                         cfg_s["saison_active"] = int(num_s_gen)
                         cfg_s["semaine_relache_active"] = bool(relache_apres_val is not None)
                         cfg_s["semaine_relache_apres"] = int(relache_apres_val) if relache_apres_val is not None else int(relache_apres_input)
                         sauvegarder_config_saison(cfg_s)
+                        synchroniser_fichier_cloud(
+                            CONFIG_SAISON_FILE,
+                            commit_message=f"Ouverture Saison {num_s_gen} dans config_saison.json",
+                            forcer=True,
+                        )
                         sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True)
                         st.session_state["saison_active_selectionnee"] = int(num_s_gen)
                         st.session_state.pop("stats_saison_consultee", None)
@@ -50005,7 +50098,60 @@ def _afficher_admin_saison():
 
 
 
-    st.write(f"📊 **Statut de l'historique :** `{nb_matchs} match(s)` actuellement enregistré(s) dans `{HISTORIQUE_FILE}`.")
+    stats_csv_act = charger_joueurs_stats_csv(JOUEURS_CSV_FILE) or {}
+    csv_uniq_adm = {
+        str(v.get("nom") or "").strip(): v
+        for v in stats_csv_act.values()
+        if isinstance(v, dict) and str(v.get("nom") or "").strip()
+    }
+    nb_j_non_zero = sum(
+        1 for v in csv_uniq_adm.values()
+        if int(float(v.get("points", 0) or 0)) > 0
+        or int(float(v.get("semaines", 0) or 0)) > 0
+        or float(v.get("moyenne", 0.0) or 0.0) > 0.0
+    )
+    num_s_adm_cur = _numero_saison_courante_config() or int(st.session_state.get("saison_active_selectionnee", 1) or 1)
+
+    st.write(
+        f"📊 **Statut actuel (Saison {num_s_adm_cur}) :** `{nb_matchs} match(s)` dans `{os.path.basename(HISTORIQUE_FILE)}` • "
+        f"`{nb_j_non_zero}/{len(csv_uniq_adm)} joueur(s)` avec des statistiques non nulles dans `joueurs_stats.csv`."
+    )
+
+    if nb_matchs == 0 and nb_j_non_zero > 0:
+        st.warning(
+            f"⚠️ La **Saison {num_s_adm_cur}** ne contient encore aucun match, mais `joueurs_stats.csv` comporte encore "
+            f"**{nb_j_non_zero} joueur(s)** avec des statistiques d'une saison antérieure."
+        )
+        if st.button(
+            f"🔄 Remettre à zéro les statistiques joueurs pour la Saison {num_s_adm_cur} (archiver en Saison {max(1, num_s_adm_cur - 1)})",
+            type="primary",
+            use_container_width=True,
+            key="btn_reset_stats_joueurs_saison_courante",
+        ):
+            s_arch_prev = max(1, num_s_adm_cur - 1)
+            ok_r_j, nb_r_j, nom_a_j = reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=s_arch_prev)
+            for fp_st_c in (
+                obtenir_chemin_joueurs_stats_saison(num_s_adm_cur),
+                obtenir_chemin_historique_saison(num_s_adm_cur),
+            ):
+                try:
+                    if fp_st_c and os.path.exists(fp_st_c):
+                        os.remove(fp_st_c)
+                    if fp_st_c:
+                        supprimer_fichier_postgres_local(os.path.basename(fp_st_c))
+                except Exception:
+                    pass
+            charger_joueurs_stats_csv.clear()
+            _invalider_cache_historique_matchs()
+            if ok_r_j:
+                st.success(
+                    f"✅ Statistiques des {nb_r_j} joueur(s) remises à zéro (`0` pt, `0` sem., `0.000`) pour la **Saison {num_s_adm_cur}**"
+                    + (f" (archive conservée dans `{nom_a_j}`)." if nom_a_j else ".")
+                )
+            else:
+                st.error("❌ Erreur lors de la remise à zéro des statistiques joueurs.")
+            time.sleep(0.8)
+            st.rerun()
 
     st.info(f"💡 **Archivage automatique :** Lors du démarrage d'une nouvelle saison, l'historique complet ({nb_matchs} match(s)) est sauvegardé dans `historique_matchs_saison_X.json` et les statistiques joueurs dans `joueurs_stats_saison_X.csv` (disque et Cloud), puis l'historique et **les moyennes des joueurs sont remis à zéro (`0.000`)** pour la nouvelle saison.")
 
