@@ -72,7 +72,7 @@ En complément des cases à cocher **Lundi–Jeudi**, le générateur d'horaire 
     1. **⚖️ Création équilibrée (`stats-anterieurs.pdf`)** : calcul automatique par *Moyenne/An*, tri croissant, remixage sélectif de 1 à 4 équipes (avec choix du joueur à remixer hors capitaine en minimisant l'écart global) et approbation officielle.
     2. **🎯 Repêchage par les capitaines** : assistant tour par tour respectant les capitaines et équipes définis dans *Joueurs inscrits*.
     3. **🛡️ Composition manuelle (CSV)** : éditeur interactif de `equipes-saphir.csv` calculant les jours possibles selon les contraintes L-M-M-J, aperçu des écussons et import/export CSV.
-  * **📅 Début de saison & Horaire :** vérification des prérequis, optimisation des contraintes L-M-M-J, gestion des nombres impairs d'équipes (`BYE`), **🧪 Mode Simulation sans impact** et bibliothèque multi-saisons (`horaire_saison_X.json`).
+  * **📅 Début de saison & Horaire :** vérification des prérequis, optimisation des contraintes L-M-M-J, **option de semaine de relâche** (insérée après la semaine n° choisie avec décalage automatique des semaines suivantes), gestion des nombres impairs d'équipes (`BYE`), **🧪 Mode Simulation sans impact** et bibliothèque multi-saisons (`horaire_saison_X.json`).
   * **🚨 Nouvelle saison / Réinitialiser :** archivage automatique de l'historique actuel (`historique_matchs_saison_X.json`) et des statistiques joueurs (`joueurs_stats_saison_X.csv`) sur disque, PostgreSQL et GitHub, puis remise à zéro de `historique_matchs.json` et **remise à zéro (`0.000`) des moyennes, points et semaines des joueurs (`joueurs_stats.csv`)** pour la nouvelle saison (sans toucher aux joueurs, équipes ni tournois).
 
 ---

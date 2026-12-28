@@ -7348,6 +7348,10 @@ def parser_ligne_horaire_match(cell_text):
 
     """Parse une cellule d'horaire comme '29 octobre Delta Hotel'."""
 
+    s_chk = str(cell_text or "").strip().lower()
+    if not s_chk or "relâche" in s_chk or "relache" in s_chk:
+        return None
+
     mois_map = {
 
         'janvier': 1, 'fevrier': 2, 'mars': 3, 'avril': 4, 'mai': 5, 'juin': 6,
@@ -8571,8 +8575,24 @@ def calculer_absences_joueurs_pour_match(rec, vis, jour_semaine, joueurs_inscrit
     return det["total"], det["liste_noms"]
 
 
-def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None, nb_semaines=14):
-    """Recalcule toutes les dates de l'horaire à partir de la date de début de la saison (Semaine 1 = Lundi..Jeudi)."""
+def _est_ligne_semaine_relache(row):
+    """Retourne True si une ligne d'horaire représente une semaine de relâche (pause sans match)."""
+    if not isinstance(row, list) or not row:
+        return False
+    c0 = str(row[0] or "").strip().lower()
+    if "relâche" in c0 or "relache" in c0:
+        return True
+    if len(row) > 1:
+        c1 = str(row[1] or "").strip().lower()
+        if "semaine de relâche" in c1 or "semaine de relache" in c1:
+            return True
+    return False
+
+
+def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None, nb_semaines=14, relache_apres_semaine=None):
+    """Recalcule toutes les dates de l'horaire à partir de la date de début de la saison (Semaine 1 = Lundi..Jeudi),
+    en gérant optionnellement une semaine de relâche insérée après la semaine choisie.
+    """
     if isinstance(date_debut_saison, str):
         try:
             date_debut_saison = datetime.strptime(date_debut_saison.strip(), "%Y-%m-%d").date()
@@ -8591,25 +8611,48 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
     if not lignes_horaire:
         lignes_horaire = charger_horaire_json()
 
-    # Indexer les lignes existantes par numéro de semaine
+    # Indexer les lignes jouées par numéro de semaine (et détecter une relâche existante si non précisé)
     par_semaine = {}
-    for idx_r, row in enumerate(lignes_horaire or []):
+    relache_detectee = None
+    dernier_num_vu = 0
+    for row in (lignes_horaire or []):
         if not isinstance(row, list) or not row:
             continue
+        if _est_ligne_semaine_relache(row):
+            if dernier_num_vu > 0 and relache_detectee is None:
+                relache_detectee = dernier_num_vu
+            continue
         m_sem = re.search(r"(\d+)", str(row[0]))
-        num_s = int(m_sem.group(1)) if m_sem else (idx_r + 1)
+        num_s = int(m_sem.group(1)) if m_sem else (dernier_num_vu + 1)
+        dernier_num_vu = num_s
         par_semaine[num_s] = list(row)
 
     total_sem = max(nb_semaines, max(par_semaine.keys()) if par_semaine else nb_semaines)
+
+    # Normaliser la semaine de relâche (None = aucune, False = désactivée explicitement, int = après semaine N)
+    relache_apres_int = None
+    if relache_apres_semaine is False or relache_apres_semaine == 0:
+        relache_apres_int = None
+    elif relache_apres_semaine is not None:
+        try:
+            v_rel = int(relache_apres_semaine)
+            if 1 <= v_rel < total_sem:
+                relache_apres_int = v_rel
+        except Exception:
+            relache_apres_int = None
+    elif relache_detectee is not None and 1 <= relache_detectee < total_sem:
+        relache_apres_int = relache_detectee
+
     nouvelles_lignes = []
     for num_s in range(1, total_sem + 1):
+        cal_offset = (num_s - 1) + (1 if (relache_apres_int is not None and num_s > relache_apres_int) else 0)
         row_orig = par_semaine.get(num_s, [f"Semaine {num_s}", "—", "—", "—", "—", "—", "—"])
         while len(row_orig) < 7:
             row_orig.append("—")
         nouv_row = [f"Semaine {num_s}"]
         for slot_idx in range(4):
             cell_orig = str(row_orig[slot_idx + 1] or "—").strip()
-            d_slot = date_debut_saison + timedelta(days=(num_s - 1) * 7 + slot_idx)
+            d_slot = date_debut_saison + timedelta(days=cal_offset * 7 + slot_idx)
             date_str_fr = f"{d_slot.day} {mois_fr_map.get(d_slot.month, 'janvier')}"
             parsed = parser_ligne_horaire_match(cell_orig)
             if parsed and parsed.get("receveur") and parsed.get("visiteur"):
@@ -8620,6 +8663,24 @@ def recalculer_dates_horaire_depuis_debut(date_debut_saison, lignes_horaire=None
         nouv_row.append(str(row_orig[5] or "—"))
         nouv_row.append(str(row_orig[6] or "—"))
         nouvelles_lignes.append(nouv_row)
+
+        if relache_apres_int is not None and num_s == relache_apres_int:
+            d_rel_lun = date_debut_saison + timedelta(days=relache_apres_int * 7)
+            d_rel_jeu = d_rel_lun + timedelta(days=3)
+            plage_rel = (
+                f"{d_rel_lun.day} {mois_fr_map.get(d_rel_lun.month, 'janvier')} au "
+                f"{d_rel_jeu.day} {mois_fr_map.get(d_rel_jeu.month, 'janvier')}"
+            )
+            nouvelles_lignes.append([
+                "Relâche",
+                f"🏖️ Semaine de relâche ({plage_rel}) — Aucun match",
+                "—",
+                "—",
+                "—",
+                "—",
+                "—",
+            ])
+
     return nouvelles_lignes
 
 
@@ -8629,6 +8690,7 @@ def generer_horaire_saison_selon_prerequis(
     joueurs_inscrits,
     nb_semaines=14,
     retourner_rapport=False,
+    relache_apres_semaine=None,
 ):
     """Génère un horaire complet optimisé globalement selon les équipes et toutes les contraintes joueurs.
     - Aligne la semaine 1 sur le lundi pour garantir la correspondance exacte Lundi..Jeudi (sans gestion des jours fériés).
@@ -8697,6 +8759,29 @@ def generer_horaire_saison_selon_prerequis(
     else:
         nb_semaines_ajuste = max(1, int(nb_semaines))
 
+    # Validation de la semaine de relâche éventuelle (insérée après la semaine N choisie)
+    relache_apres_int = None
+    date_relache_debut = None
+    if relache_apres_semaine is not None and relache_apres_semaine is not False:
+        try:
+            v_rel_gen = int(relache_apres_semaine)
+            if 1 <= v_rel_gen < nb_semaines_ajuste:
+                relache_apres_int = v_rel_gen
+                date_relache_debut = date_debut_saison + timedelta(days=relache_apres_int * 7)
+                d_rel_fin_note = date_relache_debut + timedelta(days=3)
+                msg_rel = (
+                    f"🏖️ Semaine de relâche insérée après la **Semaine {relache_apres_int}** "
+                    f"(du {date_relache_debut.day} {mois_fr_map.get(date_relache_debut.month, 'janvier')} "
+                    f"au {d_rel_fin_note.day} {mois_fr_map.get(d_rel_fin_note.month, 'janvier')} {d_rel_fin_note.year}) : "
+                    f"les semaines {relache_apres_int + 1} à {nb_semaines_ajuste} sont automatiquement décalées d'une semaine."
+                )
+                notes_info.append(msg_rel)
+        except Exception:
+            relache_apres_int = None
+
+    def _cal_week_offset(sem_idx_val):
+        return sem_idx_val + (1 if (relache_apres_int is not None and (sem_idx_val + 1) > relache_apres_int) else 0)
+
     # Pré-calcul consolidé des joueurs actifs, contraintes et capitaines
     membres_par_eq = _construire_membres_equipes_actifs(equipes_dict, joueurs_inscrits)
     cache_contraintes = {}
@@ -8742,7 +8827,7 @@ def generer_horaire_saison_selon_prerequis(
         return rondes, byes, nb_r_cycle
 
     def _detail_match_semaine(rec_m, vis_m, jour_slot, sem_idx):
-        d_match = date_debut_saison + timedelta(days=sem_idx * 7 + jour_slot)
+        d_match = date_debut_saison + timedelta(days=_cal_week_offset(sem_idx) * 7 + jour_slot)
         return analyser_absences_match_detail(
             rec_m,
             vis_m,
@@ -9003,7 +9088,7 @@ def generer_horaire_saison_selon_prerequis(
 
         for m_i, (rec_m, vis_m) in enumerate(m_sem):
             jour_slot = s_sem[m_i]
-            d_match = date_debut_saison + timedelta(days=sem_idx * 7 + jour_slot)
+            d_match = date_debut_saison + timedelta(days=_cal_week_offset(sem_idx) * 7 + jour_slot)
             date_txt_fr = f"{d_match.day} {mois_fr_map.get(d_match.month, 'janvier')}"
             cell_txt = f"{date_txt_fr} {rec_m} {vis_m}"
             if m_i < 4 and slots_assignes[jour_slot] == "—":
@@ -9043,7 +9128,7 @@ def generer_horaire_saison_selon_prerequis(
                         continue
                     det_alt = _detail_match_semaine(rec_m, vis_m, j_alt, sem_idx)
                     if det_alt["total"] == 0:
-                        d_alt = date_debut_saison + timedelta(days=sem_idx * 7 + j_alt)
+                        d_alt = date_debut_saison + timedelta(days=_cal_week_offset(sem_idx) * 7 + j_alt)
                         soirs_alternatifs.append(jours_semaine_complet[d_alt.weekday()])
 
                 matchs_avec_conflits.append({
@@ -9077,6 +9162,23 @@ def generer_horaire_saison_selon_prerequis(
             col_5,
             col_6,
         ])
+
+        if relache_apres_int is not None and num_sem == relache_apres_int:
+            d_rel_lun = date_debut_saison + timedelta(days=relache_apres_int * 7)
+            d_rel_jeu = d_rel_lun + timedelta(days=3)
+            plage_rel = (
+                f"{d_rel_lun.day} {mois_fr_map.get(d_rel_lun.month, 'janvier')} au "
+                f"{d_rel_jeu.day} {mois_fr_map.get(d_rel_jeu.month, 'janvier')}"
+            )
+            nouvelles_lignes.append([
+                "Relâche",
+                f"🏖️ Semaine de relâche ({plage_rel}) — Aucun match",
+                "—",
+                "—",
+                "—",
+                "—",
+                "—",
+            ])
 
     # Détection des équipes avec TROP NOMBREUSES CONTRAINTES :
     # > 2 absences sur la saison pour une même équipe OU >= 2 absents dans la même équipe sur un même match
@@ -9165,6 +9267,8 @@ def generer_horaire_saison_selon_prerequis(
     rapport = {
         "date_debut_alignee": date_debut_saison,
         "nb_semaines": nb_semaines_ajuste,
+        "relache_apres_semaine": relache_apres_int,
+        "date_relache_debut": date_relache_debut,
         "notes_info": notes_info,
         "total_absences": sum(st_e["total"] for st_e in absences_par_equipe.values()),
         "absences_par_equipe": absences_par_equipe,
@@ -40514,6 +40618,15 @@ def _generer_html_imprimable_horaire_classique(lignes_horaire, titre_saison="Hor
     for row in (lignes_horaire or []):
         if not isinstance(row, list) or len(row) < 2:
             continue
+        if _est_ligne_semaine_relache(row):
+            rel_txt = str(row[1] or "Semaine de relâche — Aucun match").strip()
+            rows_html.append(
+                f'<tr style="background:#FFF8E1;-webkit-print-color-adjust:exact;print-color-adjust:exact;">'
+                f'<td style="font-weight:bold;color:#b45309;">Relâche</td>'
+                f'<td colspan="4" style="font-weight:bold;color:#92400e;text-align:center;padding:8px;">{_html.escape(rel_txt)}</td>'
+                f'</tr>'
+            )
+            continue
         sem_txt = str(row[0] or "").strip()
         m_num = re.search(r"(\d+)", sem_txt)
         sem_aff = f'<div class="semaine-nbr">{_html.escape(m_num.group(1))}</div><div style="font-size:11px;">Semaine</div>' if m_num else _html.escape(sem_txt)
@@ -41389,6 +41502,15 @@ def afficher_site_classique_saphir():
 
         rows_h_html = []
         for row_h in lignes_valides:
+            if _est_ligne_semaine_relache(row_h):
+                rel_txt_h = str(row_h[1] or "Semaine de relâche — Aucun match").strip()
+                rows_h_html.append(
+                    f'<tr style="background:#FFF8E1 !important;">'
+                    f'<td style="font-weight:700;color:#b45309;"><div class="semaine-nbr" style="font-size:16px;">🏖️</div><div style="font-size:11px;line-height:1.1;color:#b45309;">Relâche</div></td>'
+                    f'<td colspan="4" style="text-align:center;font-weight:700;color:#92400e;padding:10px 8px;">{_html.escape(rel_txt_h)}</td>'
+                    f'</tr>'
+                )
+                continue
             sem_txt = str(row_h[0] or "").strip()
             m_num = re.search(r"(\d+)", sem_txt)
             sem_html = (
@@ -44262,6 +44384,9 @@ def _marquer_matchs_a_determiner_dans_horaire(lignes_horaire, accommodements):
         if not isinstance(row, list) or not row:
             nouvelles.append(row)
             continue
+        if _est_ligne_semaine_relache(row):
+            nouvelles.append(row)
+            continue
         r_copy = list(row)
         m_s = re.search(r"(\d+)", str(r_copy[0]))
         num_s = int(m_s.group(1)) if m_s else (idx_r + 1)
@@ -44395,7 +44520,13 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         1: "janvier", 2: "février", 3: "mars", 4: "avril", 5: "mai", 6: "juin",
         7: "juillet", 8: "août", 9: "septembre", 10: "octobre", 11: "novembre", 12: "décembre"
     }
-    date_fin_calc = date_deb_init + timedelta(days=(nb_sem_init - 1) * 7 + 3)
+    relache_cfg_active = bool(cfg_s.get("semaine_relache_active", False))
+    try:
+        relache_cfg_apres = int(cfg_s.get("semaine_relache_apres") or max(1, nb_sem_init // 2))
+    except Exception:
+        relache_cfg_apres = max(1, nb_sem_init // 2)
+    nb_sem_cal_init = nb_sem_init + (1 if (relache_cfg_active and 1 <= relache_cfg_apres < nb_sem_init) else 0)
+    date_fin_calc = date_deb_init + timedelta(days=(nb_sem_cal_init - 1) * 7 + 3)
     txt_deb_fr = f"{date_deb_init.day} {mois_fr_map.get(date_deb_init.month, '')} {date_deb_init.year}"
     txt_fin_fr = f"{date_fin_calc.day} {mois_fr_map.get(date_fin_calc.month, '')} {date_fin_calc.year}"
 
@@ -44471,7 +44602,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
         else "❄️ Date de début de la saison d'Hiver (JJ/MM/AAAA) :"
     )
 
-    col_d1, col_d2, col_d3 = st.columns([1.4, 1.0, 1.6])
+    col_d1, col_d2 = st.columns([1.5, 1.0])
     with col_d1:
         nouv_date_deb = st.date_input(
             lbl_date_saison,
@@ -44489,6 +44620,40 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             key=f"{key_prefix}_nb_sem_input"
         )
 
+    # Option : insérer une semaine de relâche après une semaine choisie
+    max_sem_relache = max(1, int(nouv_nb_sem) - 1)
+    def_sem_relache = min(max(1, relache_cfg_apres), max_sem_relache)
+    _k_num_rel = f"{key_prefix}_num_relache_apres"
+    if _k_num_rel in st.session_state:
+        try:
+            _cur_rel = int(st.session_state[_k_num_rel])
+            if _cur_rel < 1 or _cur_rel > max_sem_relache:
+                st.session_state[_k_num_rel] = min(max(1, _cur_rel), max_sem_relache)
+        except Exception:
+            st.session_state[_k_num_rel] = def_sem_relache
+    col_rel1, col_rel2, col_d3 = st.columns([1.2, 1.0, 1.8])
+    with col_rel1:
+        st.write("")
+        inserer_relache = st.checkbox(
+            "🏖️ Insérer une semaine de relâche",
+            value=relache_cfg_active,
+            disabled=(int(nouv_nb_sem) <= 1),
+            key=f"{key_prefix}_chk_semaine_relache",
+            help="Ajoute une semaine de pause sans match après la semaine choisie et décale les semaines suivantes de 7 jours.",
+        )
+    with col_rel2:
+        relache_apres_input = st.number_input(
+            "Après la semaine n° :",
+            min_value=1,
+            max_value=max_sem_relache,
+            value=def_sem_relache,
+            step=1,
+            disabled=(not inserer_relache) or (int(nouv_nb_sem) <= 1),
+            key=_k_num_rel,
+        )
+
+    relache_apres_val = int(relache_apres_input) if (inserer_relache and int(nouv_nb_sem) > 1) else None
+
     # Conserver strictement la date sélectionnée dans le sélecteur (sans aucun décalage automatique)
     d_sel_live = nouv_date_deb[0] if isinstance(nouv_date_deb, (list, tuple)) and nouv_date_deb else nouv_date_deb
     if isinstance(d_sel_live, datetime):
@@ -44496,14 +44661,24 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     date_saisie_valide = isinstance(d_sel_live, date)
 
     coherence_saison_ok = True
+    txt_relache_live = ""
     if date_saisie_valide:
         d_sel_exact = d_sel_live
-        d_sel_fin = d_sel_exact + timedelta(days=(int(nouv_nb_sem) - 1) * 7 + 3)
+        nb_sem_cal_live = int(nouv_nb_sem) + (1 if relache_apres_val is not None else 0)
+        d_sel_fin = d_sel_exact + timedelta(days=(nb_sem_cal_live - 1) * 7 + 3)
         num_sel_live, typ_sel_live = calculer_numero_saison(d_sel_exact)
         ico_typ_sel = "🍂" if typ_sel_live == "Automne" else "❄️"
         _jours_fr_cap = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
         txt_sel_live_fr = f"{d_sel_exact.day} {mois_fr_map.get(d_sel_exact.month, '')} {d_sel_exact.year}"
         txt_sel_fin_fr = f"{d_sel_fin.day} {mois_fr_map.get(d_sel_fin.month, '')} {d_sel_fin.year}"
+        if relache_apres_val is not None:
+            d_rel_l = d_sel_exact + timedelta(days=relache_apres_val * 7)
+            d_rel_j = d_rel_l + timedelta(days=3)
+            txt_relache_live = (
+                f" • 🏖️ **Relâche après la Semaine {relache_apres_val}** "
+                f"(du {_jours_fr_cap[d_rel_l.weekday()]} {d_rel_l.day} {mois_fr_map.get(d_rel_l.month, '')} "
+                f"au {_jours_fr_cap[d_rel_j.weekday()]} {d_rel_j.day} {mois_fr_map.get(d_rel_j.month, '')} {d_rel_j.year})"
+            )
         if est_mode_automne and d_sel_exact.month < 7:
             coherence_saison_ok = False
         elif (not est_mode_automne) and d_sel_exact.month >= 7:
@@ -44529,11 +44704,19 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             num_s_save, _ = calculer_numero_saison(date_deb_save)
             cfg_s["date_debut_saison"] = date_deb_save.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = int(nouv_nb_sem)
+            cfg_s["semaine_relache_active"] = bool(relache_apres_val is not None)
+            cfg_s["semaine_relache_apres"] = int(relache_apres_val) if relache_apres_val is not None else int(relache_apres_input)
             sauvegarder_config_saison(cfg_s)
-            lignes_recalc = recalculer_dates_horaire_depuis_debut(date_deb_save, charger_horaire_json(), int(nouv_nb_sem))
+            lignes_recalc = recalculer_dates_horaire_depuis_debut(
+                date_deb_save,
+                charger_horaire_json(),
+                int(nouv_nb_sem),
+                relache_apres_semaine=relache_apres_val if relache_apres_val is not None else False,
+            )
             sauvegarder_horaire_json(lignes_recalc, num_saison=num_s_save, ecraser_principal=True)
             st.session_state[f"{key_prefix}_pending_date_debut"] = date_deb_save
-            st.success(f"✅ Date de début enregistrée ({date_deb_save.strftime('%d/%m/%Y')}) et dates de l'horaire mises à jour sur {int(nouv_nb_sem)} semaines !")
+            msg_rel_ok = f" (avec semaine de relâche après la Semaine {relache_apres_val})" if relache_apres_val is not None else ""
+            st.success(f"✅ Date de début enregistrée ({date_deb_save.strftime('%d/%m/%Y')}) et dates de l'horaire mises à jour sur {int(nouv_nb_sem)} semaines{msg_rel_ok} !")
             time.sleep(0.7)
             st.rerun()
 
@@ -44556,7 +44739,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
     else:
         st.caption(
             f"{ico_typ_sel} **Saison sélectionnée :** Saison **{num_sel_live} ({typ_sel_live})** — "
-            f"du **{_jours_fr_cap[d_sel_exact.weekday()]} {txt_sel_live_fr}** au **{_jours_fr_cap[d_sel_fin.weekday()]} {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines)."
+            f"du **{_jours_fr_cap[d_sel_exact.weekday()]} {txt_sel_live_fr}** au **{_jours_fr_cap[d_sel_fin.weekday()]} {txt_sel_fin_fr}** ({int(nouv_nb_sem)} semaines jouées{txt_relache_live})."
         )
 
     pret_pour_generation = bool(date_saisie_valide and coherence_saison_ok and ok_joueurs and ok_equipes)
@@ -44581,7 +44764,8 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             d_cible = d_sel_exact
             n_sem_cible = int(nouv_nb_sem)
             sim_lignes, sim_conflits, sim_rapport = generer_horaire_saison_selon_prerequis(
-                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
+                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True,
+                relache_apres_semaine=relache_apres_val,
             )
             d_alignee = sim_rapport.get("date_debut_alignee", d_cible)
             num_s_sim, typ_s_sim = calculer_numero_saison(d_alignee)
@@ -44592,7 +44776,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                 "date_debut": d_alignee,
                 "saison_num": num_s_sim,
                 "saison_type": typ_s_sim,
-                "nb_semaines": len(sim_lignes)
+                "nb_semaines": int(sim_rapport.get("nb_semaines", len(sim_lignes))),
             }
             st.rerun()
 
@@ -44608,9 +44792,10 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
             n_sem_cible = int(nouv_nb_sem)
             ancien_num_saison = _numero_saison_courante_config()
             nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
-                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
+                d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True,
+                relache_apres_semaine=relache_apres_val,
             )
-            n_sem_reelles = len(nouvelles_lignes_gen)
+            n_sem_reelles = int(rapport_gen.get("nb_semaines", n_sem_cible))
             d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
             num_s_gen, _ = calculer_numero_saison(d_alignee)
             msg_reset_moy = ""
@@ -44620,14 +44805,17 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                     msg_reset_moy = f" Les moyennes des {nb_j_m} joueur(s) ont été remises à `0.000` pour la Saison {num_s_gen}."
             cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
             cfg_s["nb_semaines"] = n_sem_reelles
+            cfg_s["semaine_relache_active"] = bool(relache_apres_val is not None)
+            cfg_s["semaine_relache_apres"] = int(relache_apres_val) if relache_apres_val is not None else int(relache_apres_input)
             sauvegarder_config_saison(cfg_s)
             if sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True):
                 st.session_state[f"{key_prefix}_pending_date_debut"] = d_alignee
+                msg_rel_gen = f" avec semaine de relâche après la Semaine {relache_apres_val}" if relache_apres_val is not None else ""
                 st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
                     "rapport": rapport_gen,
                     "conflits": conflits_gen,
                     "nb_semaines": n_sem_reelles,
-                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines généré à partir du **{txt_sel_live_fr}** (Saison {num_s_gen}) et enregistré avec succès !{msg_reset_moy}",
+                    "message_succes": f"✅ Horaire officiel de {n_sem_reelles} semaines{msg_rel_gen} généré à partir du **{txt_sel_live_fr}** (Saison {num_s_gen}) et enregistré avec succès !{msg_reset_moy}",
                 }
                 st.rerun()
 
@@ -44638,20 +44826,22 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                 if not pret_pour_generation:
                     st.error("❌ Veuillez d'abord saisir une date de début cohérente et compléter les prérequis (Joueurs inscrits, Équipes).")
                 else:
+                    txt_rel_pop = f" (+ 1 semaine de relâche après la Semaine {relache_apres_val})" if relache_apres_val is not None else ""
                     st.write(
                         f"Cette action va :\n"
                         f"1. Archiver l'historique complet des matchs précédents (`historique_matchs_saison_X.json`) et les stats joueurs (`joueurs_stats_saison_X.csv`)\n"
                         f"2. Réinitialiser l'historique des matchs (`historique_matchs.json`) à zéro pour la nouvelle saison\n"
                         f"3. **Remettre à zéro (`0.000`) les moyennes, points et semaines** des joueurs pour cette nouvelle saison\n"
-                        f"4. Enregistrer la date de début de saison (**{txt_sel_live_fr}**) et générer le nouvel horaire officiel de **{int(nouv_nb_sem)} semaines**."
+                        f"4. Enregistrer la date de début de saison (**{txt_sel_live_fr}**) et générer le nouvel horaire officiel de **{int(nouv_nb_sem)} semaines**{txt_rel_pop}."
                     )
                     if st.button("🔴 Confirmer et démarrer la nouvelle saison", type="primary", use_container_width=True, key=f"{key_prefix}_btn_confirm_new_season"):
                         d_cible = d_sel_exact
                         n_sem_cible = int(nouv_nb_sem)
                         nouvelles_lignes_gen, conflits_gen, rapport_gen = generer_horaire_saison_selon_prerequis(
-                            d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True
+                            d_cible, equipes_actuelles, joueurs_inscrits, n_sem_cible, retourner_rapport=True,
+                            relache_apres_semaine=relache_apres_val,
                         )
-                        n_sem_reelles = len(nouvelles_lignes_gen)
+                        n_sem_reelles = int(rapport_gen.get("nb_semaines", n_sem_cible))
                         d_alignee = rapport_gen.get("date_debut_alignee", d_cible)
                         num_s_gen, _ = calculer_numero_saison(d_alignee)
                         ok_arch, msg_arch, nom_arch, nb_m_arch = archiver_et_reinitialiser_historique_saison()
@@ -44660,14 +44850,17 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                             reinitialiser_joueurs_stats_csv_nouvelle_saison()
                         cfg_s["date_debut_saison"] = d_alignee.strftime("%Y-%m-%d")
                         cfg_s["nb_semaines"] = n_sem_reelles
+                        cfg_s["semaine_relache_active"] = bool(relache_apres_val is not None)
+                        cfg_s["semaine_relache_apres"] = int(relache_apres_val) if relache_apres_val is not None else int(relache_apres_input)
                         sauvegarder_config_saison(cfg_s)
                         sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True)
                         st.session_state[f"{key_prefix}_pending_date_debut"] = d_alignee
+                        msg_rel_ns = f" + relâche après Sem. {relache_apres_val}" if relache_apres_val is not None else ""
                         st.session_state[f"{key_prefix}_dernier_rapport_gen"] = {
                             "rapport": rapport_gen,
                             "conflits": conflits_gen,
                             "nb_semaines": n_sem_reelles,
-                            "message_succes": f"✅ {msg_arch} — Horaire officiel généré à partir du **{txt_sel_live_fr}** ({n_sem_reelles} semaines).",
+                            "message_succes": f"✅ {msg_arch} — Horaire officiel généré à partir du **{txt_sel_live_fr}** ({n_sem_reelles} semaines{msg_rel_ns}).",
                         }
                         st.rerun()
 
@@ -44871,6 +45064,17 @@ def afficher_section_horaire_saison(est_spectateur=False, key_prefix="horaire_ma
     trs_html = []
     for idx_r, row in enumerate(lignes_horaire):
         if not isinstance(row, list) or not row:
+            continue
+        if _est_ligne_semaine_relache(row):
+            rel_lbl_0 = str(row[0] or "Relâche").strip()
+            rel_txt_cell = str(row[1] or "🏖️ Semaine de relâche — Aucun match programmé").strip()
+            nb_span_rel = max(1, len(colonnes_h) - 1)
+            trs_html.append(
+                f'<tr style="background:linear-gradient(90deg, #FEF3C7 0%, #FFFBEB 100%);">'
+                f'<td style="padding:10px; border:1.5px solid #F59E0B; font-weight:800; color:#B45309; font-size:13.5px; vertical-align:middle;">🏖️ {_html.escape(rel_lbl_0)}</td>'
+                f'<td colspan="{nb_span_rel}" style="padding:10px 12px; border:1.5px solid #F59E0B; text-align:center; font-weight:700; color:#92400E; font-size:13.5px; vertical-align:middle;">{_html.escape(rel_txt_cell)}</td>'
+                f'</tr>'
+            )
             continue
         sem_lbl = str(row[0]).strip() if len(row) > 0 else f"Semaine {idx_r + 1}"
         est_sem_courante = (sem_lbl.strip().lower() == semaine_courante.strip().lower())
