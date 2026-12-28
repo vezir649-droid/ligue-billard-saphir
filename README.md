@@ -73,7 +73,7 @@ En complément des cases à cocher **Lundi–Jeudi**, le générateur d'horaire 
     2. **🎯 Repêchage par les capitaines** : assistant tour par tour respectant les capitaines et équipes définis dans *Joueurs inscrits*.
     3. **🛡️ Composition manuelle (CSV)** : éditeur interactif de `equipes-saphir.csv` calculant les jours possibles selon les contraintes L-M-M-J, aperçu des écussons et import/export CSV.
   * **📅 Début de saison & Horaire :** vérification des prérequis, optimisation des contraintes L-M-M-J, **option de semaine de relâche** (insérée après la semaine n° choisie avec décalage automatique des semaines suivantes), gestion des nombres impairs d'équipes (`BYE`), **🧪 Mode Simulation sans impact** et bibliothèque multi-saisons (`horaire_saison_X.json`).
-  * **🚨 Nouvelle saison / Réinitialiser :** archivage automatique de l'historique actuel (`historique_matchs_saison_X.json`) et des statistiques joueurs (`joueurs_stats_saison_X.csv`) sur disque, PostgreSQL et GitHub, puis remise à zéro de `historique_matchs.json` et **remise à zéro (`0.000`) des moyennes, points et semaines des joueurs (`joueurs_stats.csv`)** pour la nouvelle saison (sans toucher aux joueurs, équipes ni tournois).
+  * **🚨 Nouvelle saison / Réinitialiser :** archivage automatique de l'historique complet (`historique_matchs_saison_X.json`) et de toutes les statistiques joueurs (`joueurs_stats_saison_X.csv`) sur disque, PostgreSQL et GitHub, passage automatique à la nouvelle saison (`Saison N+1`), puis remise à zéro de `historique_matchs.json` et de **toutes les statistiques joueurs (`0` match, `0` point, `0` victoire, `0` défaite, moyenne `0.000`)** pour la nouvelle saison (les stats de la saison antérieure restent consultables dans l'historique des saisons).
 
 ---
 
@@ -194,7 +194,7 @@ La barre latérale permanente **« 📋 Paramètres du Match »** regroupe :
 ---
 
 ### 9. 📈 Statistiques & Progression (Classements & Graphiques sur 14 Semaines)
-Le tableau de bord **`📈 Statistiques & Progression`** (calculé sur les matchs de la saison courante) propose deux grands volets :
+Le tableau de bord **`📈 Statistiques & Progression`** (calculé sur les matchs de la saison courante, avec sélecteur **`📅 Saison consultée`** permettant de consulter en lecture seule les statistiques archivées des saisons antérieures) propose deux grands volets :
 
 * **🏆 1. Classement des Équipes & Graphique 14 Semaines (Max 72 pts / semaine) :**
   * Tableau de classement avec médailles (`🥇`, `🥈`, `🥉`) et **écussons d'équipes**, affichant les noms des joueurs sous le nom de chaque équipe, les semaines jouées, victoires, défaites et total de points.
