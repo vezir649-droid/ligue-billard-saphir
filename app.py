@@ -2240,15 +2240,12 @@ def _sha1_fichier_local(filepath):
     return ""
 
 
-def _ecrire_texte_atomique(filepath, contenu_texte, creer_bak=True):
+def _ecrire_texte_atomique(filepath, contenu_texte, creer_bak=True, fsync=True):
     """Écrit un texte UTF-8 sur disque via un fichier temporaire + os.replace, avec copie .bak optionnelle."""
     if creer_bak and os.path.exists(filepath):
         try:
             if os.path.getsize(filepath) > 2:
-                with open(filepath, "r", encoding="utf-8") as f_src:
-                    ancien = f_src.read()
-                with open(f"{filepath}.bak", "w", encoding="utf-8", newline="\n") as f_bak:
-                    f_bak.write(ancien)
+                shutil.copyfile(filepath, f"{filepath}.bak")
         except Exception:
             pass
 
@@ -2256,11 +2253,12 @@ def _ecrire_texte_atomique(filepath, contenu_texte, creer_bak=True):
     try:
         with open(tmp_path, "w", encoding="utf-8", newline="\n") as f_tmp:
             f_tmp.write(contenu_texte)
-            f_tmp.flush()
-            try:
-                os.fsync(f_tmp.fileno())
-            except OSError:
-                pass
+            if fsync:
+                f_tmp.flush()
+                try:
+                    os.fsync(f_tmp.fileno())
+                except OSError:
+                    pass
         os.replace(tmp_path, filepath)
     except Exception:
         with open(filepath, "w", encoding="utf-8", newline="\n") as f_direct:
@@ -2272,10 +2270,10 @@ def _ecrire_texte_atomique(filepath, contenu_texte, creer_bak=True):
                 pass
 
 
-def _ecrire_json_atomique_rapide(filepath, payload, indent=4, creer_bak=True):
+def _ecrire_json_atomique_rapide(filepath, payload, indent=4, creer_bak=True, fsync=True):
     """Sérialise un objet en JSON et l'écrit atomiquement sur disque."""
     contenu = json.dumps(payload, ensure_ascii=False, indent=indent)
-    _ecrire_texte_atomique(filepath, contenu, creer_bak=creer_bak)
+    _ecrire_texte_atomique(filepath, contenu, creer_bak=creer_bak, fsync=fsync)
 
 
 def _invalider_caches_config():
@@ -4602,6 +4600,38 @@ def obtenir_parametres_postgres_local():
     return cfg
 
 
+import contextlib as _contextlib
+
+_PG_RUNTIME = sys.modules.get("_saphir_pg_runtime") if "sys" in globals() else None
+if not isinstance(_PG_RUNTIME, dict):
+    import sys as _sys_pg_init
+    import threading as _thr_pg_init
+    _PG_RUNTIME = _sys_pg_init.modules.get("_saphir_pg_runtime")
+    if not isinstance(_PG_RUNTIME, dict):
+        _PG_RUNTIME = {
+            "lock": _thr_pg_init.Lock(),
+            "conn": None,
+            "sig": None,
+            "schema_ok": False,
+        }
+        _sys_pg_init.modules["_saphir_pg_runtime"] = _PG_RUNTIME
+
+
+def _fermer_connexion_postgres_cache():
+    """Ferme proprement la connexion PostgreSQL réutilisable en cache."""
+    lock_pg = _PG_RUNTIME["lock"]
+    with lock_pg:
+        conn_old = _PG_RUNTIME.get("conn")
+        _PG_RUNTIME["conn"] = None
+        _PG_RUNTIME["sig"] = None
+        if conn_old is not None:
+            try:
+                if not conn_old.closed:
+                    conn_old.close()
+            except Exception:
+                pass
+
+
 def _ouvrir_connexion_postgres_local():
     """Ouvre une connexion psycopg2 vers le PostgreSQL local et garantit l'existence de public.saphir_files."""
     global _PG_SCHEMA_VERIFIE
@@ -4619,7 +4649,7 @@ def _ouvrir_connexion_postgres_local():
             password=pg["password"],
             connect_timeout=5,
         )
-    if not _PG_SCHEMA_VERIFIE:
+    if not _PG_SCHEMA_VERIFIE and not _PG_RUNTIME.get("schema_ok"):
         with conn.cursor() as cur:
             cur.execute(
                 """
@@ -4640,7 +4670,60 @@ def _ouvrir_connexion_postgres_local():
             )
         conn.commit()
         _PG_SCHEMA_VERIFIE = True
+        _PG_RUNTIME["schema_ok"] = True
     return conn
+
+
+@_contextlib.contextmanager
+def _connexion_postgres_local():
+    """Gestionnaire de connexion PostgreSQL locale réutilisable et thread-safe avec reconnexion automatique."""
+    import psycopg2
+
+    pg = obtenir_parametres_postgres_local()
+    sig_pg = (
+        pg.get("dsn") or "",
+        pg.get("host") or "",
+        int(pg.get("port") or 5432),
+        pg.get("dbname") or "",
+        pg.get("user") or "",
+    )
+    with _PG_RUNTIME["lock"]:
+        conn = _PG_RUNTIME.get("conn")
+        if conn is not None and (conn.closed != 0 or _PG_RUNTIME.get("sig") != sig_pg):
+            try:
+                if conn.closed == 0:
+                    conn.close()
+            except Exception:
+                pass
+            conn = None
+            _PG_RUNTIME["conn"] = None
+
+        if conn is None:
+            conn = _ouvrir_connexion_postgres_local()
+            _PG_RUNTIME["conn"] = conn
+            _PG_RUNTIME["sig"] = sig_pg
+
+        try:
+            yield conn
+            if conn.closed == 0:
+                conn.commit()
+        except (psycopg2.OperationalError, psycopg2.InterfaceError):
+            try:
+                if conn.closed == 0:
+                    conn.close()
+            except Exception:
+                pass
+            _PG_RUNTIME["conn"] = None
+            _PG_RUNTIME["sig"] = None
+            raise
+        except Exception:
+            try:
+                if conn.closed == 0:
+                    conn.rollback()
+            except Exception:
+                _PG_RUNTIME["conn"] = None
+                _PG_RUNTIME["sig"] = None
+            raise
 
 
 def tester_connexion_postgres_local():
@@ -4648,7 +4731,9 @@ def tester_connexion_postgres_local():
     global _PG_SCHEMA_VERIFIE
     try:
         _PG_SCHEMA_VERIFIE = False
-        with _ouvrir_connexion_postgres_local() as conn:
+        _PG_RUNTIME["schema_ok"] = False
+        _fermer_connexion_postgres_cache()
+        with _connexion_postgres_local() as conn:
             with conn.cursor() as cur:
                 cur.execute("SELECT COUNT(*) FROM public.saphir_files;")
                 nb = cur.fetchone()[0]
@@ -4659,15 +4744,19 @@ def tester_connexion_postgres_local():
 
 def telecharger_fichier_postgres_local(filename):
     """Télécharge le contenu brut d'un fichier stocké dans public.saphir_files (PostgreSQL local)."""
-    try:
-        with _ouvrir_connexion_postgres_local() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT content FROM public.saphir_files WHERE filename = %s;", (filename,))
-                row = cur.fetchone()
-                if row:
-                    return row[0]
-    except Exception:
-        pass
+    for _tent in range(2):
+        try:
+            with _connexion_postgres_local() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT content FROM public.saphir_files WHERE filename = %s;", (filename,))
+                    row = cur.fetchone()
+                    if row:
+                        return row[0]
+            return None
+        except Exception:
+            if _tent == 0:
+                _fermer_connexion_postgres_cache()
+                continue
     return None
 
 
@@ -4675,36 +4764,42 @@ def supprimer_fichier_postgres_local(filename):
     """Supprime un fichier de public.saphir_files (PostgreSQL local) et invalide son cache SHA1."""
     if not filename:
         return False
-    try:
-        with _ouvrir_connexion_postgres_local() as conn:
-            with conn.cursor() as cur:
-                cur.execute("DELETE FROM public.saphir_files WHERE filename = %s;", (str(filename),))
-            conn.commit()
-        _LAST_SYNCED_SHA_POSTGRES.pop(str(filename), None)
-        return True
-    except Exception:
-        return False
+    for _tent in range(2):
+        try:
+            with _connexion_postgres_local() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("DELETE FROM public.saphir_files WHERE filename = %s;", (str(filename),))
+            _LAST_SYNCED_SHA_POSTGRES.pop(str(filename), None)
+            return True
+        except Exception:
+            if _tent == 0:
+                _fermer_connexion_postgres_cache()
+                continue
+    return False
 
 
 def telecharger_tous_fichiers_postgres_local():
     """Télécharge tous les fichiers stockés dans public.saphir_files (PostgreSQL local)."""
-    try:
-        with _ouvrir_connexion_postgres_local() as conn:
-            with conn.cursor() as cur:
-                cur.execute("SELECT filename, content, sha1, updated_at FROM public.saphir_files;")
-                rows = cur.fetchall()
-                resultat = {}
-                for fn, content, sha1_val, updated_at in rows:
-                    if fn:
-                        resultat[str(fn)] = {
-                            "filename": str(fn),
-                            "content": content,
-                            "sha1": sha1_val,
-                            "updated_at": updated_at.isoformat() if updated_at else "",
-                        }
-                return resultat
-    except Exception:
-        pass
+    for _tent in range(2):
+        try:
+            with _connexion_postgres_local() as conn:
+                with conn.cursor() as cur:
+                    cur.execute("SELECT filename, content, sha1, updated_at FROM public.saphir_files;")
+                    rows = cur.fetchall()
+                    resultat = {}
+                    for fn, content, sha1_val, updated_at in rows:
+                        if fn:
+                            resultat[str(fn)] = {
+                                "filename": str(fn),
+                                "content": content,
+                                "sha1": sha1_val,
+                                "updated_at": updated_at.isoformat() if updated_at else "",
+                            }
+                    return resultat
+        except Exception:
+            if _tent == 0:
+                _fermer_connexion_postgres_cache()
+                continue
     return None
 
 
@@ -4762,21 +4857,28 @@ def synchroniser_fichier_postgres_local(filepath, commit_message=None, forcer=Fa
         msg_final = commit_message or f"Sauvegarde {filename} ({datetime.now().strftime('%H:%M:%S')})"
         now_utc = datetime.now(timezone.utc)
 
-        with _ouvrir_connexion_postgres_local() as conn:
-            with conn.cursor() as cur:
-                cur.execute(
-                    """
-                    INSERT INTO public.saphir_files (filename, content, sha1, commit_message, updated_at)
-                    VALUES (%s, %s, %s, %s, %s)
-                    ON CONFLICT (filename) DO UPDATE SET
-                        content = EXCLUDED.content,
-                        sha1 = EXCLUDED.sha1,
-                        commit_message = EXCLUDED.commit_message,
-                        updated_at = EXCLUDED.updated_at;
-                    """,
-                    (filename, content, sha1_val, msg_final, now_utc),
-                )
-            conn.commit()
+        for _tent_pg in range(2):
+            try:
+                with _connexion_postgres_local() as conn:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            """
+                            INSERT INTO public.saphir_files (filename, content, sha1, commit_message, updated_at)
+                            VALUES (%s, %s, %s, %s, %s)
+                            ON CONFLICT (filename) DO UPDATE SET
+                                content = EXCLUDED.content,
+                                sha1 = EXCLUDED.sha1,
+                                commit_message = EXCLUDED.commit_message,
+                                updated_at = EXCLUDED.updated_at;
+                            """,
+                            (filename, content, sha1_val, msg_final, now_utc),
+                        )
+                break
+            except Exception:
+                if _tent_pg == 0:
+                    _fermer_connexion_postgres_cache()
+                    continue
+                raise
 
         _LAST_SYNCED_SHA_POSTGRES[filename] = sha1_val
         try:
@@ -4806,7 +4908,7 @@ def synchroniser_tous_les_fichiers_postgres_local(commit_prefix=None):
     return len(succes), succes, erreurs
 
 
-def synchroniser_fichiers_cibles_cloud(filepaths, commit_prefix=None):
+def synchroniser_fichiers_cibles_cloud(filepaths, commit_prefix=None, github_async=False, forcer=False):
     """Synchronise uniquement une liste ciblée de fichiers modifiés vers le moteur actif."""
     if not filepaths:
         return 0, [], []
@@ -4824,7 +4926,7 @@ def synchroniser_fichiers_cibles_cloud(filepaths, commit_prefix=None):
         vus.add(fp_abs)
         fn = os.path.basename(fp)
         msg = f"{prefix} {fn} ({date_str})"
-        ok, info = synchroniser_fichier_cloud(fp, msg)
+        ok, info = synchroniser_fichier_cloud(fp, msg, forcer=forcer, github_async=github_async)
         if ok:
             succes_list.append(fn)
         else:
@@ -4832,15 +4934,36 @@ def synchroniser_fichiers_cibles_cloud(filepaths, commit_prefix=None):
     return len(succes_list), succes_list, erreurs_list
 
 
-def synchroniser_fichier_cloud(filepath, commit_message=None, forcer=False):
-    """Route la sauvegarde du fichier selon le mode actif (postgres_github, postgres_local, github)."""
+def synchroniser_fichier_cloud(filepath, commit_message=None, forcer=False, github_async=False):
+    """Route la sauvegarde du fichier selon le mode actif (postgres_github, postgres_local, github).
+    Avec github_async=True en mode postgres_github : écrit immédiatement dans PostgreSQL local (durabilité ACID ~2 ms)
+    et programme la sauvegarde distante GitHub en arrière-plan sans bloquer l'interface utilisateur.
+    """
     mode = obtenir_mode_stockage()
     if mode == "postgres_local":
         return synchroniser_fichier_postgres_local(filepath, commit_message, forcer=forcer)
     if mode == "postgres_github":
         ok_pg, msg_pg = synchroniser_fichier_postgres_local(filepath, commit_message, forcer=forcer)
+        if github_async:
+            declencher_sync_github_arriere_plan(
+                delai=2.5,
+                commit_prefix=commit_message,
+                filepath=filepath,
+                forcer=forcer,
+                pg_deja_sync=True,
+            )
+            return ok_pg, f"PostgreSQL: {msg_pg} | GitHub: planifié en arrière-plan"
         ok_gh, msg_gh = synchroniser_fichier_github(filepath, commit_message, forcer=forcer)
         return (ok_pg or ok_gh), f"PostgreSQL: {msg_pg} | GitHub: {msg_gh}"
+    if github_async:
+        declencher_sync_github_arriere_plan(
+            delai=1.5,
+            commit_prefix=commit_message,
+            filepath=filepath,
+            forcer=forcer,
+            pg_deja_sync=True,
+        )
+        return True, "GitHub: planifié en arrière-plan"
     return synchroniser_fichier_github(filepath, commit_message, forcer=forcer)
 
 
@@ -5120,17 +5243,31 @@ _SYNC_RUNTIME = sys.modules.get("_saphir_sync_runtime")
 if not isinstance(_SYNC_RUNTIME, dict):
     _SYNC_RUNTIME = {
         "lock": threading.Lock(),
+        "gh_worker_lock": threading.Lock(),
+        "pg_worker_lock": threading.Lock(),
         "timer": None,
-        "pending": {},  # {filepath_ou_ALL: (commit_prefix, nb_tentatives)}
+        "timer_pg": None,
+        "pending": {},       # GitHub queue: {filepath_ou_ALL: (commit_prefix, nb_tentatives, forcer)}
+        "pending_pg": {},    # Fast local PostgreSQL queue: {filepath_ou_ALL: (commit_prefix, nb_tentatives, forcer)}
+        "first_gh_ts": None,
+        "first_pg_ts": None,
         "atexit_registered": False,
     }
     sys.modules["_saphir_sync_runtime"] = _SYNC_RUNTIME
+else:
+    _SYNC_RUNTIME.setdefault("gh_worker_lock", threading.Lock())
+    _SYNC_RUNTIME.setdefault("pg_worker_lock", threading.Lock())
+    _SYNC_RUNTIME.setdefault("timer_pg", None)
+    _SYNC_RUNTIME.setdefault("pending_pg", {})
+    _SYNC_RUNTIME.setdefault("first_gh_ts", None)
+    _SYNC_RUNTIME.setdefault("first_pg_ts", None)
 
 _SYNC_GITHUB_LOCK = _SYNC_RUNTIME["lock"]
 
 _SYNC_GITHUB_TIMER = _SYNC_RUNTIME["timer"]
 
 _PENDING_SYNC_FILES = _SYNC_RUNTIME["pending"]
+_PENDING_PG_FILES = _SYNC_RUNTIME["pending_pg"]
 
 
 
@@ -5180,19 +5317,57 @@ def _ecrire_cache_fichier(cle_cache, filepath, data):
 
 
 
-def declencher_sync_github_arriere_plan(delai=1.5, commit_prefix=None, filepath=None, filepaths=None):
+def _normaliser_item_file_sync(val):
+    """Compatibilité ascendante pour les tuples (prefix, tentatives) ou (prefix, tentatives, forcer)."""
+    if isinstance(val, tuple) and len(val) >= 3:
+        return val[0], int(val[1] or 0), bool(val[2])
+    if isinstance(val, tuple) and len(val) == 2:
+        return val[0], int(val[1] or 0), False
+    return None, 0, False
 
-    """Déclenche la synchronisation Cloud en arrière-plan avec file d'attente persistante (Dirty Queue) et reprise automatique.
 
-    Accumule tous les fichiers modifiés sans jamais annuler un fichier en attente lorsqu'une nouvelle sauvegarde survient.
-
+def declencher_sync_github_arriere_plan(
+    delai=4.0,
+    commit_prefix=None,
+    filepath=None,
+    filepaths=None,
+    forcer=False,
+    pg_deja_sync=False,
+    delai_pg=0.35,
+):
+    """Synchronisation automatique à 2 vitesses (réactive et résiliente) :
+    1. File rapide PostgreSQL local (debounce 0.35 s, plafond anti-famine max_wait = 1.5 s) :
+       garantit une récupération quasi instantanée sans bloquer l'interface.
+    2. File regroupée GitHub data-backup (debounce 2–12 s, plafond anti-famine max_wait = 25 s) :
+       coalesce les rafales de modifications en un minimum de commits sans jamais figer l'UI,
+       avec reprise exponentielle en cas d'erreur réseau.
     """
-
     global _SYNC_GITHUB_TIMER
 
-    delai_effectif = max(float(delai or 1.5), 1.5)
+    mode = obtenir_mode_stockage()
+    doit_pg = (not pg_deja_sync) and (mode in ("postgres_local", "postgres_github"))
+    doit_gh = mode in ("postgres_github", "github")
+    if not doit_pg and not doit_gh:
+        return
 
-    def _planifier_timer(secondes):
+    delai_pg_eff = max(0.15, min(float(delai_pg or 0.35), 2.0))
+    max_wait_pg = 1.5
+    delai_gh_eff = max(float(delai or 4.0), 2.0)
+    max_wait_gh = 25.0
+
+    def _planifier_timer_pg(secondes):
+        t_prev = _SYNC_RUNTIME.get("timer_pg")
+        if t_prev is not None:
+            try:
+                t_prev.cancel()
+            except Exception:
+                pass
+        t_new = threading.Timer(secondes, _worker_pg)
+        t_new.daemon = True
+        _SYNC_RUNTIME["timer_pg"] = t_new
+        t_new.start()
+
+    def _planifier_timer_gh(secondes):
         global _SYNC_GITHUB_TIMER
         t_prev = _SYNC_RUNTIME.get("timer")
         if t_prev is not None:
@@ -5200,117 +5375,211 @@ def declencher_sync_github_arriere_plan(delai=1.5, commit_prefix=None, filepath=
                 t_prev.cancel()
             except Exception:
                 pass
-        t_new = threading.Timer(secondes, _worker)
+        t_new = threading.Timer(secondes, _worker_gh)
         t_new.daemon = True
         _SYNC_RUNTIME["timer"] = t_new
         _SYNC_GITHUB_TIMER = t_new
         t_new.start()
 
-    def _worker():
-        with _SYNC_GITHUB_LOCK:
-            if not _PENDING_SYNC_FILES:
-                return
-            lot_courant = dict(_PENDING_SYNC_FILES)
-            _PENDING_SYNC_FILES.clear()
-
-        echecs = {}
-        try:
-            if "__ALL__" in lot_courant:
-                pref_all, tentatives = lot_courant["__ALL__"]
-                nb_ok, _, errs = synchroniser_tous_les_fichiers_github(commit_prefix=pref_all)
-                if errs and tentatives < 3:
-                    echecs["__ALL__"] = (pref_all, tentatives + 1)
-            else:
-                for fp_item, (pref_item, tentatives) in lot_courant.items():
-                    try:
-                        ok_f, _ = synchroniser_fichier_cloud(fp_item, pref_item)
-                        if not ok_f and tentatives < 3:
-                            echecs[fp_item] = (pref_item, tentatives + 1)
-                    except Exception:
-                        if tentatives < 3:
-                            echecs[fp_item] = (pref_item, tentatives + 1)
-        except Exception:
-            pass
-
-        if echecs:
+    def _worker_pg():
+        with _SYNC_RUNTIME["pg_worker_lock"]:
             with _SYNC_GITHUB_LOCK:
-                for k_e, v_e in echecs.items():
-                    if k_e not in _PENDING_SYNC_FILES:
-                        _PENDING_SYNC_FILES[k_e] = v_e
-                _planifier_timer(6.0)
+                if not _PENDING_PG_FILES:
+                    _SYNC_RUNTIME["first_pg_ts"] = None
+                    return
+                lot_pg = dict(_PENDING_PG_FILES)
+                _PENDING_PG_FILES.clear()
+                _SYNC_RUNTIME["first_pg_ts"] = None
+                _SYNC_RUNTIME["timer_pg"] = None
+
+            echecs_pg = {}
+            try:
+                if "__ALL__" in lot_pg:
+                    pref_all, tent, _ = _normaliser_item_file_sync(lot_pg["__ALL__"])
+                    _, _, errs = synchroniser_tous_les_fichiers_postgres_local(commit_prefix=pref_all)
+                    if errs and tent < 3:
+                        echecs_pg["__ALL__"] = (pref_all, tent + 1, False)
+                else:
+                    for fp_item, raw_v in lot_pg.items():
+                        pref_item, tent, f_item = _normaliser_item_file_sync(raw_v)
+                        try:
+                            ok_p, _ = synchroniser_fichier_postgres_local(fp_item, pref_item, forcer=f_item)
+                            if not ok_p and tent < 3:
+                                echecs_pg[fp_item] = (pref_item, tent + 1, f_item)
+                        except Exception:
+                            if tent < 3:
+                                echecs_pg[fp_item] = (pref_item, tent + 1, f_item)
+            except Exception:
+                pass
+
+            if echecs_pg:
+                with _SYNC_GITHUB_LOCK:
+                    for k_e, v_e in echecs_pg.items():
+                        if k_e not in _PENDING_PG_FILES:
+                            _PENDING_PG_FILES[k_e] = v_e
+                    if _SYNC_RUNTIME.get("first_pg_ts") is None:
+                        _SYNC_RUNTIME["first_pg_ts"] = time.time()
+                    _planifier_timer_pg(2.0)
+
+    def _worker_gh():
+        with _SYNC_RUNTIME["gh_worker_lock"]:
+            with _SYNC_GITHUB_LOCK:
+                if not _PENDING_SYNC_FILES:
+                    _SYNC_RUNTIME["first_gh_ts"] = None
+                    return
+                lot_gh = dict(_PENDING_SYNC_FILES)
+                _PENDING_SYNC_FILES.clear()
+                _SYNC_RUNTIME["first_gh_ts"] = None
+                _SYNC_RUNTIME["timer"] = None
+
+            echecs_gh = {}
+            max_tent_gh = 1
+            try:
+                if "__ALL__" in lot_gh:
+                    pref_all, tent, _ = _normaliser_item_file_sync(lot_gh["__ALL__"])
+                    _, _, errs = synchroniser_tous_les_fichiers_github_brut(commit_prefix=pref_all)
+                    if errs and tent < 3:
+                        echecs_gh["__ALL__"] = (pref_all, tent + 1, False)
+                        max_tent_gh = max(max_tent_gh, tent + 1)
+                else:
+                    for fp_item, raw_v in lot_gh.items():
+                        pref_item, tent, f_item = _normaliser_item_file_sync(raw_v)
+                        try:
+                            ok_g, _ = synchroniser_fichier_github(fp_item, pref_item, forcer=f_item)
+                            if not ok_g and tent < 3:
+                                echecs_gh[fp_item] = (pref_item, tent + 1, f_item)
+                                max_tent_gh = max(max_tent_gh, tent + 1)
+                        except Exception:
+                            if tent < 3:
+                                echecs_gh[fp_item] = (pref_item, tent + 1, f_item)
+                                max_tent_gh = max(max_tent_gh, tent + 1)
+            except Exception:
+                pass
+
+            if echecs_gh:
+                backoff_s = min(30.0, 6.0 * (2 ** max(0, max_tent_gh - 1)))
+                with _SYNC_GITHUB_LOCK:
+                    for k_e, v_e in echecs_gh.items():
+                        if k_e not in _PENDING_SYNC_FILES:
+                            _PENDING_SYNC_FILES[k_e] = v_e
+                    if _SYNC_RUNTIME.get("first_gh_ts") is None:
+                        _SYNC_RUNTIME["first_gh_ts"] = time.time()
+                    _planifier_timer_gh(backoff_s)
+
+    now_ts = time.time()
+    cibles = []
+    if filepaths:
+        cibles.extend([f for f in filepaths if f])
+    if filepath:
+        cibles.append(filepath)
+    cles_cibles = [os.path.abspath(c_fp) for c_fp in cibles] if cibles else ["__ALL__"]
 
     with _SYNC_GITHUB_LOCK:
-        cibles = []
-        if filepaths:
-            cibles.extend([f for f in filepaths if f])
-        if filepath:
-            cibles.append(filepath)
+        if doit_pg:
+            for k_c in cles_cibles:
+                prev_f = _normaliser_item_file_sync(_PENDING_PG_FILES.get(k_c))[2] if k_c in _PENDING_PG_FILES else False
+                _PENDING_PG_FILES[k_c] = (commit_prefix, 0, bool(prev_f or forcer))
+            if _SYNC_RUNTIME.get("first_pg_ts") is None:
+                _SYNC_RUNTIME["first_pg_ts"] = now_ts
+            ecoule_pg = now_ts - float(_SYNC_RUNTIME["first_pg_ts"])
+            if ecoule_pg >= max_wait_pg:
+                _planifier_timer_pg(0.05)
+            else:
+                _planifier_timer_pg(min(delai_pg_eff, max(0.05, max_wait_pg - ecoule_pg)))
 
-        if cibles:
-            for c_fp in cibles:
-                fp_norm = os.path.abspath(c_fp)
-                _PENDING_SYNC_FILES[fp_norm] = (commit_prefix, 0)
-        else:
-            _PENDING_SYNC_FILES["__ALL__"] = (commit_prefix, 0)
-
-        _planifier_timer(delai_effectif)
+        if doit_gh:
+            for k_c in cles_cibles:
+                prev_f = _normaliser_item_file_sync(_PENDING_SYNC_FILES.get(k_c))[2] if k_c in _PENDING_SYNC_FILES else False
+                _PENDING_SYNC_FILES[k_c] = (commit_prefix, 0, bool(prev_f or forcer))
+            if _SYNC_RUNTIME.get("first_gh_ts") is None:
+                _SYNC_RUNTIME["first_gh_ts"] = now_ts
+            ecoule_gh = now_ts - float(_SYNC_RUNTIME["first_gh_ts"])
+            if ecoule_gh >= max_wait_gh:
+                _planifier_timer_gh(0.1)
+            else:
+                _planifier_timer_gh(min(delai_gh_eff, max(0.1, max_wait_gh - ecoule_gh)))
 
 
 def flusher_sync_en_attente(includer_github=False):
     """Force l'enregistrement immédiat vers PostgreSQL local (et optionnellement GitHub)
-    de tous les fichiers en file d'attente avant l'arrêt ou le redémarrage du processus.
+    de tous les fichiers en file d'attente avant une cession de main, un arrêt ou un redémarrage.
     """
     global _SYNC_GITHUB_TIMER
     with _SYNC_GITHUB_LOCK:
-        t_prev = _SYNC_RUNTIME.get("timer")
-        if t_prev is not None:
+        t_pg = _SYNC_RUNTIME.get("timer_pg")
+        if t_pg is not None:
             try:
-                t_prev.cancel()
+                t_pg.cancel()
             except Exception:
                 pass
-            _SYNC_RUNTIME["timer"] = None
-            _SYNC_GITHUB_TIMER = None
-        if not _PENDING_SYNC_FILES:
-            return 0
-        lot_courant = dict(_PENDING_SYNC_FILES)
-        _PENDING_SYNC_FILES.clear()
+            _SYNC_RUNTIME["timer_pg"] = None
+        lot_pg = dict(_PENDING_PG_FILES)
+        _PENDING_PG_FILES.clear()
+        _SYNC_RUNTIME["first_pg_ts"] = None
+
+        lot_gh = {}
+        if includer_github:
+            t_gh = _SYNC_RUNTIME.get("timer")
+            if t_gh is not None:
+                try:
+                    t_gh.cancel()
+                except Exception:
+                    pass
+                _SYNC_RUNTIME["timer"] = None
+                _SYNC_GITHUB_TIMER = None
+            lot_gh = dict(_PENDING_SYNC_FILES)
+            _PENDING_SYNC_FILES.clear()
+            _SYNC_RUNTIME["first_gh_ts"] = None
 
     mode = obtenir_mode_stockage()
     nb_flushed = 0
-    if "__ALL__" in lot_courant:
-        pref_all, _ = lot_courant["__ALL__"]
-        if mode in ("postgres_local", "postgres_github"):
+
+    if lot_pg and mode in ("postgres_local", "postgres_github"):
+        if "__ALL__" in lot_pg:
+            pref_all, _, _ = _normaliser_item_file_sync(lot_pg["__ALL__"])
             try:
                 nb_pg, _, _ = synchroniser_tous_les_fichiers_postgres_local(commit_prefix=pref_all)
                 nb_flushed += int(nb_pg or 0)
             except Exception:
                 pass
-        if includer_github and mode in ("postgres_github", "github"):
+        else:
+            for fp_item, raw_v in lot_pg.items():
+                pref_item, _, f_item = _normaliser_item_file_sync(raw_v)
+                try:
+                    ok_pg, _ = synchroniser_fichier_postgres_local(fp_item, pref_item, forcer=f_item)
+                    if ok_pg:
+                        nb_flushed += 1
+                except Exception:
+                    pass
+
+    if includer_github and lot_gh and mode in ("postgres_github", "github"):
+        if "__ALL__" in lot_gh:
+            pref_all, _, _ = _normaliser_item_file_sync(lot_gh["__ALL__"])
             try:
                 synchroniser_tous_les_fichiers_github_brut(commit_prefix=pref_all)
             except Exception:
                 pass
-        return nb_flushed
+        else:
+            for fp_item, raw_v in lot_gh.items():
+                pref_item, _, f_item = _normaliser_item_file_sync(raw_v)
+                try:
+                    synchroniser_fichier_github(fp_item, pref_item, forcer=f_item)
+                except Exception:
+                    pass
 
-    for fp_item, (pref_item, _) in lot_courant.items():
-        if mode in ("postgres_local", "postgres_github"):
-            try:
-                ok_pg, _ = synchroniser_fichier_postgres_local(fp_item, pref_item, forcer=False)
-                if ok_pg:
-                    nb_flushed += 1
-            except Exception:
-                pass
-        if includer_github and mode in ("postgres_github", "github"):
-            try:
-                synchroniser_fichier_github(fp_item, pref_item, forcer=False)
-            except Exception:
-                pass
     return nb_flushed
+
+
+def _arret_propre_sync():
+    try:
+        flusher_sync_en_attente(includer_github=False)
+    finally:
+        _fermer_connexion_postgres_cache()
 
 
 if not _SYNC_RUNTIME.get("atexit_registered"):
     _SYNC_RUNTIME["atexit_registered"] = True
-    atexit.register(lambda: flusher_sync_en_attente(includer_github=False))
+    atexit.register(_arret_propre_sync)
 
 
 
@@ -5453,7 +5722,12 @@ def sauvegarder_equipes_csv(equipes_df_ou_dict):
             except Exception:
                 pass
         if mode_eq in ("postgres_github", "github"):
-            declencher_sync_github_arriere_plan(delai=1.5, commit_prefix=msg_eq_sync, filepath=EQUIPES_CSV_FILE)
+            declencher_sync_github_arriere_plan(
+                delai=4.0,
+                commit_prefix=msg_eq_sync,
+                filepath=EQUIPES_CSV_FILE,
+                pg_deja_sync=(mode_eq == "postgres_github"),
+            )
 
         return True, f"{len(lignes)} équipe(s) enregistrée(s) avec succès dans equipes-saphir.csv."
 
@@ -5515,11 +5789,16 @@ def sauvegarder_donnees(data):
 
         data["ts_modif"] = time.time()
 
-        _ecrire_json_atomique_rapide(BACKUP_FILE, data, indent=4, creer_bak=True)
+        _ecrire_json_atomique_rapide(BACKUP_FILE, data, indent=2, creer_bak=True, fsync=False)
 
         _ecrire_cache_fichier("sauvegarde_secours", BACKUP_FILE, data)
 
-        declencher_sync_github_arriere_plan(delai=6.0, commit_prefix="Sauvegarde saisie secours", filepath=BACKUP_FILE)
+        declencher_sync_github_arriere_plan(
+            delai=12.0,
+            delai_pg=0.4,
+            commit_prefix="Sauvegarde saisie secours",
+            filepath=BACKUP_FILE,
+        )
 
     except Exception as e:
 
@@ -5741,7 +6020,7 @@ def sauvegarder_config_email(cfg):
 
         try:
 
-            ok_cld, msg_cld = synchroniser_fichier_cloud(CONFIG_EMAIL_FILE, "Mise a jour config_email.json", forcer=True)
+            ok_cld, msg_cld = synchroniser_fichier_cloud(CONFIG_EMAIL_FILE, "Mise a jour config_email.json", forcer=True, github_async=True)
 
         except Exception as e_cld:
 
@@ -7311,6 +7590,7 @@ def reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=None, 
                     fichier_archive_csv,
                     commit_message=f"Archivage stats joueurs Saison {num_s} ({nom_archive})",
                     forcer=True,
+                    github_async=True,
                 )
             elif os.path.exists(JOUEURS_CSV_FILE) and os.path.getsize(JOUEURS_CSV_FILE) > 0 and (max_sem_csv_ex > 0 or not os.path.exists(fichier_archive_csv)):
                 with open(JOUEURS_CSV_FILE, "r", encoding="utf-8") as f_src:
@@ -7322,6 +7602,7 @@ def reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=None, 
                     fichier_archive_csv,
                     commit_message=f"Archivage stats joueurs Saison {num_s} ({nom_archive})",
                     forcer=True,
+                    github_async=True,
                 )
 
         # 2. Reconstruire joueurs_stats.csv à zéro (0 point, 0 semaine, moyenne 0.000) pour tous les joueurs inscrits/équipes
@@ -7386,7 +7667,7 @@ def reinitialiser_joueurs_stats_csv_nouvelle_saison(num_saison_a_archiver=None, 
             if num_s is not None
             else "Réinitialisation joueurs_stats.csv (moyennes à 0.000) pour nouvelle saison"
         )
-        synchroniser_fichier_cloud(JOUEURS_CSV_FILE, commit_message=msg_commit, forcer=True)
+        synchroniser_fichier_cloud(JOUEURS_CSV_FILE, commit_message=msg_commit, forcer=True, github_async=True)
         return True, len(lignes_reset), nom_archive
     except Exception:
         return False, 0, nom_archive
@@ -7756,9 +8037,10 @@ def sauvegarder_horaire_json(lignes_horaire, num_saison=None, ecraser_principal=
                     pass
             if mode_h in ("postgres_github", "github"):
                 declencher_sync_github_arriere_plan(
-                    delai=1.0,
+                    delai=4.0,
                     commit_prefix=commit_msg_h,
                     filepath=f_p,
+                    pg_deja_sync=(mode_h == "postgres_github"),
                 )
         # Synchroniser immédiatement la saison active en session pour éviter d'afficher un ancien fichier horaire_saison_X.json
         if ecraser_principal:
@@ -8174,9 +8456,10 @@ def sauvegarder_registre_joueurs(liste_joueurs):
                 pass
     if mode_reg in ("postgres_github", "github"):
         declencher_sync_github_arriere_plan(
-            delai=1.5,
+            delai=4.0,
             commit_prefix=commit_msg,
             filepaths=[JOUEURS_FILE, CONFIG_SAISON_FILE],
+            pg_deja_sync=(mode_reg == "postgres_github"),
         )
 
     _ecrire_cache_fichier("joueurs_registre", JOUEURS_FILE, liste_propre)
@@ -8279,7 +8562,12 @@ def sauvegarder_config_saison(cfg):
             except Exception:
                 pass
         if mode_cfg in ("postgres_github", "github"):
-            declencher_sync_github_arriere_plan(delai=1.0, commit_prefix="Sauvegarde config_saison.json", filepath=CONFIG_SAISON_FILE)
+            declencher_sync_github_arriere_plan(
+                delai=4.0,
+                commit_prefix="Sauvegarde config_saison.json",
+                filepath=CONFIG_SAISON_FILE,
+                pg_deja_sync=(mode_cfg == "postgres_github"),
+            )
         return True
     except Exception:
         return False
@@ -18629,11 +18917,12 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
                 json.dump(matchs_actuels, f_arch, ensure_ascii=False, indent=4)
             _ecrire_cache_fichier(f"historique_matchs_{num_s}", fichier_archive, matchs_actuels)
 
-            # Synchroniser l'archive sur PostgreSQL local et GitHub
+            # Synchroniser l'archive sur PostgreSQL local immédiatement et GitHub en arrière-plan
             synchroniser_fichier_cloud(
                 fichier_archive,
                 commit_message=f"Archivage officiel Saison {num_s} ({nb_matchs} matchs)",
-                forcer=True
+                forcer=True,
+                github_async=True,
             )
 
         # 4. Remise à zéro de l'historique pour la nouvelle saison
@@ -18647,11 +18936,12 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
         _invalider_cache_historique_matchs()
         _ecrire_cache_fichier("historique_matchs", HISTORIQUE_FILE, [])
 
-        # Forcer la synchronisation du fichier vide vers PostgreSQL local et GitHub sans fusionner l'ancienne saison
+        # Forcer la synchronisation du fichier vide vers PostgreSQL local immédiatement et GitHub en arrière-plan
         synchroniser_fichier_cloud(
             HISTORIQUE_FILE,
             commit_message=f"Réinitialisation historique_matchs.json pour nouvelle saison (Archive Saison {num_s} sauvegardée)",
-            forcer=True
+            forcer=True,
+            github_async=True,
         )
 
         # 5. Archiver les stats joueurs de la saison terminée et tout remettre à zéro (0 pt, 0 sem., 0.000) pour la nouvelle saison
@@ -18693,6 +18983,7 @@ def archiver_et_reinitialiser_historique_saison(num_saison_a_archiver=None, avan
                     CONFIG_SAISON_FILE,
                     commit_message=f"Ouverture Saison {nouvelle_saison_num} dans config_saison.json",
                     forcer=True,
+                    github_async=True,
                 )
             except Exception:
                 pass
@@ -18790,14 +19081,24 @@ def sauvegarder_historique_matchs(historique_list, forcer_reset=False, num_saiso
             synchroniser_fichier_cloud(
                 fichier_cible,
                 commit_message="Réinitialisation historique début de nouvelle saison (0 match)",
-                forcer=True
+                forcer=True,
+                github_async=True,
             )
         else:
-            declencher_sync_github_arriere_plan(
-                delai=1.0,
-                commit_prefix=f"Sauvegarde match ({len(historique_list)} matchs)",
-                filepath=fichier_cible
-            )
+            msg_sv_hm = f"Sauvegarde match ({len(historique_list)} matchs)"
+            mode_hm = obtenir_mode_stockage()
+            if mode_hm in ("postgres_local", "postgres_github"):
+                try:
+                    synchroniser_fichier_postgres_local(fichier_cible, msg_sv_hm)
+                except Exception:
+                    pass
+            if mode_hm in ("postgres_github", "github"):
+                declencher_sync_github_arriere_plan(
+                    delai=2.5,
+                    commit_prefix=msg_sv_hm,
+                    filepath=fichier_cible,
+                    pg_deja_sync=(mode_hm == "postgres_github"),
+                )
 
         return True
 
@@ -18808,9 +19109,9 @@ def sauvegarder_historique_matchs(historique_list, forcer_reset=False, num_saiso
             _invalider_cache_historique_matchs()
             _ecrire_cache_fichier(cle_cache, fichier_cible, historique_list)
             if forcer_reset:
-                synchroniser_fichier_cloud(fichier_cible, commit_message="Réinitialisation historique", forcer=True)
+                synchroniser_fichier_cloud(fichier_cible, commit_message="Réinitialisation historique", forcer=True, github_async=True)
             else:
-                declencher_sync_github_arriere_plan(delai=1.0, commit_prefix=f"Sauvegarde match ({len(historique_list)} matchs)", filepath=fichier_cible)
+                declencher_sync_github_arriere_plan(delai=2.5, commit_prefix=f"Sauvegarde match ({len(historique_list)} matchs)", filepath=fichier_cible)
             return True
         except Exception:
             st.error(f"Erreur lors de la sauvegarde de l'historique des matchs : {e}")
@@ -20625,12 +20926,17 @@ def sauvegarder_tournois_data(data, marqueur_session=None, action="sauvegarde", 
             for m_k in ("simple", "double")
         )
         if action in actions_critiques or a_tournoi_termine:
-            synchroniser_fichiers_cibles_cloud(fichiers_cibles, commit_prefix=f"Sauvegarde tournois ({action})")
+            synchroniser_fichiers_cibles_cloud(
+                fichiers_cibles,
+                commit_prefix=f"Sauvegarde tournois ({action})",
+                github_async=True,
+            )
         else:
             declencher_sync_github_arriere_plan(
-                delai=1.5,
+                delai=5.0,
+                delai_pg=0.4,
                 commit_prefix=f"Sauvegarde tournois ({action})",
-                filepaths=fichiers_cibles
+                filepaths=fichiers_cibles,
             )
 
         return True
@@ -20689,7 +20995,10 @@ def ceder_la_main_avec_sauvegarde(session_id):
 
         pass
 
-
+    try:
+        flusher_sync_en_attente(includer_github=False)
+    except Exception:
+        pass
 
     liberer_verrou(session_id)
 
@@ -45152,6 +45461,7 @@ def afficher_configuration_debut_saison(key_prefix="cfg_saison", afficher_reset_
                             CONFIG_SAISON_FILE,
                             commit_message=f"Ouverture Saison {num_s_gen} dans config_saison.json",
                             forcer=True,
+                            github_async=True,
                         )
                         sauvegarder_horaire_json(nouvelles_lignes_gen, num_saison=num_s_gen, ecraser_principal=True)
                         st.session_state["saison_active_selectionnee"] = int(num_s_gen)

@@ -240,7 +240,7 @@ Le volet **`⚙️ Administration`** (réservé exclusivement au rôle **`🛡�
 * **🏗️ Persistance PostgreSQL local + Sauvegarde GitHub (`data-backup`) & Déploiement VM Ubuntu / VPS :**
   * **Table relationnelle `public.saphir_files` (PostgreSQL local) :** stockage atomique Upsert des fichiers vitaux de la ligue (`schema_postgres.sql`, `migrate_to_postgres.py`).
   * **3 modes de persistance au choix (`storage_mode`) :**
-    * *Mode 1 — `postgres_github` (Recommandé)* : écriture instantanée dans PostgreSQL local + sauvegarde distante asynchrone des données `.json`/`.csv` (sans aucun secret) vers la branche GitHub dédiée **`data-backup`** (qui stocke également les 40 fichiers médias/PDF).
+    * *Mode 1 — `postgres_github` (Recommandé)* : écriture atomique locale + persistance **PostgreSQL local réactive** (connexion persistante réutilisable et file rapide `0,35 s` / plafond anti-famine `1,5 s`), couplée à une **sauvegarde distante asynchrone regroupée** des données `.json`/`.csv` (sans aucun secret) vers la branche GitHub **`data-backup`** (debounce `2,5–12 s`, plafond `25 s`, reprise exponentielle sans jamais figer l'interface).
     * *Mode 2 — `postgres_local`* : 100 % local dans PostgreSQL sur la VM Ubuntu.
     * *Mode 3 — `github`* : lecture/écriture directe via GitHub (mode secours/reprise).
   * **Portabilité & Sécurité VM Ubuntu / VPS (`MIGRATION_UBUNTU.md`, `ubuntu.txt`) :**
