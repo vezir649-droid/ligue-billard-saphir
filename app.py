@@ -37583,7 +37583,9 @@ def calculer_statistiques_et_progression(historique, num_saison_override=None):
 
 
 
-    # Pré-initialiser les joueurs officiels de la ligue pour garantir un alignement complet
+    # Pré-initialiser les joueurs officiels de la ligue (equipes-saphir.csv + joueurs actifs du registre joueurs.json)
+
+    joueurs_init_norm = set()
 
     for eq_nom_init, j_list_init in equipes_officielles.items():
 
@@ -37591,7 +37593,11 @@ def calculer_statistiques_et_progression(historique, num_saison_override=None):
 
             nom_propre = j_it.strip()
 
-            if nom_propre and not _est_nom_joueur_placeholder(nom_propre) and nom_propre not in stats_joueurs:
+            k_p_init = normaliser_nom_joueur(nom_propre)
+
+            if nom_propre and not _est_nom_joueur_placeholder(nom_propre) and k_p_init and k_p_init not in joueurs_init_norm:
+
+                joueurs_init_norm.add(k_p_init)
 
                 stats_joueurs[nom_propre] = _init_joueur(nom_propre, eq_nom_init)
 
@@ -37604,6 +37610,48 @@ def calculer_statistiques_et_progression(historique, num_saison_override=None):
                         {"pts": 0, "manches": 0, "v": 0, "d": 0, "n": 0, "manches_abs": 0, "matchs_set": set(), "absences_set": set()}
 
                     )
+
+    # Compléter avec tous les joueurs actifs du registre joueurs.json (évite qu'un joueur manque si equipes-saphir.csv avait un espace réservé)
+    try:
+        for _jr_init in (charger_registre_joueurs() or []):
+            if not isinstance(_jr_init, dict) or not bool(_jr_init.get("actif", True)):
+                continue
+            _nm_init = str(_jr_init.get("nom") or _jr_init.get("joueur") or "").strip()
+            if not _nm_init or _est_nom_joueur_placeholder(_nm_init):
+                continue
+            _k_init = normaliser_nom_joueur(_nm_init)
+            if not _k_init or _k_init in joueurs_init_norm:
+                continue
+            joueurs_init_norm.add(_k_init)
+            _eq_init = str(_jr_init.get("equipe") or "").strip()
+            stats_joueurs[_nm_init] = _init_joueur(_nm_init, _eq_init)
+            if _eq_init and _eq_init in stats_equipes:
+                stats_equipes[_eq_init]["contributions"].setdefault(
+                    _nm_init,
+                    {"pts": 0, "manches": 0, "v": 0, "d": 0, "n": 0, "manches_abs": 0, "matchs_set": set(), "absences_set": set()}
+                )
+    except Exception:
+        pass
+
+    # Compléter également pour les saisons archivées ayant des joueurs avec semaines > 0 dans joueurs_stats_saison_X.csv
+    for _info_csv_init in (joueurs_csv_stats or {}).values():
+        if not isinstance(_info_csv_init, dict):
+            continue
+        _nm_csv = str(_info_csv_init.get("nom") or "").strip()
+        if not _nm_csv or _est_nom_joueur_placeholder(_nm_csv):
+            continue
+        try:
+            _sem_csv_i = int(float(_info_csv_init.get("semaines", 0) or 0))
+        except Exception:
+            _sem_csv_i = 0
+        if _sem_csv_i <= 0:
+            continue
+        _k_csv = normaliser_nom_joueur(_nm_csv)
+        if not _k_csv or _k_csv in joueurs_init_norm:
+            continue
+        joueurs_init_norm.add(_k_csv)
+        _eq_csv = str(_info_csv_init.get("equipe") or "").strip()
+        stats_joueurs[_nm_csv] = _init_joueur(_nm_csv, _eq_csv)
 
 
 
